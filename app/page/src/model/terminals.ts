@@ -315,9 +315,6 @@ const PASTES = "\x1b[?2004";
 export function typedBy(key: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey">, isMac: boolean): string | null {
   return isMac && key.altKey && !key.ctrlKey && !key.metaKey && [...key.key].length === 1 ? key.key : null;
 }
-/** Whether a key belongs to the app: `⌘` with anything, and `⌃` with the backtick, which shows and hides the terminal. */
-export const isOfApp = (key: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey">) =>
-  key.metaKey || (key.ctrlKey && key.code === "Backquote");
 
 /** `lines` as one text of at most `most` characters, from both of its ends. `lineAt` is only asked for what is taken. */
 export function shortened(count: number, lineAt: (n: number) => string, most = TEXT_MOST): string {

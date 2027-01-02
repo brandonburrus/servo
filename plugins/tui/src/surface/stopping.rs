@@ -6,8 +6,11 @@
 //! editor that stops takes the whole job with it, and this stops at once.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use nix::sys::signal::{Signal, raise};
+use nix::sys::signal::{Signal, kill, raise};
+use nix::unistd::{Pid, getpgrp, getsid};
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::Shared;
@@ -29,6 +32,19 @@ impl Shared {
         });
     }
 
+    /// Stop for the key of it, or say why that cannot be.
+    pub(crate) fn suspends(&self) {
+        if !has_a_shell() {
+            self.app().warning(
+                "There is no shell to go back to",
+                "Servo was not started from one, so nothing could make it go on",
+            );
+            return;
+        }
+        self.stops_its_job.store(true, Ordering::Relaxed);
+        self.stop_asked.notify_one();
+    }
+
     /// Wait until somebody wants the process stopped while it has the terminal.
     pub(crate) async fn stop_asked(&self) {
         self.stop_asked.notified().await;
@@ -37,6 +53,8 @@ impl Shared {
     /// Stop, with the terminal given back until the process is told to go on.
     pub(crate) async fn stops(&self) {
         // One that cannot be taken back is said at the next frame, which fails.
+        let job = self.stops_its_job.swap(false, Ordering::Relaxed);
+        let stop = if job { stop_the_job } else { stop };
         let _ = self.lent(async { stop() }).await;
     }
 
@@ -51,4 +69,18 @@ impl Shared {
 /// Stop the process here, until it is told to go on.
 fn stop() {
     let _ = raise(Signal::SIGSTOP);
+}
+
+/// Stop all that the shell started with the process, as a terminal does for Ctrl+Z. A script
+/// around it would otherwise go on, and the shell would wait for that one.
+fn stop_the_job() {
+    let _ = kill(Pid::from_raw(0), Signal::SIGSTOP);
+    // Another thread may be the one that takes it, a moment after this one is back.
+    std::thread::sleep(Duration::from_millis(20));
+}
+
+/// Whether a shell that can make the process go on again started it. Without one, such as in a
+/// terminal window that has only Servo in it, its session is its own.
+fn has_a_shell() -> bool {
+    getsid(None).is_ok_and(|session| session != getpgrp())
 }

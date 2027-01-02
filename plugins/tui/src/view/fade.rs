@@ -191,7 +191,7 @@ pub(super) fn letters(line: &ratatui::text::Line<'_>) -> usize {
 }
 
 /// Leave `strength` of the cell's color over what is behind it.
-pub(super) fn fade(cell: &mut Cell, strength: f32, page: Rgb) {
+pub(crate) fn fade(cell: &mut Cell, strength: f32, page: Rgb) {
     let behind = match cell.bg {
         Color::Rgb(r, g, b) => (r, g, b),
         _ => page,

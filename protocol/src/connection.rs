@@ -73,9 +73,9 @@ pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
 pub use canvas::{
-    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind, CanvasPage,
-    CanvasSeen, Canvases, CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas, ListCanvases,
-    LookAtCanvas, OfferCanvases, OpenCanvas, ReadCanvas, SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind,
+    CanvasPage, CanvasSeen, Canvases, CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas,
+    ListCanvases, LookAtCanvas, OfferCanvases, OpenCanvas, ReadCanvas, SetCanvasIcon,
 };
 pub use commands::{
     CancelCommand, CommandDone, HookAnswer, HookAt, OfferCommands, RunCommand, RunHook,
@@ -298,6 +298,7 @@ methods! {
         KeepForCanvas => "canvas.keep" -> EmptyResult,
         KeepDrawing => "canvas.keep_drawing" -> EmptyResult,
         SetCanvasIcon => "canvas.set_icon" -> EmptyResult,
+        AllowCanvasSite => "canvas.allow" -> EmptyResult [changes],
         CallCanvas => "canvas.call" -> CanvasCalled [changes],
         OpenCanvas => "canvas.open" -> EmptyResult,
         CloseCanvas => "canvas.close" -> EmptyResult,

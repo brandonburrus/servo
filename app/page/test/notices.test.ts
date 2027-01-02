@@ -3,6 +3,8 @@ import { describe, expect, test } from "vitest";
 import type { Ask } from "../src/model/ask";
 import type { Conversation } from "../src/model/conversation";
 import type { Desk } from "../src/model/desk";
+import type { Host, Notice } from "../src/model/host";
+import type { Look, LookChange } from "../src/model/look";
 import { Notices, saidOf } from "../src/model/notices";
 import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
@@ -155,7 +157,8 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       host.comes(false);
       const asked = await only(host, "it asks");
       await reads();
-      it.replyWith(it.asks[0]!.question!, "No limit");
+      it.writesOwn(it.asks[0]!, "No limit");
+      it.replyWith(it.asks[0]!);
       await until("it goes away", () => !host.notices.has(asked.id));
       host.answers(asked.id, "choice-0");
       await until("it says so", () => host.said.includes("This was answered already, so your answer changed nothing."));
@@ -185,7 +188,8 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       await until("the list knows", () => desk.row(it.session!)?.running?.state === "needs_you");
       await new Promise((done) => setTimeout(done, 1500));
       expect(host.said).toEqual([]);
-      it.replyWith(it.asks[0]!.question!, "No limit");
+      it.writesOwn(it.asks[0]!, "No limit");
+      it.replyWith(it.asks[0]!);
       host.comes(false);
       const done = await only(host, "it tells the end");
       expect(done.isLoud).toBe(false);
@@ -234,4 +238,22 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       await desk.notices.allow();
       expect([desk.notices.isOffered, desk.notices.standing]).toEqual([false, "on"]);
     }));
+});
+
+test("closing the window says once that the sessions go on, and only when some work", () => {
+  const told: string[] = [];
+  const looks = { now: {} as Look, set(it: LookChange) { Object.assign(this.now, it); } };
+  const desk = { working: [] as object[] };
+  const notices = new Notices(desk as unknown as Desk, { notify: (it: Notice) => told.push(it.id) } as unknown as Host);
+  const closes = () => notices.goesOn(looks);
+  notices.standing = "on";
+  closes();
+  desk.working.push({});
+  notices.standing = null;
+  closes();
+  expect([told, looks.now]).toEqual([[], {}]);
+  notices.standing = "on";
+  closes();
+  closes();
+  expect(told).toEqual(["goes-on"]);
 });

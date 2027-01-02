@@ -23,9 +23,9 @@ use crate::naming::OtherSessions;
 use crate::numbers::Numbers;
 use crate::palette_style::PaletteStyle;
 use servo_agent_plugin_sdk::palette::{Palette, Role};
-use servo_agent_plugin_sdk::{GithubState, NameSign};
+use servo_agent_plugin_sdk::{GithubState, NameSign, nearest};
 
-/// What the list of issues says while GitHub is asked, with a wedge that turns after it.
+/// What the list of issues says while GitHub is asked, with a spinner after it.
 const FETCHING: &str = "Fetching from GitHub...";
 
 /// The row that lists the sessions of all projects.
@@ -117,6 +117,8 @@ impl Source {
     /// What it says that `Enter` does with a line that it has no row for.
     fn sends(self) -> &'static str {
         match self {
+            // A line that opens with `/` is never sent to the model.
+            Self::Commands => "/help lists them all",
             Self::Numbers | Self::Sessions => "enter sends it as typed",
             _ => "enter sends it as text",
         }
@@ -147,6 +149,12 @@ pub(crate) struct Candidate {
     pub(crate) state: Option<GithubState>,
     /// The names of the inputs a command takes as `name=value`.
     pub(crate) inputs: Vec<String>,
+}
+
+/// The command that `typed` was most likely meant to name.
+pub(crate) fn meant<'a>(candidates: &'a [Candidate], typed: &str) -> Option<&'a str> {
+    let names = candidates.iter().flat_map(Candidate::names);
+    nearest(typed, names.map(String::as_str))
 }
 
 /// What a command offered for the text after its name, the newest answer in.
@@ -186,8 +194,10 @@ pub(crate) struct Menu {
     pub(crate) scanning: bool,
     /// Why there are no rows, when that is not that nothing matches.
     pub(crate) problem: Option<String>,
-    /// What the row of an empty list says while GitHub is asked, with its wedge.
+    /// What the row of an empty list says while GitHub is asked, with its spinner.
     fetching: Option<String>,
+    /// The command that the line was likely meant to name, when it names none.
+    meant: Option<String>,
     /// The misspelled word that the rows are for, which is what the box is called then.
     word: Option<String>,
     /// The part of the line a row replaces when it is taken: the whole line for a
@@ -472,6 +482,7 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            meant: None,
             word: None,
             range: 0..text.len(),
         })
@@ -503,22 +514,30 @@ impl Menu {
             return None;
         }
         let needle = typed.to_ascii_lowercase();
-        let rows: Vec<Candidate> = candidates
-            .iter()
-            .filter(|candidate| {
+        let found = |starts: bool| {
+            let needle = needle.as_str();
+            candidates.iter().filter(move |candidate| {
                 let name = candidate.name.to_ascii_lowercase();
                 // A prompt of a server is known by its own name as much as by the server's.
-                name.starts_with(&needle)
-                    || name
-                        .split_once(':')
-                        .is_some_and(|(_, own)| own.starts_with(&needle))
+                let own = name.split_once(':').map(|(_, own)| own);
+                let begins = name.starts_with(needle)
+                    || own.is_some_and(|own| own.starts_with(needle))
                     || candidate
                         .aliases
                         .iter()
-                        .any(|alias| alias.to_ascii_lowercase().starts_with(&needle))
+                        .any(|alias| alias.to_ascii_lowercase().starts_with(needle));
+                match starts {
+                    true => begins,
+                    false => !begins && name.contains(needle),
+                }
             })
-            .cloned()
-            .collect();
+        };
+        // The ones that only have it somewhere in them come after the others.
+        let rows: Vec<Candidate> = found(true).chain(found(false)).cloned().collect();
+        let meant = match rows.is_empty() {
+            true => meant(candidates, typed).map(str::to_owned),
+            false => None,
+        };
         Some(Self {
             rows: unfinished(rows, typed)?,
             typed: needle,
@@ -530,6 +549,7 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            meant,
             word: None,
             range: 0..text.len(),
         })
@@ -562,6 +582,7 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            meant: None,
             word: None,
             range: slash.range,
         })
@@ -581,6 +602,7 @@ impl Menu {
             scanning: files.reading(),
             problem: None,
             fetching: None,
+            meant: None,
             word: None,
             range: mention.range,
         })
@@ -620,6 +642,7 @@ impl Menu {
             scanning,
             problem: numbers.problem().map(str::to_owned),
             fetching: None,
+            meant: None,
             word: None,
             range: named.range,
         })
@@ -649,12 +672,12 @@ impl Menu {
             && first.is_none_or(|row| row.summary.starts_with(FETCHING))
     }
 
-    /// Put the wedge of `phase` after that.
-    pub(crate) fn turn(&mut self, phase: u8) {
+    /// Put the spinner after that.
+    pub(crate) fn turn(&mut self) {
         if !self.fetches() {
             return;
         }
-        let said = format!("{FETCHING} {}", crate::view::spinner(phase));
+        let said = format!("{FETCHING} {}", crate::view::spinner());
         match self.rows.first_mut() {
             Some(row) => row.summary = said,
             None => self.fetching = Some(said),
@@ -891,7 +914,12 @@ fn nothing(width: usize, menu: &Menu, palette: &Palette) -> Line<'static> {
         room,
     );
     let right = list::fit(
-        menu.source.sends(),
+        menu.meant
+            .as_ref()
+            .map_or(menu.source.sends().into(), |name| {
+                std::borrow::Cow::from(format!("did you mean /{name}?"))
+            })
+            .as_ref(),
         room.saturating_sub(list::cells(&left) + 1),
     );
     let pad = room.saturating_sub(list::cells(&left) + list::cells(&right));
@@ -959,11 +987,14 @@ fn line(
     // bytes, and the lower-casing that finds them is ASCII only, so they are the
     // same offsets in the name as it is drawn.
     let (from, to) = match row.kind {
-        // One that was found by what comes after its server's name.
-        Kind::Command if !row.name.to_ascii_lowercase().starts_with(typed) => name
-            .to_ascii_lowercase()
-            .find(typed)
-            .map_or((1, 1), |at| (at, at + typed.len())),
+        // One that was found by what stands further on in its name.
+        Kind::Command | Kind::Skill | Kind::Workflow
+            if !row.name.to_ascii_lowercase().starts_with(typed) =>
+        {
+            name.to_ascii_lowercase()
+                .find(typed)
+                .map_or((1, 1), |at| (at, at + typed.len()))
+        }
         Kind::Command | Kind::Skill | Kind::Workflow | Kind::Agent | Kind::Number => {
             // A label can begin with anything, or be empty.
             let from = name.chars().next().map_or(0, char::len_utf8);

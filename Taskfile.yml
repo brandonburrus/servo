@@ -397,6 +397,28 @@ tasks:
       - python3 scripts/app-types.py --samples {{.SAMPLES}}
       - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
 
+  sdk:typescript:
+    desc: Check the types of the SDK for TypeScript and run its own tests (needs Node)
+    dir: sdk/typescript
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run check
+      - npm run build
+      - npm test
+
+  sdk:python:
+    desc: Check the format and types of the SDK for Python and run its own tests (needs uv)
+    dir: sdk/python
+    vars:
+      # The oldest Python that it runs on, unless another is asked for.
+      PYTHON: '{{.PYTHON | default "3.10"}}'
+      RUN: uv run --no-project --python {{.PYTHON}} --with pydantic==2.12.5 --with typing_extensions==4.15.0
+    cmds:
+      - uv run --no-project --with {{.RUFF}} ruff check . ../../testing/e2e/agents
+      - uv run --no-project --with {{.RUFF}} ruff format --check . ../../testing/e2e/agents
+      - '{{.RUN}} --with mypy==1.19.0 mypy'
+      - PYTHONPATH=src {{.RUN}} python -X dev -m unittest discover -s tests
+
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
     dir: app/page
@@ -413,6 +435,25 @@ tasks:
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked
+
+  linux:test:
+    desc: Lint the shell of the Linux app, run its tests, and use the real app on a screen that nobody sees (needs Linux, WebKitGTK, and what `app/shell/test/linux.py` names)
+    dir: app/shell
+    deps: [mac:page]
+    cmds:
+      - task: mac:servo
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
+      - cargo build --locked
+      - python3 test/linux.py target/debug/servo-agent-app "${SERVO_BIN:-{{.ROOT_DIR}}/target/debug/servo}"
+
+  linux:package:
+    desc: Build the Linux app and pack it with `servo` into a .deb in target/linux (needs Linux, WebKitGTK, and dpkg-deb)
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --profile dist --locked
+      - cargo build --manifest-path app/shell/Cargo.toml --release --locked
+      - python3 scripts/linux-package.py app/shell/target/release/servo-agent-app target/dist/servo target/linux
 
   # CI sets SERVO_BIN to the one that its end-to-end jobs use, so nothing is compiled there.
   mac:servo:

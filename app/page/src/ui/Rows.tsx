@@ -9,11 +9,11 @@ import { beganBy, leadOf } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
-import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
+import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { clock, ended, type Kind, sentence, took } from "../model/words";
+import { clock, ended, hourOf, type Kind, took, whenFully } from "../model/words";
 import { BeganCard } from "./Began";
 import { TaskCard } from "./TaskCard";
 import { Picture, Shots, StoredPicture } from "./Attached";
@@ -33,7 +33,7 @@ import { filesOf } from "../model/undo";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
-import { Told } from "./Told";
+import { Coded, Told } from "./Told";
 
 type Blocked = Extract<Row, { kind: "block" }>;
 type Folded = Extract<Row, { kind: "fold" }>;
@@ -366,7 +366,7 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open, at, known }: {
   /** The commands there are, which say where the one comes from that it begins with. */
   known: Servo.SlashState[] | null; at: Conversation;
-  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
+  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { at?: string | null; beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
   const { text: typed, notes } = useMemo(() => split(whole), [whole]);
   const began = beganBy(typed, block?.command);
@@ -391,6 +391,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   return (
     <div className="mew" data-b={order}>
       <span className="mact">
+        {block?.at && <time dateTime={block.at} title={whenFully(block.at)}>{hourOf(block.at)}</time>}
         {undo && (
           <button type="button" className="ib sm" data-tip="Undo from here" aria-label="Undo from here" title="Undo from here" onClick={undo}>
             <Icon of="UNDO" />
@@ -409,14 +410,17 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   );
 }
 
-function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null; reply: () => string }) {
+function End({ it, cost, reply }: { it: Servo.TurnEndBlock & { at?: string | null }; cost: string | null; reply: () => string }) {
   const [isDone, copy] = useCopy(reply);
   const stopped = it.stopped_by;
+  // It only shows while the pointer is there, so it leaves no gap before what always does.
+  const when = it.at && <time dateTime={it.at} title={whenFully(it.at)}>{cost || stopped ? hourOf(it.at) : ` at ${hourOf(it.at)}`}</time>;
   return (
     <div className="fin">
       <span className="fi">{it.reason === "completed" ? <Icon of="CHECK" /> : it.reason === "error" ? <Icon of="CROSS" /> : <Icon of="STOP" />}</span>
-      <span>{ended(it)}{stopped ? `: ${spelled(stopped.reason)}` : ""}</span>
+      <span>{ended(it)}{!cost && !stopped && when}{stopped ? `: ${spelled(stopped.reason)}` : ""}</span>
       {cost && <span className="tx" style={{ display: "flex" }}>{cost}</span>}
+      {(cost || stopped) && when}
       <button type="button" className="ib sm cpy" data-tip="Copy" aria-label="Copy the reply" onClick={copy}>
         <Icon of={isDone ? "CHECK" : "COPY"} />
       </button>
@@ -432,7 +436,7 @@ const Note = ({ text, hint, order, icon, isWarning = false }: {
   <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
     {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
     {icon && <span className="plm"><Line d={icon} size={15} /></span>}
-    {isWarning ? <Told text={text} hint={hint} /> : <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{spelled(sentence(text))}</span>}
+    {isWarning ? <Told text={text} hint={hint} /> : <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><Coded text={text} /></span>}
   </div>
 );
 
@@ -530,7 +534,7 @@ export const RowView = memo(
       case "question":
       case "outside": {
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
-        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (isOfPage(block.from) && readBeside(block.message)))) return null;
         if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (row.isNow || (isLive && !(block.kind === "command" && block.ran === "job"))) return <Live row={row} at={at} />;
         return isRemark(block) ? <StepRow row={row} at={at} text="From GitHub, with your message" isQuiet /> : <StepRow row={row} at={at} />;

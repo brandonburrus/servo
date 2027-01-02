@@ -43,7 +43,12 @@ const LANGUAGES: Record<string, string> = {
   objc: "Objective-C", objectivec: "Objective-C", html: "HTML", css: "CSS", scss: "SCSS",
   json: "JSON", jsonc: "JSON", xml: "XML", yaml: "YAML", yml: "YAML", toml: "TOML", sql: "SQL",
   md: "Markdown", graphql: "GraphQL", php: "PHP", txt: "Text", ini: "INI", llvm: "LLVM",
-  wasm: "WebAssembly",
+  wasm: "WebAssembly", wat: "WebAssembly", wast: "WebAssembly", jsonl: "JSON Lines", ndjson: "JSON Lines", json5: "JSON", latex: "LaTeX", tex: "LaTeX", syslog: "Syslog", bibtex: "BibTeX", bib: "BibTeX", biblatex: "BibLaTeX", crontab: "Crontab",
+  cron: "Crontab", hcl: "HCL", terraform: "Terraform", tf: "Terraform", tfvars: "Terraform", opentofu: "OpenTofu", nginx: "nginx", gitignore: "Git ignore", dockerignore: "Docker ignore", mime: "MIME", eml: "Email", rst: "reStructuredText",
+  restructuredtext: "reStructuredText", asciidoc: "AsciiDoc", adoc: "AsciiDoc", matlab: "MATLAB", sol: "Solidity", gdscript: "GDScript", gd: "GDScript", sas: "SAS", plsql: "PL/SQL", "pl/sql": "PL/SQL", pgsql: "PostgreSQL", postgresql: "PostgreSQL",
+  mysql: "MySQL", abap: "ABAP", apl: "APL", hx: "Haxe", fth: "Forth", dot: "Graphviz", graphviz: "Graphviz", gv: "Graphviz", plantuml: "PlantUML", puml: "PlantUML", uml: "PlantUML", mermaid: "Mermaid", mmd: "Mermaid", pem: "PEM", crt: "Certificate",
+  pgp: "PGP", jwt: "JWT", env: ".env", dotenv: ".env", envrc: ".envrc", npmrc: ".npmrc", netrc: ".netrc", pgpass: ".pgpass", htpasswd: ".htpasswd", go: "Go", golang: "Go", http: "HTTP", csv: "CSV", tsv: "TSV", svg: "SVG", vbnet: "VB.NET", glsl: "GLSL",
+  cmake: "CMake", fsharp: "F#", ocaml: "OCaml", powershell: "PowerShell", ps1: "PowerShell", haml: "Haml", vhdl: "VHDL", coffeescript: "CoffeeScript",
 };
 
 /** What a person calls the language that a fence names. */
@@ -225,6 +230,26 @@ export function moment(iso: string, now = new Date()): string {
   return days === 0 ? hours(at) : days === -1 ? "Yesterday" : dated(at, now);
 }
 
+/** The hour that something was, whatever the day: `9:02 AM`. */
+export function hourOf(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "" : hours(at);
+}
+/** The day and the hour, for somebody who points at the hour: `Saturday, January 2 at 9:02 AM`. */
+export function whenFully(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  return `${at.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", ...(needsYear(daysTo(at, now)) ? { year: "numeric" } : {}) })} at ${hours(at)}`;
+}
+/** The day that something was, over what was said on it: `Today`, `Yesterday`, `Monday`, or `Dec 26`. */
+export function dayLine(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const days = daysTo(at, now);
+  return days === 0 ? "Today" : days === -1 ? "Yesterday" : days < 0 && days > -7 ? at.toLocaleDateString("en-US", { weekday: "long" }) : dated(at, now);
+}
+/** Whether two times are on one day of this computer's calendar. */
+export const isSameDay = (one: string, other: string) => dayOf(new Date(one)) === dayOf(new Date(other));
+
 /** `text` with its times, such as `09:00`, as this app says them: `9:00 AM`. */
 export const withHours = (text: string) =>
   text.replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/gu, (_, hour: string, minute: string) => hours(new Date(2000, 0, 1, Number(hour), Number(minute))));
@@ -245,3 +270,9 @@ export const lined = (text: string) =>
 /** A note of Servo's as Markdown that keeps its lines. A line after a list that is not indented ends the list. */
 export const noted = (text: string) =>
   text.split(/(^ *```[^]*?(?:^ *```.*$|$(?![^])))/gmu).map((part, n) => (n % 2 ? part : lined(part.replace(/^( *(?:[-*+]|\d+[.)]) .*(?:\n +\S.*)*)\n(?=\S)(?![-*+] |\d+[.)] )/gmu, "$1\n\n")))).join("");
+
+/** Whether `text` has every word of `typed` in it, in any order, as all that searches a list does. */
+export function hasWords(text: string, typed: string): boolean {
+  const all = text.toLowerCase();
+  return typed.toLowerCase().split(/\s+/u).every((it) => all.includes(it));
+}

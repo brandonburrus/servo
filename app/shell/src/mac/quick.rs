@@ -5,10 +5,8 @@
 //! Tauri makes plain windows, and one of those doesn't come over an app that fills the screen, and brings
 //! Servo's other windows along. So the page moves from a window of Tauri, which nobody sees, into a panel.
 
-use crate::{
-    keys::{self, Refusal},
-    look::{self, Look, MAIN, SETTINGS},
-};
+use super::keys::{self, Refusal};
+use crate::look::{self, Look, MAIN, SETTINGS};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSPanel,
@@ -162,11 +160,15 @@ pub fn pressed(app: &AppHandle) {
     }
 }
 
+/// The page goes away in its own time, and then has the panel closed.
+pub fn close(app: &AppHandle) {
+    let _ = app.emit_to(QUICK, "opens", None::<Shows>);
+}
+
 /// Open the panel with `what`, or close it when it shows that.
 fn flip(app: &AppHandle, what: Shows) {
     if shows() == Some(what) {
-        // The page goes away in its own time, and then has the panel closed.
-        let _ = app.emit_to(QUICK, "opens", None::<Shows>);
+        close(app);
     } else {
         open(app, what);
     }
@@ -333,9 +335,21 @@ pub async fn pass_on(app: AppHandle, window: WebviewWindow, said: Value) -> Resu
     Ok(())
 }
 
-/// How many sessions need the owner, and whether any works, on the item in the menu bar.
+/// How many sessions need the owner, and whether any works, on the item in the menu bar. The icon in the Dock has the
+/// number too, unless they want none there.
 #[tauri::command]
-pub async fn menu_bar(app: AppHandle, needs: u32, is_working: bool) -> Result<(), String> {
+pub async fn menu_bar(
+    app: AppHandle,
+    needs: u32,
+    is_working: bool,
+    has_badge: bool,
+) -> Result<(), String> {
+    // The badge is that of the app, whichever window sets it.
+    if let Some((_, window)) = app.webview_windows().iter().next() {
+        window
+            .set_badge_count((has_badge && needs > 0).then(|| needs.into()))
+            .map_err(|error| error.to_string())?;
+    }
     let Some(item) = app.tray_by_id(ITEM) else {
         return Ok(());
     };

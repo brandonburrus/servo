@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientRequest,
-    DEFAULT_MRTR_MAX_ROUNDS, ErrorCode, ErrorData, GetPromptRequestParams, GetPromptResult,
+    DEFAULT_MRTR_MAX_ROUNDS, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
     InputRequest, InputRequests, InputRequiredResult, InputResponses, PingRequest,
-    ReadResourceRequestParams, ReadResourceResult, Task, TaskStatus, Tool,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_plugin_sdk::helpers::groups;
@@ -21,10 +21,11 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::client::{Client, ElicitationBridge, Stale, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale, StartError, is_stream_closed};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::confined::Place;
 use crate::error::{Kind, McpError};
+use crate::http::scope_of_challenge;
 use crate::offers::{Offers, Shelf, ToolInfo};
 use crate::packaged::Ready;
 use crate::remote::{self, RemoteRequest};
@@ -54,9 +55,9 @@ const COSTLY: Duration = Duration::from_secs(5);
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The message rmcp uses for a streamable HTTP response stream that ended
-/// before its final response. A request is not safe to repeat after that.
-const STREAM_CLOSED: &str = "streamable HTTP response stream closed before its final response";
+/// The first wait before a server that only wants to be asked again is asked again. Each
+/// wait doubles.
+const ASK_AGAIN: Duration = Duration::from_millis(100);
 
 /// How often a request whose time is up is looked at again while the owner still has a
 /// question of its server.
@@ -88,11 +89,31 @@ struct Live {
     busy: Arc<AtomicUsize>,
     /// Its tools, once it has listed them. What they are tagged as holds for this connection
     /// only.
-    tools: Option<Arc<Vec<Tool>>>,
+    tools: Option<Kept>,
     /// The program's last words, for stdio servers.
     stderr: Option<Arc<StderrTail>>,
     /// Keeps the shelf as the server lists it, and ends with the connection.
     following: JoinSet<()>,
+}
+
+/// The tools of a connection, as it listed them last.
+struct Kept {
+    tools: Arc<Vec<Tool>>,
+    /// How long the server says that they hold, where it says so.
+    until: Option<Instant>,
+}
+
+/// What a request came to that a server may answer with questions of its own.
+enum Reply<T> {
+    Done(T),
+    Asks(InputRequiredResult),
+}
+
+/// What goes with a request that is sent again: the answers, and the server's own state.
+#[derive(Clone, Default)]
+struct Round {
+    responses: Option<InputResponses>,
+    state: Option<String>,
 }
 
 /// A connection that is up, as whoever makes a request on it holds it.
@@ -490,10 +511,6 @@ fn interpret_call_response(
 ) -> Result<CallToolResult, McpError> {
     match response {
         CallToolResponse::Complete(result) => Ok(result),
-        CallToolResponse::InputRequired(result) => Err(McpError::request(
-            server,
-            incomplete_input_message(tool, &result),
-        )),
         CallToolResponse::Task(result) => Err(McpError::request(
             server,
             incomplete_task_message(tool, &result.task),
@@ -507,17 +524,7 @@ fn interpret_call_response(
     }
 }
 
-/// Whether every input the server wants is one the owner can be asked.
-fn only_elicitations(result: &InputRequiredResult) -> bool {
-    result.input_requests.as_ref().is_some_and(|requests| {
-        !requests.is_empty()
-            && requests
-                .values()
-                .all(|request| matches!(request, InputRequest::Elicitation(_)))
-    })
-}
-
-fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String {
+fn incomplete_input_message(doing: &str, result: &InputRequiredResult) -> String {
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for request in result
         .input_requests
@@ -543,7 +550,7 @@ fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String 
         format!("asking for {listed}")
     };
     format!(
-        "the server requires more input before tool {tool} can complete ({asks}); Servo answers only elicitation requests from a tool call, so the call did not complete; retry with an operation that does not need this input"
+        "the server requires more input for {doing} ({asks}), which Servo did not give, so it did not complete; retry with an operation that does not need this input"
     )
 }
 
@@ -713,6 +720,11 @@ impl Server {
                     stale: Arc::clone(&live.stale),
                     busy: Arc::clone(&live.busy),
                 };
+                live.following.spawn(client::listen(
+                    line.peer.clone(),
+                    Arc::clone(&live.stale),
+                    self.name().to_owned(),
+                ));
                 live.following.spawn(Arc::clone(&self.shelf).follow(
                     line.peer.clone(),
                     Arc::clone(&live.stale),
@@ -855,7 +867,7 @@ impl Server {
         let state = self.state.try_lock().ok()?;
         state.line()?;
         match &state.link {
-            Link::Up(live) => live.tools.clone(),
+            Link::Up(live) => live.tools.as_ref().map(|kept| Arc::clone(&kept.tools)),
             Link::Down | Link::Failed(_) => None,
         }
     }
@@ -891,19 +903,30 @@ impl Server {
                 if line.stale.tools.swap(false, Ordering::SeqCst) || fresh {
                     live.tools = None;
                 }
-                if let Some(tools) = &live.tools {
-                    return Ok((Arc::clone(tools), generation));
+                let told = line.stale.tells_of_tools.load(Ordering::SeqCst);
+                let now = Instant::now();
+                if let Some(kept) = &live.tools
+                    && (told || kept.until.is_none_or(|until| now < until))
+                {
+                    return Ok((Arc::clone(&kept.tools), generation));
                 }
             }
             let out = line.out();
-            let listed = tokio::time::timeout(LIST_TIMEOUT, line.peer.list_all_tools()).await;
+            let asked = Instant::now();
+            let listing = line.peer.list_all_tools_with_cache_hint();
+            let listed = tokio::time::timeout(LIST_TIMEOUT, listing).await;
             drop(out);
             match listed {
-                Ok(Ok(tools)) => {
-                    let tools = Arc::new(tools);
+                Ok(Ok(listed)) => {
+                    let holds = listed.ttl_ms.map(Duration::from_millis);
+                    let until = holds.and_then(|holds| asked.checked_add(holds));
+                    let tools = Arc::new(listed.items);
                     self.shelf.put_tools(&tools);
                     if let Some(live) = self.state.lock().await.live(generation) {
-                        live.tools = Some(Arc::clone(&tools));
+                        live.tools = Some(Kept {
+                            tools: Arc::clone(&tools),
+                            until,
+                        });
                         return Ok((tools, generation));
                     }
                 }
@@ -958,38 +981,91 @@ impl Server {
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let mut params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        let mut rounds = 0;
-        let outcome = loop {
-            match self
-                .within_budget(line, line.peer.call_tool_once(params.clone()))
-                .await
-            {
-                // The server asks the owner something before it can finish: answer
-                // and send the next round, which carries the answers and the
-                // server's state rather than repeating the first request.
-                Some(Ok(CallToolResponse::InputRequired(required)))
-                    if rounds < DEFAULT_MRTR_MAX_ROUNDS && only_elicitations(&required) =>
-                {
-                    rounds += 1;
-                    params.input_responses =
-                        Some(self.answer_inputs(required.input_requests).await);
-                    params.request_state = required.request_state;
+        let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
+        let doing = format!("calling tool {tool}");
+        let response = self
+            .settle(line, &doing, |round| {
+                let mut params = params.clone();
+                params.input_responses = round.responses;
+                params.request_state = round.state;
+                async move {
+                    Ok(match line.peer.call_tool_once(params).await? {
+                        CallToolResponse::InputRequired(asks) => Reply::Asks(asks),
+                        response => Reply::Done(response),
+                    })
                 }
-                outcome => break outcome,
+            })
+            .await?;
+        interpret_call_response(self.name(), tool, response)
+    }
+
+    /// Make one request under the time a tool call has, and answer what the server asks before
+    /// it can finish. Each round carries the answers and the server's state.
+    async fn settle<T, F>(
+        &self,
+        line: &Line,
+        doing: &str,
+        request: impl Fn(Round) -> F,
+    ) -> Result<T, McpError>
+    where
+        F: std::future::Future<Output = Result<Reply<T>, ServiceError>>,
+    {
+        let mut round = Round::default();
+        for rounds in 0..=DEFAULT_MRTR_MAX_ROUNDS {
+            let asks = match self.within_budget(line, request(round)).await {
+                Some(Ok(Reply::Done(answer))) => return Ok(answer),
+                Some(Ok(Reply::Asks(asks))) => asks,
+                Some(Err(error)) => return Err(self.broken(line.generation, error).await),
+                None => {
+                    let detail = format!(
+                        "{doing} took longer than {} seconds; the connection was dropped; run the command again to reconnect",
+                        self.entry.def.call_timeout().as_secs()
+                    );
+                    return Err(self.stuck(line.generation, detail).await);
+                }
+            };
+            if rounds == DEFAULT_MRTR_MAX_ROUNDS || !self.can_answer(&asks) {
+                let problem = incomplete_input_message(doing, &asks);
+                return Err(McpError::request(self.name(), problem));
             }
-        };
-        match outcome {
-            Some(Ok(response)) => interpret_call_response(self.name(), tool, response),
-            Some(Err(error)) => Err(self.broken(line.generation, error).await),
-            None => {
-                let detail = format!(
-                    "calling tool {tool} took longer than {} seconds; the connection was dropped; run the command again to reconnect",
-                    self.entry.def.call_timeout().as_secs()
-                );
-                Err(self.stuck(line.generation, detail).await)
-            }
+            let requests = asks.input_requests.unwrap_or_default();
+            let responses = if requests.is_empty() {
+                // It only wants to be asked again, which is not to be done at once every time.
+                tokio::time::sleep(ASK_AGAIN * 2_u32.pow(rounds.min(5) as u32)).await;
+                None
+            } else {
+                Some(self.answer_inputs(requests).await)
+            };
+            round = Round {
+                responses,
+                state: asks.request_state,
+            };
         }
+        unreachable!("the last round returns")
+    }
+
+    /// Whether Servo told the server that it answers all that `asks` wants.
+    fn can_answer(&self, asks: &InputRequiredResult) -> bool {
+        let requests = asks.input_requests.as_ref();
+        if requests.is_none_or(|requests| requests.is_empty()) {
+            return asks.request_state.is_some();
+        }
+        requests
+            .into_iter()
+            .flat_map(|requests| requests.values())
+            .all(|request| match request {
+                InputRequest::Elicitation(_) => true,
+                InputRequest::ListRoots(_) => self.project_root.is_some(),
+                _ => false,
+            })
+    }
+
+    /// What the server says about how to use it, from the connection that is up.
+    pub(crate) async fn instructions(&self) -> Option<String> {
+        let line = self.state.lock().await.line()?;
+        let info = line.peer.peer_info()?;
+        let text = info.instructions.as_deref()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
     }
 
     /// What the server offers besides its tools, as far as is known without asking it.
@@ -1021,8 +1097,19 @@ impl Server {
     ) -> Result<GetPromptResult, McpError> {
         let mut params = GetPromptRequestParams::new(name);
         params.arguments = Some(arguments);
-        self.ask(&format!("getting the prompt {name}"), |peer| async move {
-            peer.get_prompt(params).await
+        let line = self.ready().await?;
+        let peer = &line.peer;
+        self.settle(&line, &format!("getting the prompt {name}"), |round| {
+            let mut params = params.clone();
+            params.input_responses = round.responses;
+            params.request_state = round.state;
+            async move {
+                Ok(match peer.get_prompt_once(params).await? {
+                    GetPromptResponse::Complete(prompt) => Reply::Done(prompt),
+                    GetPromptResponse::InputRequired(asks) => Reply::Asks(asks),
+                    _ => return Err(ServiceError::UnexpectedResponse),
+                })
+            }
         })
         .await
     }
@@ -1030,33 +1117,21 @@ impl Server {
     /// What the resource at `uri` holds.
     pub(crate) async fn read(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
         let params = ReadResourceRequestParams::new(uri);
-        self.ask(&format!("reading {uri}"), |peer| async move {
-            peer.read_resource(params).await
+        let line = self.ready().await?;
+        let peer = &line.peer;
+        self.settle(&line, &format!("reading {uri}"), |round| {
+            let mut params = params.clone();
+            params.input_responses = round.responses;
+            params.request_state = round.state;
+            async move {
+                Ok(match peer.read_resource_once(params).await? {
+                    ReadResourceResponse::Complete(contents) => Reply::Done(contents),
+                    ReadResourceResponse::InputRequired(asks) => Reply::Asks(asks),
+                    _ => return Err(ServiceError::UnexpectedResponse),
+                })
+            }
         })
         .await
-    }
-
-    /// Make one request that changes nothing, under the time a tool call has.
-    async fn ask<T, F>(
-        &self,
-        doing: &str,
-        request: impl FnOnce(Peer<RoleClient>) -> F,
-    ) -> Result<T, McpError>
-    where
-        F: std::future::Future<Output = Result<T, ServiceError>>,
-    {
-        let line = self.ready().await?;
-        match self.within_budget(&line, request(line.peer.clone())).await {
-            Some(Ok(answer)) => Ok(answer),
-            Some(Err(error)) => Err(self.broken(line.generation, error).await),
-            None => {
-                let detail = format!(
-                    "{doing} took longer than {} seconds; the connection was dropped; try again to reconnect",
-                    self.entry.def.call_timeout().as_secs()
-                );
-                Err(self.stuck(line.generation, detail).await)
-            }
-        }
     }
 
     /// `request` on `line`, under the server's call timeout. The time in which the owner has
@@ -1106,12 +1181,21 @@ impl Server {
         }
     }
 
-    /// The owner's answer to each elicitation, keyed as the server asked.
-    async fn answer_inputs(&self, requests: Option<InputRequests>) -> InputResponses {
+    /// The answer to each request, keyed as the server asked: the owner's to a question, and
+    /// the project's folder to one for the roots.
+    async fn answer_inputs(&self, requests: InputRequests) -> InputResponses {
         let mut answers = InputResponses::new();
-        for (key, request) in requests.unwrap_or_default() {
-            let InputRequest::Elicitation(request) = request else {
-                continue;
+        for (key, request) in requests {
+            let request = match request {
+                InputRequest::Elicitation(request) => request,
+                InputRequest::ListRoots(_) => {
+                    let roots = client::roots(self.project_root.as_deref());
+                    if let Ok(roots) = serde_json::to_value(roots) {
+                        answers.insert(key, roots);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             let answer = self
                 .elicitation
@@ -1147,6 +1231,12 @@ impl Server {
             let detail =
                 "the connection closed during the request; run the command again to reconnect";
             return self.request_error(detail.to_owned(), said);
+        }
+        if error.is_authorization_required() {
+            return McpError::needs_login(self.name());
+        }
+        if let Some(scopes) = error.auth_challenge().and_then(scope_of_challenge) {
+            return McpError::needs_scopes(self.name(), &scopes);
         }
         match error {
             ServiceError::McpError(data) => McpError::request(self.name(), data.message),
@@ -1198,19 +1288,6 @@ impl Server {
             let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
         }
     }
-}
-
-/// Whether an MCP error is rmcp's signal that a response stream ended before
-/// its final response. The marker's random token is not part of the contract;
-/// the exact message and a numeric marker are what is observable.
-fn is_stream_closed(data: &ErrorData) -> bool {
-    data.code == ErrorCode::INTERNAL_ERROR
-        && data.message == STREAM_CLOSED
-        && data
-            .data
-            .as_ref()
-            .and_then(|data| data.get("io.modelcontextprotocol/transportClosed"))
-            .is_some_and(serde_json::Value::is_u64)
 }
 
 async fn cancel_shutdown(shutdown: &mut watch::Receiver<u64>, epoch: u64) {

@@ -132,6 +132,20 @@ impl McpError {
         .in_session(format!("run /mcp login {server}"))
     }
 
+    /// The login holds, and does not cover what was asked for.
+    pub(crate) fn needs_scopes(server: &str, scopes: &str) -> Self {
+        Self::new(
+            Kind::Request,
+            format!(
+                "mcp server {server} needs a login with more access: {}",
+                flatten(scopes)
+            ),
+            format!(
+                "add these scopes to oauth.scopes in the server's entry, then run servo mcp login {server} in a terminal, or /mcp login {server}"
+            ),
+        )
+    }
+
     pub(crate) fn needs_approval(server: &str) -> Self {
         Self::new(
             Kind::NeedsApproval,

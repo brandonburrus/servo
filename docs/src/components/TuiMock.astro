@@ -2,6 +2,7 @@
 import PromptArrow from './PromptArrow.astro';
 import PromptLights from './PromptLights.astro';
 import ServoMark from './ServoMark.astro';
+import TuiDots from './TuiDots.astro';
 
 // The archived editions draw their mocks with this component too, so a part that is newer
 // than they are is drawn only when a page asks for it, and a default stays as it was.
@@ -123,7 +124,7 @@ const moreCount = queued.length - queuedShown.length;
 
     {readout && (
       <div class="tui-mock-readout">
-        <span class="tui-mock-spinner tui-mock-accent" aria-hidden="true">◜</span>
+        <TuiDots />
         <span>{readout}</span>
         {clock && <span class="tui-mock-clock">{clock}</span>}
       </div>

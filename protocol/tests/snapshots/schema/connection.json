@@ -556,6 +556,23 @@
       ],
       "type": "object"
     },
+    "AllowCanvasSite": {
+      "description": "The owner lets a page load from `site`, for as long as the session exists. The page can send\nthere whatever it holds.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "site": {
+          "description": "A whole host name, such as `cdn.jsdelivr.net`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "site"
+      ],
+      "type": "object"
+    },
     "AllowMcpViewSites": {
       "description": "The owner says whether a view may reach its sites. A yes holds for all views of that server,\nuntil one wants another site. A no holds for the session.",
       "properties": {
@@ -2483,6 +2500,13 @@
           "default": false,
           "description": "Whether the session is in view, so that the owner can see it.",
           "type": "boolean"
+        },
+        "wants": {
+          "description": "The sites that it wanted to load from and may not.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -2518,6 +2542,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "sites": {
+          "description": "The sites that the owner lets this page load from, by host. A plugin's has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "title": {
           "type": "string"
@@ -2609,6 +2640,13 @@
         "saved": {
           "description": "What the page kept for the next time."
         },
+        "sites": {
+          "description": "The sites that it may load from: those that the owner let it, and those of the config. Each\nis a host, or `*.` and a name for all below it, and is reached with `https` alone.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "styles": {
           "description": "The canvas's own copy of Servo's styles, which go before those of the page. A page that\nwants none, and that of a plugin, has none.",
           "type": [
@@ -2649,6 +2687,13 @@
             "string",
             "null"
           ]
+        },
+        "wants": {
+          "description": "The sites that it wanted to load from and may not.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -4188,7 +4233,7 @@
       "description": "How full a session's context is.",
       "properties": {
         "parts": {
-          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. Empty when the prompt is not.",
+          "description": "What the context is made of: what every request begins with, then `Conversation` and\n`Command output` when [`used`](Self::used) is known. What came from commands that use an\nMCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.",
           "items": {
             "$ref": "#/$defs/ContextPart"
           },
@@ -10222,6 +10267,29 @@
             "type",
             "site",
             "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A page that the model made may load from this site, and send there what it holds.",
+          "properties": {
+            "page": {
+              "description": "The title of the page.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, which is reached with `https`.",
+              "type": "string"
+            },
+            "type": {
+              "const": "page_site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "site"
           ],
           "type": "object"
         },
@@ -22698,6 +22766,15 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/SetBudget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "canvas.allow": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AllowCanvasSite"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

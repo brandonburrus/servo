@@ -1,3 +1,4 @@
+import { isPaper } from "./latex";
 import type { Code as Fence, Root } from "mdast";
 import type { CompileContext, Extension as FromMarkdown, Token } from "mdast-util-from-markdown";
 import type { Code, Construct, Effects, Extension, State, TokenizeContext } from "micromark-util-types";
@@ -155,7 +156,7 @@ export const formulasFromMarkdown: FromMarkdown = { enter: { formula: enter, for
 
 /** Whether a fence holds a formula, and not a whole document in LaTeX. */
 export const isFormulaFence = ({ lang, value }: Pick<Fence, "lang" | "value">) =>
-  /^(?:math|latex|tex|katex)$/i.test(lang ?? "") && !/\\documentclass|\\usepackage|\\section|\\begin\{document\}/.test(value) && value.length <= MOST;
+  /^(?:math|latex|tex|katex)$/i.test(lang ?? "") && !isPaper(value) && value.length <= MOST;
 
 /** `markdown` without a formula that is still written at its end, which would show as text until it is whole. */
 export function withoutUnended(markdown: string): string {

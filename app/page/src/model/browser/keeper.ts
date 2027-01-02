@@ -16,6 +16,12 @@ interface Main {
 /** Nobody sees the page that it cleans up in. */
 const NOBODY: Watcher = { touched() {}, wants() {}, crashed() {}, closed() {}, gives() {}, writes() {} };
 
+/** Delete all that pages saved for a project. Pages that open from now on get the new profile. */
+export async function clears({ server, browsers }: Pick<Main, "server" | "browsers">, { project, profile }: { project: string; profile: string }) {
+  await server.ask("browser.clear", { project });
+  for (const it of browsers) it.restarts(profile);
+}
+
 /** Does what the settings want of the browser, which only the main window can reach. */
 export class Keeper {
   constructor(private readonly main: Main, private readonly panel: PanelHost) {}
@@ -41,18 +47,15 @@ export class Keeper {
         for (const it of browsers) it.forgets(asked.site, project, profile);
         return;
       case "clear":
-        // Pages that open from now on get the new profile.
-        await server.ask("browser.clear", { project });
-        for (const it of browsers) it.restarts(profile);
-        return;
+        return clears(this.main, asked);
       case "clear-site":
-        await this.clears(project, asked.site);
+        await this.clearsSite(project, asked.site);
         for (const it of browsers) it.reloads(profile, asked.site);
     }
   }
 
   /** Any page of a profile can delete what is in all of it, so this has one of its own, with nothing in it. */
-  private async clears(project: string, site: string) {
+  private async clearsSite(project: string, site: string) {
     const { views } = this.main;
     if (!views) return;
     try {

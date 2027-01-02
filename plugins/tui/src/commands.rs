@@ -25,7 +25,7 @@ use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::list;
 use crate::seen;
-use crate::view::MARK;
+use crate::view::gutter;
 use order::{LISTED, OFFERED};
 
 /// The commands this surface contributes, in the order `/help` lists them.
@@ -262,7 +262,7 @@ const GRID: usize = 7;
 /// needs and the second what is left.
 fn summary_room(rows: &[Row], width: usize) -> Option<usize> {
     let names = rows.iter().map(|row| list::cells(&row.spelled)).max()?;
-    let room = width.checked_sub(2 * MARK + GRID + names)?;
+    let room = width.checked_sub(2 * gutter() + GRID + names)?;
     (room >= MIN_SUMMARY).then_some(room)
 }
 

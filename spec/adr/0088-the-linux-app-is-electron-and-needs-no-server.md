@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0081](0081-release-binaries-built-in-ci.md)
-**Amended by**: [ADR-0112](0112-the-browser-is-a-part-of-the-mac-app.md)
+**Amended by**: [ADR-0112](0112-the-browser-is-a-part-of-the-mac-app.md) · [ADR-0189](0189-the-linux-app-is-the-mac-app-s-shell.md)
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0084](0084-the-web-interface-signs-in-with-a-key.md)
 
 ## Context

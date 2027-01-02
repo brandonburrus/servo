@@ -1,4 +1,4 @@
-import { file, fileExtensions, fileNames, light } from "material-icon-theme/dist/material-icons.json";
+import { file, fileExtensions, fileNames, languageIds, light } from "material-icon-theme/dist/material-icons.json";
 
 type Names = Record<string, string>;
 const lower = (names: Names) => new Map(Object.entries(names).map(([name, icon]) => [name.toLowerCase(), icon]));
@@ -25,5 +25,27 @@ export function iconOf(path: string): { dark: string; light?: string } {
   const isWorkflow = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(path);
   const dark = (isWorkflow ? "github-actions-workflow" : find(sets.dark, path)) ?? file;
   const other = isWorkflow ? undefined : find(sets.light, path);
+  return other && other !== dark ? { dark, light: other } : { dark };
+}
+
+/** Languages that the theme has no icon for by this name. */
+const LANGUAGES: Record<string, string> = {
+  shell: "console", sh: "console", bash: "console", zsh: "console", console: "console", shellsession: "console", "shell-session": "console", terminal: "console", text: "document", txt: "document", plaintext: "document",
+  js: "javascript", jsx: "react", tsx: "react_ts", ts: "typescript", "c++": "cpp", "c#": "csharp", cs: "csharp", objectivec: "objective-c", objc: "objective-c", delphi: "pascal",
+  syslog: "log", logs: "log", gitignore: "git", patch: "diff", mime: "email", eml: "email", email: "email", wat: "webassembly", wast: "webassembly", gd: "godot", plsql: "database", "pl/sql": "database", pgsql: "database", postgresql: "database",
+  mysql: "database", apex: "salesforce", pem: "key", jwt: "key", pgp: "key", asc: "key", "ssh-key": "key", netrc: "key", pgpass: "key", htpasswd: "key", credentials: "key", secret: "key", secrets: "key", crt: "certificate", cer: "certificate",
+  dotenv: "tune", env: "tune", envrc: "tune", npmrc: "npm", dot: "uml", graphviz: "uml", gv: "uml", uml: "uml", math: "tex", katex: "tex", biblatex: "bibliography", bib: "bibliography", "4th": "forth", tfvars: "terraform", opentofu: "opentofu", sol: "solidity",
+  restructuredtext: "markdown", m: "matlab", octave: "matlab", golang: "go", viml: "vim", vbnet: "visualstudio", toml: "toml", diagram: "mermaid", ndjson: "json", https: "http",
+};
+const byLanguage = { dark: lower(languageIds), light: lower(light.languageIds ?? {}) };
+const byEnd = { dark: sets.dark[1], light: sets.light[1] };
+
+/** The name of the icon for a language, as a fence names it. Nothing when the theme has none. */
+export function iconOfLanguage(name: string): { dark: string; light?: string } | null {
+  const it = name.toLowerCase();
+  const own = Object.hasOwn(LANGUAGES, it) ? LANGUAGES[it]! : undefined;
+  const dark = own ?? byLanguage.dark.get(it) ?? byEnd.dark.get(it);
+  if (!dark || dark === file) return null;
+  const other = own ? undefined : byLanguage.light.get(it) ?? byEnd.light.get(it);
   return other && other !== dark ? { dark, light: other } : { dark };
 }

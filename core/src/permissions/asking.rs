@@ -35,6 +35,9 @@ impl Permissions {
                 GrantRequest::Listen { .. } => {
                     "this session cannot ask the user to allow a local port"
                 }
+                GrantRequest::PageSite { .. } => {
+                    "this session cannot ask the user about the sites of a page"
+                }
                 _ => "this session cannot ask the user about the browser",
             })
         })?;

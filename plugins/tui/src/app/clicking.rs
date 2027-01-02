@@ -37,6 +37,10 @@ impl App {
 
     /// Take a click. `None` when there was nothing under it that takes one.
     pub(crate) fn click(&mut self, event: &MouseEvent) -> Option<Action> {
+        // A click anywhere puts the list of the keys away, and does nothing behind it.
+        if is_click(event) && std::mem::take(&mut self.keys_shown) && self.on_a_page() {
+            return Some(Action::None);
+        }
         // The rows of the agents say themselves what is to be asked for.
         if is_click(event)
             && self.front() == Front::Agents

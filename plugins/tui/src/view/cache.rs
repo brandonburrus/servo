@@ -291,7 +291,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
         });
     // What a group holds is told from what comes after it by standing further in.
     let indent = match key.group {
-        Some(group) if group.opened => INDENT.min(settings.width.saturating_sub(MARK + 1)),
+        Some(group) if group.opened => INDENT.min(settings.width.saturating_sub(gutter() + 1)),
         _ => 0,
     };
     let mut draw = |lines: &mut Vec<Line<'static>>,
@@ -334,7 +334,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             let has_summary = summary.is_some();
             if let Some(text) = &summary {
                 lines.push(Line::default());
-                let text = one_line(text, settings.width.saturating_sub(MARK));
+                let text = one_line(text, settings.width.saturating_sub(gutter()));
                 stops.push(Stop {
                     item: Spot::Group(start),
                     from: lines.len(),

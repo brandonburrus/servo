@@ -272,7 +272,7 @@ pub(crate) const PAGES: [(&str, &str); 21] = [
 pub(crate) mod canvas {
     pub(crate) const HELP: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain] [--site HOST]...
        canvas style [<name>]
        canvas ls [<name>]
        canvas read <name>
@@ -282,18 +282,29 @@ usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
 
 Run `canvas <subcommand> --help` for one of them.
 
-Show the user a page beside the conversation in their Servo app. Use it where looking or trying
-says more than text: a chart, a table to sort, a diagram, a design to choose from. Write one HTML
-file, and show it again under the same name after you change it.
+Show the user something visually, on a page beside the conversation in their Servo app. It can be
+anything custom: a dashboard, designs to compare, a prototype to try, an explanation with controls.
+Write one HTML file, and show it again under the same name after you change it.
+
+Simpler things need no canvas, because the app already renders them in your replies: GitHub
+Flavored Markdown with tables that the user can sort, code blocks with colors, diffs, LaTeX
+formulas, JSON, YAML, and CSV, diagrams and charts in Mermaid, diagrams in Graphviz and PlantUML,
+and previews of SVG and HTML.
 
 The page has no network. Scripts, styles, and pictures are in the file or are files in its folder.
+What it has to have from a site, the user can allow: see --site in `canvas show --help`.
 In the page:
   servo.saved        what it kept the last time, or null
   servo.save(value)  keep up to 1 MB as JSON, which is there again after a restart
-Plain HTML looks like the app by itself, in light and dark, so write little or no CSS, with
-light-dark() for a color of your own. Read `canvas style --help` before your first page: it has the
-classes, icons, and colors, and how to get diagrams and charts from Mermaid. Plugins can have
-canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
+Every page gets default CSS, so plain HTML looks like the app, in light and dark. Your own CSS
+overrides it for anything custom, with light-dark() for your colors, and `canvas show --plain`
+leaves it out. Use JavaScript to make the page interactive. Read `canvas style --help` before your
+first page: it has the classes, icons, and colors, and how to get diagrams and charts from Mermaid.
+Plugins can have canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
+
+The side panel is often as narrow as a phone, 320 to 400 pixels, and the user can widen it. Make
+every page work at both: one column that becomes more where there is room, no fixed widths, and
+what has to be wide scrolls inside its own block, never the page.
 
 ",
         exit_codes!()
@@ -301,7 +312,7 @@ canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
 
     const SHOW: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain] [--site HOST]...
 
 Show an HTML file, or replace the canvas of that name with it. It keeps what it saved. Without
 --name it has the name of the file, and without --title that of the page. --icon gives its tab an
@@ -309,6 +320,11 @@ icon that `canvas style --help` lists, unless the user chose one. --plain leaves
 for a page that is to look like something else, such as the design of a website. The last 10
 versions are kept. Scripts, styles, and pictures that the page names must be in the folder of the
 file, and all of it is at most 10 MB. It prints the errors that the page had while it loaded.
+
+--site cdn.jsdelivr.net asks the user to let the page load from that host, with https. Give it once
+for each. The page can then send there whatever it holds, so ask only for what it cannot do
+without, such as live data or a large library. The page is shown either way, and a yes stays for
+its name.
 
 ",
         exit_codes!()
@@ -348,6 +364,10 @@ Mermaid: <pre class=\"mermaid\">flowchart LR ...</pre> is drawn for you, in the 
 without a script, and so are its charts (pie, xychart-beta, gantt, quadrantChart). It is drawn again
 when a script changes its text. Use it for diagrams and simple charts, and SVG of your own where the
 user should point at values.
+
+On a narrow page, pre, tables, pictures, and diagrams shrink or scroll by themselves, and grid and
+bar wrap. In a layout of your own, use grid-template-columns: repeat(auto-fit, minmax(min(200px,
+100%), 1fr)), or minmax(0, 1fr) for one column, so that it does not grow with what is in it.
 
 ",
         exit_codes!()

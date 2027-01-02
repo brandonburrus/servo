@@ -109,7 +109,7 @@ pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
 pub use settings::settings;
 pub use source::FactSource;
-pub use theme::{list_themes, load_theme};
+pub use theme::{list_themes, load_theme, theme_files};
 
 /// Where the JSON Schema of a config file is published (ADR-0077).
 const SCHEMA_URL: &str = "https://getservo.dev/config.json";

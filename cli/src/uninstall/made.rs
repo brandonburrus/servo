@@ -108,10 +108,11 @@ const FOLDERS: &[Folder] = &[
     }),
     (RUN_DIR, |name| {
         let user = name.strip_prefix("servo-");
-        matches!(name, "hosts" | "programs" | "teller.lock" | newest::FILE)
-            || user.is_some_and(|user| {
-                !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit())
-            })
+        matches!(
+            name,
+            "hosts" | "programs" | "teller.lock" | "browser.lock" | newest::FILE
+        ) || user
+            .is_some_and(|user| !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit()))
     }),
     (AUTOMATIONS_DIR, |name| {
         // The owner's own, as their config is, with the log of each.

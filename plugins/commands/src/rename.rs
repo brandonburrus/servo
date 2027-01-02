@@ -23,12 +23,13 @@ impl SlashCommand for Rename {
     }
 
     fn usage(&self) -> &str {
-        "<name>"
+        "[name]"
     }
 
     fn details(&self) -> &str {
         "Names this session for `/sessions` and `servo session ls`.\n\n\
          - Takes the place of the first line of the first message, and survives a resume\n\
+         - With no name, the one it has is put in the prompt to change\n\
          - One line, trimmed and cut to 60 characters; naming again replaces it\n\
          - Works while a turn is running\n\
          - A session with no first message yet has no log to name"
@@ -42,10 +43,14 @@ impl SlashCommand for Rename {
     ) -> Result<()> {
         let name = args.trim();
         if name.is_empty() {
-            services.notice(
-                NoticeKind::Feedback,
-                "/rename takes the name to give this session: /rename <name>",
-            );
+            // The name it has is where most new ones start.
+            let line = format!("/rename {}", session.title().unwrap_or_default());
+            if services.fill_prompt(&line).is_err() {
+                services.notice(
+                    NoticeKind::Feedback,
+                    "/rename takes the name to give this session: /rename <name>",
+                );
+            }
             return Ok(());
         }
         // A name is a record in the log, not a turn, so it is not held back for

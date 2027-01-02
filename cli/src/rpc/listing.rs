@@ -168,7 +168,8 @@ fn now(host: &HostRecord) -> Option<Now> {
             .with_agents(host.agents)
             .with_surfaces(host.surfaces)
             .with_attended(host.attended)
-            .with_event(event),
+            .with_event(event)
+            .with_wants_browser(host.wants_browser),
     )
 }
 

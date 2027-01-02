@@ -2206,6 +2206,10 @@
           },
           "type": "array"
         },
+        "is_unused": {
+          "description": "Whether the project has no session, archived ones included, so that nobody needs it.",
+          "type": "boolean"
+        },
         "profile": {
           "description": "The profile of its pages, as `browser.proxy` names it.",
           "type": "string"
@@ -4734,6 +4738,73 @@
       ],
       "type": "object"
     },
+    "DefinedSkill": {
+      "description": "What a `SKILL.md` says, but for its instructions.",
+      "properties": {
+        "argument_hint": {
+          "description": "What to type after `/<name>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "editable": {
+          "description": "Whether an app can change it. One in a folder of another tool it cannot.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "How many other files its folder has.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Its `SKILL.md`.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope"
+        },
+        "starts": {
+          "$ref": "#/$defs/SkillStarts"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DefinedSkills": {
+      "properties": {
+        "skills": {
+          "description": "By name. Of two with one name, only the one that is used.",
+          "items": {
+            "$ref": "#/$defs/DefinedSkill"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "The files that could not be read.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
+      ],
+      "type": "object"
+    },
     "DeleteAgent": {
       "description": "Delete a definition that an app can change.",
       "properties": {
@@ -4766,6 +4837,28 @@
       },
       "required": [
         "agreed"
+      ],
+      "type": "object"
+    },
+    "DeleteSkill": {
+      "description": "Delete the `SKILL.md` of a skill that an app can change, and its folder when nothing else is in it.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "hash"
       ],
       "type": "object"
     },
@@ -10996,6 +11089,29 @@
           "type": "object"
         },
         {
+          "description": "A page that the model made may load from this site, and send there what it holds.",
+          "properties": {
+            "page": {
+              "description": "The title of the page.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, which is reached with `https`.",
+              "type": "string"
+            },
+            "type": {
+              "const": "page_site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "site"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A page of this site may put this file into the folder of the session.",
           "properties": {
             "address": {
@@ -11523,6 +11639,18 @@
       ],
       "type": "object"
     },
+    "LendBrowser": {
+      "description": "Say whether this app has a browser for the sessions that it does not have open. While any app\ndoes, a session that had one before keeps its command, and\n[`wants_browser`](super::Now::wants_browser) when it needs to be opened for it.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "LineCounts": {
       "description": "How many lines a file gained and lost.",
       "properties": {
@@ -11846,6 +11974,23 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ListSkills": {
+      "description": "List the skills that a session would find in folders, without those of Agent Plugins.",
+      "properties": {
+        "cwd": {
+          "description": "The folder that the session would be in. Left out, only the owner's are listed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ListThemes": {
+      "description": "List the themes that change the colors of an app.",
       "type": "object"
     },
     "ListWidgets": {
@@ -13496,6 +13641,10 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "wants_browser": {
+          "description": "Whether a command of it waits for an app with a browser to open it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -18598,6 +18747,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "without": {
+          "description": "Sessions that are about to be deleted, which count as gone in\n[`is_unused`](BrowserProject::is_unused).",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -18933,6 +19089,25 @@
       "required": [
         "id",
         "file"
+      ],
+      "type": "object"
+    },
+    "ReadSkill": {
+      "description": "Read one of the [`DefinedSkills`], to change it.",
+      "properties": {
+        "cwd": {
+          "description": "As it was listed with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -21461,6 +21636,61 @@
       ],
       "type": "object"
     },
+    "SkillStarts": {
+      "description": "Who can start a skill.",
+      "oneOf": [
+        {
+          "enum": [
+            "both",
+            "model",
+            "nobody"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "Only a person, with `/<name>`.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillText": {
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex",
+          "description": "Of the file as it was read, for [`WriteSkill`] and [`DeleteSkill`]."
+        },
+        "instructions": {
+          "description": "What the model reads, as Markdown.",
+          "type": "string"
+        },
+        "skill": {
+          "$ref": "#/$defs/DefinedSkill"
+        }
+      },
+      "required": [
+        "skill",
+        "instructions",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "SkillWritten": {
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex",
+          "description": "Of the file as it is now."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "hash"
+      ],
+      "type": "object"
+    },
     "Skipped": {
       "description": "A stored session that could not be read.",
       "properties": {
@@ -22360,7 +22590,15 @@
           "type": "string"
         },
         "id": {
-          "$ref": "#/$defs/SessionId"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose folder it goes to. Without one it is the owner's own, and goes to their\ndownloads."
         },
         "name": {
           "description": "What the site calls it.",
@@ -22368,7 +22606,6 @@
         }
       },
       "required": [
-        "id",
         "file",
         "name"
       ],
@@ -22501,6 +22738,83 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "ThemeColors": {
+      "description": "The colors that a theme has beside those of `dark` or `light`, each as `#rrggbb`.",
+      "properties": {
+        "app": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What only an app has.",
+          "type": "object"
+        },
+        "code": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "error": {
+          "description": "Why its file cannot be used. Then it has no colors.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "light": {
+          "description": "Whether it is for a light page.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "page": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Its file, unless it is built in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ThemeFiles": {
+      "properties": {
+        "folder": {
+          "description": "Where the owner's theme files are, whether or not the folder is there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "themes": {
+          "description": "The built-in ones with high contrast, then the owner's by name.",
+          "items": {
+            "$ref": "#/$defs/ThemeColors"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "themes"
       ],
       "type": "object"
     },
@@ -24571,6 +24885,58 @@
       ],
       "type": "object"
     },
+    "WriteSkill": {
+      "description": "Write the skill of this name in the owner's folder or a trusted project's. What the file\nsays beyond these fields stays as it is.",
+      "properties": {
+        "argument_hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "A folder of the project, for [`ConfigScope::Project`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of the file that this changes. Left out for a new one."
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope",
+          "default": "user"
+        },
+        "starts": {
+          "$ref": "#/$defs/SkillStarts",
+          "default": "both"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "instructions"
+      ],
+      "type": "object"
+    },
     "WrittenFile": {
       "description": "A file that was saved.",
       "properties": {
@@ -24755,6 +25121,15 @@
       "from": "app",
       "params": {
         "$ref": "#/$defs/KeepBrowserTabs"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "browser.lend": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LendBrowser"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
@@ -25693,6 +26068,42 @@
         "$ref": "#/$defs/RunningSessions"
       }
     },
+    "skills.delete": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/DeleteSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "skills.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListSkills"
+      },
+      "reply": {
+        "$ref": "#/$defs/DefinedSkills"
+      }
+    },
+    "skills.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/SkillText"
+      }
+    },
+    "skills.write": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/WriteSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/SkillWritten"
+      }
+    },
     "storage": {
       "from": "app",
       "params": {
@@ -25709,6 +26120,15 @@
       },
       "reply": {
         "$ref": "#/$defs/TrimReport"
+      }
+    },
+    "themes.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListThemes"
+      },
+      "reply": {
+        "$ref": "#/$defs/ThemeFiles"
       }
     },
     "usage": {

@@ -71,6 +71,11 @@ const VIEW_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' blob: 
     media-src data: blob: RESOURCES; connect-src CONNECT; \
     form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'";
 
+/// The worker that draws Graphviz, which is WebAssembly. It loads nothing, not even from here.
+const GRAPHS: &str = "/assets/graph-worker-";
+/// The same as in `app/shell/graph-policy.txt`.
+const GRAPH_POLICY: &str = "default-src 'none'; script-src 'wasm-unsafe-eval'";
+
 /// Where the one connection is.
 const CONNECT: &str = "/connect";
 /// Where a page of the settings asks for the browsers, and changes who they are.
@@ -319,13 +324,14 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
             let policy = LIVE_POLICY.replace("PORT", &port.to_string());
             HeaderValue::from_str(&policy).expect("a number is fine in a header")
         }
-        (VIEW, _) => request
+        (path, _) if path == VIEW || path == FRAME && request.uri().query().is_some() => request
             .uri()
             .query()
             .and_then(view_policy)
             .and_then(|it| HeaderValue::from_str(&it).ok())
             .unwrap_or(HeaderValue::from_static(FRAME_POLICY)),
         (LIVE | FRAME, _) => HeaderValue::from_static(FRAME_POLICY),
+        (path, _) if path.starts_with(GRAPHS) => HeaderValue::from_static(GRAPH_POLICY),
         _ => HeaderValue::from_static(POLICY),
     };
     let mut answer = if asked == Some(here.host.as_str()) {

@@ -24,6 +24,29 @@ test("the settings show their pages, and keep what is chosen", () =>
     expect(readFileSync(app.world.config, "utf8")).toContain("permissions");
   }));
 
+test("a shortcut is given to something else, and a theme file colors every window", () =>
+  inApp({}, async (app) => {
+    const themes = join(app.world.home, ".servo/themes");
+    mkdirSync(themes, { recursive: true });
+    const theme = (side: string) => writeFileSync(join(themes, "harbor.json"), JSON.stringify({ extends: "dark", app: { sidebar: { background: side }, panel: "#122d30" } }));
+    theme("#243b5a");
+    const settings = await app.settings();
+    await settings.click('[aria-label="Settings pages"] button', "Shortcuts");
+    await settings.click('[aria-label="New session"] button');
+    await settings.page.press("Meta", "k");
+    await settings.click("button", "Move");
+    await expect.poll(() => app.shell.look.keys).toEqual({ new: "Cmd+KeyK", search: null });
+    await settings.click('[aria-label="Settings pages"] button', "Appearance");
+    await settings.click('[aria-label="In dark mode"] button');
+    await settings.click("button", "Harbor");
+    await expect.poll(() => app.shell.look.themes?.dark?.name).toBe("harbor");
+    expect(app.shell.look.themes!.dark!.colors).toMatchObject({ "--sb-side": "#243b5a", "--pn-side": "#122d30" });
+    // It was changed in an editor, and the owner comes back.
+    theme("#5a2443");
+    app.shell.menu("active");
+    await expect.poll(() => app.shell.look.themes!.dark!.colors["--sb-side"]).toBe("#5a2443");
+  }));
+
 // The switch comes with a branch of its own.
 const HAS_SWITCH = readFileSync(new URL("../src/model/pages.ts", import.meta.url), "utf8").includes("Show terminal sessions");
 test.skipIf(!HAS_SWITCH)("the switch for terminal sessions shows and hides them in the main window", () =>

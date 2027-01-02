@@ -327,6 +327,16 @@ export interface AgentsState {
 }
 
 /**
+ * The owner lets a page load from `site`, for as long as the session exists. The page can send
+ * there whatever it holds.
+ */
+export interface AllowCanvasSite {
+  name: string;
+  /** A whole host name, such as `cdn.jsdelivr.net`. */
+  site: string;
+}
+
+/**
  * The owner says whether a view may reach its sites. A yes holds for all views of that server,
  * until one wants another site. A no holds for the session.
  */
@@ -1389,6 +1399,8 @@ export interface BrowserProject {
   config?: BrowserConfigSite[];
   /** The hosts that have cookies in it. */
   cookies?: string[];
+  /** Whether the project has no session, archived ones included, so that nobody needs it. */
+  is_unused?: boolean;
   /** The profile of its pages, as `browser.proxy` names it. */
   profile: string;
   /** As it was asked for. */
@@ -1642,6 +1654,8 @@ export interface CanvasDrawn {
   errors?: string[];
   /** Whether the session is in view, so that the owner can see it. */
   is_shown?: boolean;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** One canvas of the session, or one that a plugin can open. */
@@ -1659,6 +1673,8 @@ export interface CanvasFacts {
   is_open: boolean;
   kind?: CanvasKind;
   name: string;
+  /** The sites that the owner lets this page load from, by host. A plugin's has none. */
+  sites?: string[];
   title: string;
   /** How often its page was replaced, from 1. 0 for one that was never open. */
   version: number;
@@ -1699,6 +1715,11 @@ export interface CanvasPage {
   /** What the page kept for the next time. */
   saved?: JsonValue;
   /**
+   * The sites that it may load from: those that the owner let it, and those of the config. Each
+   * is a host, or `*.` and a name for all below it, and is reached with `https` alone.
+   */
+  sites?: string[];
+  /**
    * The canvas's own copy of Servo's styles, which go before those of the page. A page that
    * wants none, and that of a plugin, has none.
    */
@@ -1712,6 +1733,8 @@ export interface CanvasSeen {
   log?: string[];
   /** The text of the page, when it is there. */
   text?: string | null;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** The canvases of the session. It is also sent whenever one of them is not what it was. */
@@ -2679,7 +2702,8 @@ export interface ContextPart {
 export interface ContextUse {
   /**
    * What the context is made of: what every request begins with, then `Conversation` and
-   * `Command output` when `used` is known. Empty when the prompt is not.
+   * `Command output` when `used` is known. What came from commands that use an
+   * MCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.
    */
   parts?: ContextPart[];
   /**
@@ -2826,6 +2850,29 @@ export interface DefinedAgents {
   warnings?: Warning[];
 }
 
+/** What a `SKILL.md` says, but for its instructions. */
+export interface DefinedSkill {
+  /** What to type after `/<name>`. */
+  argument_hint?: string | null;
+  description: string;
+  /** Whether an app can change it. One in a folder of another tool it cannot. */
+  editable?: boolean;
+  /** How many other files its folder has. */
+  files?: number;
+  name: string;
+  /** Its `SKILL.md`. */
+  path: string;
+  scope: ConfigScope;
+  starts?: SkillStarts;
+}
+
+export interface DefinedSkills {
+  /** By name. Of two with one name, only the one that is used. */
+  skills: DefinedSkill[];
+  /** The files that could not be read. */
+  warnings?: Warning[];
+}
+
 /** Delete a definition that an app can change. */
 export interface DeleteAgent {
   cwd?: string | null;
@@ -2840,6 +2887,13 @@ export interface DeleteSession {
    * is deleted.
    */
   agreed: Deletion;
+}
+
+/** Delete the `SKILL.md` of a skill that an app can change, and its folder when nothing else is in it. */
+export interface DeleteSkill {
+  cwd?: string | null;
+  hash: Sha256Hex;
+  path: string;
 }
 
 /** A session that is deleted. */
@@ -5659,6 +5713,15 @@ export interface GrantRequestUpload {
   site: string;
 }
 
+/** A page that the model made may load from this site, and send there what it holds. */
+export interface GrantRequestPageSite {
+  type: "page_site";
+  /** The title of the page. */
+  page: string;
+  /** The host, which is reached with `https`. */
+  site: string;
+}
+
 /** A page of this site may put this file into the folder of the session. */
 export interface GrantRequestDownload {
   type: "download";
@@ -5676,6 +5739,7 @@ export type GrantRequest =
   | GrantRequestSite
   | GrantRequestScript
   | GrantRequestUpload
+  | GrantRequestPageSite
   | GrantRequestDownload;
 
 /** What confines the session's commands, and who approves an exception. */
@@ -6160,6 +6224,15 @@ export interface LearnedMemory {
   session: SessionId;
 }
 
+/**
+ * Say whether this app has a browser for the sessions that it does not have open. While any app
+ * does, a session that had one before keeps its command, and
+ * `wants_browser` when it needs to be opened for it.
+ */
+export interface LendBrowser {
+  on: boolean;
+}
+
 /** How many lines a file gained and lost. */
 export interface LineCounts {
   added: number;
@@ -6332,6 +6405,16 @@ export interface ListSessions {
 export interface ListSettings {
   /** The folder that they are for. Left out, only the owner's config is read. */
   cwd?: string | null;
+}
+
+/** List the skills that a session would find in folders, without those of Agent Plugins. */
+export interface ListSkills {
+  /** The folder that the session would be in. Left out, only the owner's are listed. */
+  cwd?: string | null;
+}
+
+/** List the themes that change the colors of an app. */
+export interface ListThemes {
 }
 
 /** Ask which widgets the owner has. None is started. */
@@ -7241,6 +7324,8 @@ export interface Now {
   state: RunState;
   /** How many surfaces show it. */
   surfaces: number;
+  /** Whether a command of it waits for an app with a browser to open it. */
+  wants_browser?: boolean;
 }
 
 /**
@@ -10042,6 +10127,11 @@ export interface ReadBlocks {
 /** Ask what the browser holds of some projects. */
 export interface ReadBrowserProjects {
   projects: string[];
+  /**
+   * Sessions that are about to be deleted, which count as gone in
+   * `is_unused`.
+   */
+  without?: SessionId[];
 }
 
 /** Read the tabs that a session had, for when the app was started again. */
@@ -10315,6 +10405,13 @@ export interface ReadSessionFile {
   /** One of the files of the command. */
   file: ChangedFile;
   id: SessionId;
+}
+
+/** Read one of the `DefinedSkills`, to change it. */
+export interface ReadSkill {
+  /** As it was listed with. */
+  cwd?: string | null;
+  path: string;
 }
 
 /** Read what the session and everything below it spent. */
@@ -12051,6 +12148,29 @@ export interface SkillBlock {
   name: string;
 }
 
+/** Who can start a skill. */
+export type SkillStarts =
+  | "both"
+  | "model"
+  | "nobody"
+  /** Only a person, with `/<name>`. */
+  | "owner"
+  | NewerWord;
+
+export interface SkillText {
+  /** Of the file as it was read, for `WriteSkill` and `DeleteSkill`. */
+  hash: Sha256Hex;
+  /** What the model reads, as Markdown. */
+  instructions: string;
+  skill: DefinedSkill;
+}
+
+export interface SkillWritten {
+  /** Of the file as it is now. */
+  hash: Sha256Hex;
+  path: string;
+}
+
 /** A stored session that could not be read. */
 export interface Skipped {
   id: SessionId;
@@ -12902,7 +13022,11 @@ export type SystemRole =
 export interface TakeDownload {
   /** Its name in the folder that the browser downloads into. */
   file: string;
-  id: SessionId;
+  /**
+   * The session whose folder it goes to. Without one it is the owner's own, and goes to their
+   * downloads.
+   */
+  id?: SessionId | null;
   /** What the site calls it. */
   name: string;
 }
@@ -13067,6 +13191,29 @@ export interface TextBlock {
   /** Provider metadata for this text, returned untouched. */
   opaque?: ProviderOpaque | null;
   text: string;
+}
+
+/** The colors that a theme has beside those of `dark` or `light`, each as `#rrggbb`. */
+export interface ThemeColors {
+  /** What only an app has. */
+  app?: { [key: string]: string };
+  code?: { [key: string]: string };
+  /** Why its file cannot be used. Then it has no colors. */
+  error?: string | null;
+  /** Whether it is for a light page. */
+  light?: boolean;
+  name: string;
+  page?: string | null;
+  /** Its file, unless it is built in. */
+  path?: string | null;
+  roles?: { [key: string]: string };
+}
+
+export interface ThemeFiles {
+  /** Where the owner's theme files are, whether or not the folder is there. */
+  folder?: string | null;
+  /** The built-in ones with high contrast, then the owner's by name. */
+  themes: ThemeColors[];
 }
 
 /** How much of a thought the terminal surface shows while the model has it. */
@@ -14226,6 +14373,23 @@ export interface WriteHandoff {
   to?: HandoffTo;
 }
 
+/**
+ * Write the skill of this name in the owner's folder or a trusted project's. What the file
+ * says beyond these fields stays as it is.
+ */
+export interface WriteSkill {
+  argument_hint?: string | null;
+  /** A folder of the project, for `ConfigScope::Project`. */
+  cwd?: string | null;
+  description: string;
+  /** Of the file that this changes. Left out for a new one. */
+  hash?: Sha256Hex | null;
+  instructions: string;
+  name: string;
+  scope?: ConfigScope;
+  starts?: SkillStarts;
+}
+
 /** A file that was saved. */
 export interface WrittenFile {
   /** As `FileContent::sha256`, for the next time that it is saved. */
@@ -14253,6 +14417,7 @@ export interface AppCalls {
   "browser.clear": { params: ClearBrowser; reply: EmptyResult };
   "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.lend": { params: LendBrowser; reply: EmptyResult };
   "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
@@ -14350,8 +14515,13 @@ export interface AppCalls {
   "sessions.tell": { params: TellOwner; reply: EmptyResult };
   "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
+  "skills.delete": { params: DeleteSkill; reply: EmptyResult };
+  "skills.list": { params: ListSkills; reply: DefinedSkills };
+  "skills.read": { params: ReadSkill; reply: SkillText };
+  "skills.write": { params: WriteSkill; reply: SkillWritten };
   "storage": { params: ReadStorage; reply: StorageReport };
   "storage.trim": { params: TrimRequest; reply: TrimReport };
+  "themes.list": { params: ListThemes; reply: ThemeFiles };
   "usage": { params: ReadUsage; reply: UsageReport };
   "voice.cancel": { params: CancelVoice; reply: EmptyResult };
   "voice.install": { params: InstallVoice; reply: EmptyResult };
@@ -14420,6 +14590,7 @@ export interface SessionCalls {
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
   "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
+  "canvas.allow": { params: AllowCanvasSite; reply: EmptyResult };
   "canvas.call": { params: CallCanvas; reply: CanvasCalled };
   "canvas.close": { params: CloseCanvas; reply: EmptyResult };
   "canvas.get": { params: ReadCanvas; reply: CanvasPage };

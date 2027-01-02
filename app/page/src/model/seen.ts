@@ -27,6 +27,8 @@ const widthOf = (code: number) => (code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0
 
 /** `text` with each hidden character spelled out. A line break stays one. */
 export const spelled = (text: string) => spelledWith(text, []).text;
+/** The same for code, where a tab is the room before a line and nothing hidden. */
+export const spelledCode = (text: string) => text.split("\t").map(spelled).join("\t");
 
 /**
  * The same, with `marks` moved along with the text. They come in UTF-8 bytes of `text`, as Servo

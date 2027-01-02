@@ -467,7 +467,7 @@ fn a_wake_fires_once_the_other_session_is_done_and_two_never_wait_for_each_other
 
     here.catch_up();
     here.wait_for("Servo continued after limit the requests finished");
-    here.wait_for("& limit the requests finished: 31 tests pass.");
+    here.wait_for("&  limit the requests finished: 31 tests pass.");
     here.wait_for("Now it is rebased.");
     here.wait_until_idle();
     let woken = ours.requests()[2].to_string();

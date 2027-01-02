@@ -10,7 +10,7 @@
 use std::ffi::OsString;
 
 use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_plugin_sdk::Registering;
+use servo_agent_plugin_sdk::{Registering, nearest};
 
 use crate::args::{
     self, Access, AutomationArgs, Command, ConfigArgs, Fail, GitHubArgs, HelpTopic, McpArgs,
@@ -2188,6 +2188,17 @@ pub(crate) fn children(parent: HelpTopic) -> impl Iterator<Item = &'static Verb>
     VERBS
         .iter()
         .filter(move |verb| verb.parent == parent && verb.topic != HelpTopic::Root)
+}
+
+/// The command under `parent` that `word` was most likely meant to be. One that is not listed
+/// is not told.
+pub(crate) fn meant(parent: HelpTopic, word: &str) -> Option<&'static str> {
+    nearest(
+        word,
+        children(parent)
+            .filter(|verb| is_listed(verb))
+            .map(|verb| verb.name),
+    )
 }
 
 /// `a`, `a and b`, or `a, b, and c`, with `last` as the word before the last item.

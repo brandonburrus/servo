@@ -2554,6 +2554,7 @@ impl Session {
                 let steered = self.transcript.is_steered(&size.id);
                 ContextEntry::new(size.id, size.role, size.bytes)
                     .with_output_bytes(size.output_bytes)
+                    .with_mcp_bytes(size.mcp_bytes)
                     .with_steered(steered)
                     .with_tool_calls(size.tool_calls)
             })

@@ -1,0 +1,6 @@
+{
+  "$schema": "../page/node_modules/@tauri-apps/cli/config.schema.json",
+  "identifier": "dev.getservo.app",
+  "mainBinaryName": "servo-app",
+  "bundle": { "targets": ["deb"], "icon": ["icons/icon.png"] }
+}

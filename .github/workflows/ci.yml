@@ -148,7 +148,8 @@ jobs:
         run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
 
   # The types that an app reads `servo rpc` with, compiled and tried. That they fit the
-  # schema is an invariant, which `Lint (invariants)` checks. The runner has Node.
+  # schema is an invariant, which `Lint (invariants)` checks. The SDKs for TypeScript and Python are
+  # held to their own tests here too, which need no `servo`.
   app-types:
     name: App types
     needs: plan
@@ -163,8 +164,21 @@ jobs:
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
       - name: Compile and try the types
         run: task app:test
+      - name: Check the SDK for TypeScript
+        run: task sdk:typescript
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Check the SDK for Python
+        run: task sdk:python
 
   # The Mac app's shell, on a Mac: its format, lint, and tests, with the page built into it.
   # A Mac is only asked for when the app or the protocol changed.
@@ -193,6 +207,87 @@ jobs:
           workspace: app/shell
       - name: Check the shell and run its tests
         run: task mac:shell
+
+  # The same shell on Linux, where the real app is started and used too.
+  linux-app:
+    name: Linux app
+    needs: [plan, servo-build]
+    if: needs.plan.outputs.app == 'true'
+    # The oldest Ubuntu that the app is for. What is built here runs on newer ones too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install WebKit and a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool python3-gi
+      - name: Allow bubblewrap
+        run: scripts/allow-bubblewrap.sh
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
+        with:
+          name: linux-app
+          workspace: app/shell
+      - name: Download servo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo
+          path: target/debug
+      - name: Check the shell and use the app
+        env:
+          SERVO_BIN: ${{ github.workspace }}/target/debug/servo
+        run: task linux:test
+      - name: Pack the app
+        env:
+          # This `servo` is a large one, and the package is for the tests alone.
+          DPKG_DEB_COMPRESSOR_LEVEL: "1"
+        run: |
+          strip -o "$RUNNER_TEMP/servo" target/debug/servo
+          python3 scripts/linux-package.py app/shell/target/debug/servo-agent-app "$RUNNER_TEMP/servo" target/linux
+      - name: Install the package, and use the app from it
+        run: app/shell/test/package.sh target/linux/*.deb --needs-its-rule
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-package
+          path: target/linux/*.deb
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # The same package on the newest Ubuntu.
+  linux-app-newest:
+    name: Linux app on the newest Ubuntu
+    needs: [plan, linux-app]
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends dbus-daemon xvfb xauth openbox xdotool python3-gi
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-package
+          path: target/linux
+      - name: Install the package, and use the app from it
+        run: app/shell/test/package.sh target/linux/*.deb
 
   # What the app's page does, in three jobs side by side. None needs a Mac, and none compiles `servo`.
   # First its model, with the sessions of the `servo` of this commit.
@@ -516,7 +611,8 @@ jobs:
     name: Build servo
     needs: plan
     if: needs.plan.outputs.e2e == 'true' || needs.plan.outputs.app == 'true'
-    runs-on: ubuntu-latest
+    # One job that uses it, the Linux app's, is on this older Ubuntu, where a newer one's build does not start.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

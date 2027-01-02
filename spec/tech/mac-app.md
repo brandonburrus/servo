@@ -106,7 +106,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space: one bar with a colored segment for each part, where those under 0.5% of the window share a grey one, and a row for each with its color, its size, and its share of the window, the largest first. The parts are the conversation, the output of commands, the system prompt, the tools, the commands, the MCP servers, the skills, the agents, the workflows, and the context files. `Compact` and `Open inspector` are below. What another
+  red from 90%. A click shows what takes the space: one bar with a colored segment for each part, where those under 0.5% of the window share a grey one, and a row for each with its color, its size, and its share of the window, the largest first. The parts are the conversation, the output of commands, the system prompt, the tools, the commands, the MCP servers (their lines in the command list, and all that their commands printed, such as instructions, tools, and answers), the skills, the agents, the workflows, and the context files. `Compact` and `Open inspector` are below. What another
   plugin adds to the prompt has that plugin's name, and what takes nothing is left out. The
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
@@ -142,6 +142,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
+- **The keyboard goes through the list**: `↑` and `↓` open the session above and below, and the list keeps the keyboard. `Return` renames the one in view, and `⌘Delete` archives it, which `Undo` takes back. From anywhere, `⌥⌘↓` and `⌥⌘↑` go to the
+  next and the previous one.
+- **A session with a message that was not sent has a small pencil**, while another one is in view.
 - **Sessions that call the owner are first**, whatever their workspace and however the rest is grouped, and without a heading. Those that wait for an
   answer come before those that stopped, and among each the one that is there longest. The session is only there meanwhile, and goes back to its place once it
   is answered or seen. A filter does not hide it. The workspace says at its name how many of its sessions wait for an answer.
@@ -174,7 +177,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [its pull request](#pull-requests). Under the headings nothing stands before a title. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session is its name alone.
-- **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
+- **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place, with the conversation still in view: `Return`
   keeps the new one, and `Esc` the old. The heading `Projects` opens those of every workspace, and so does `Sessions`, which it is called without groups.
   The icon of `Projects` folds all of them, and stays a chevron while they are folded.
 - **Under the pointer a workspace has two buttons**: [its settings](#settings), and a `+` for a new session.
@@ -383,6 +386,9 @@ owner, in the order of their cards and with what each is about, its project, and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
 `Return` choose, and `Esc` closes it.
 
+The words of a name can come in any order. A file is also found by letters of its name with others between them, after all that have what was typed as it is, and so it is for `@`. Every action of the menus that can be used now is among the
+commands, with its shortcut.
+
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26, but without Liquid Glass.
@@ -410,6 +416,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   Its lines and what its rows begin with are 16 from its edge, and a small button in a row has the same room above, below, and beside it. A test measures that in every menu.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
+- **A menu goes to what is typed**, to the entry whose name begins with it, and with `Home` and `End` to its ends, as the system's do.
 - **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
 - **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
@@ -537,14 +544,17 @@ How these pages work:
   The words change with a turn and never while the owner looks at them.
 - **The button that sends is quiet while the field is empty**, and has its color once there is something to send. While a turn runs
   and the field is empty, it stops the turn.
+- **Each message and the end of each turn say when that was**, while the pointer is there: `9:38 AM` beside the buttons of a message, and `Completed in 3m 34s at 9:42 AM`. Above the first message of another day stands `Today`, `Yesterday`, or its date. A
+  conversation that is all of today has no such line.
+- **What a warning or an error has between backticks is drawn as code.**
 - **A turn that failed says so where it ended**, [with what helps](#when-a-turn-fails).
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
   inserts mentions, skills, and commands. `Return` sends, `⇧Return` starts a new line, and
   `⌘Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
-  dictation are the system's own. A draft is kept for each session, also through an update or a
+  dictation are the system's own, and code is not checked for spelling. What is typed after a click in the conversation goes there too. A draft is kept for each session, also through an update or a
   crash.
 - **`Esc` does one thing at a time**, the first that applies: ends what an input method is
-  composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
+  composing, closes a list, the search, or a sheet, [refuses on a card](#being-asked), then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
@@ -722,22 +732,28 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **Code of more than 24 lines shows its first 20** in a conversation, and a button for the others. Opening it keeps its first lines in place, and closing it keeps the button there. Code that is still written folds from 21 lines on. A fence that names its file (`rust src/main.rs`,
   `rust:src/main.rs`, or `title="src/main.rs"`) has that over it in place of the language, and a click opens it.
 - **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
-- **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
+- **A copy button is as far from the top as from the side**, level with the first line of the code or the header. The buttons of a block show only while the pointer is over it or the keyboard is in it, and have a ground of their own only under the pointer.
+- **The name over a block has the icon of its language or file** in front, or one for code where the theme has none. A color in CSS has a chip of it in front.
 - **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
 - **Some blocks of code in a conversation show as what they are**, by the language of their fence. Traces, logs, and folders are also known by their lines when the fence names none. Each keeps its text for the copy button and the search, and is cut
   after 20 lines like other code.
   - **JSON and YAML** open and close, with an arrow right before each key. What is deeper than three levels begins closed and says what is in it, such as `3 items`. A click with `⌥` does the same to all that is inside. JSON in one long line gets a line for each name, unless a value
-    would change by that.
+    would change by that. Two buttons expand and collapse all. In HCL, nginx, and BibTeX, what is in braces opens and closes in the same way.
+  - **JSON Lines** have a row for each record, which opens to its names. One arrow opens and closes it.
   - **Changes** (`diff`) have a part for each file, with its icon, its counts, and its lines as in `Changes`. Without the names of files they are lines of code.
   - **Commands** are copied without the `$` before them and without what they printed. One can go on over lines, such as a loop or a quote. A button puts them [at a prompt in `Terminal`](#terminals).
   - **Stack traces** of Python, JavaScript, Java, Rust, and Go have what went wrong in red, and open the files of the project at their line. Two or more calls in libraries after each other are one row until it is pressed.
-  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it.
+  - **Files with keys in them** (`pem`, `jwt`, `.env`, `.npmrc`, `.netrc`, and the like, and keys and tokens without a language) show a button in place of each value, from the first character on. It shows that value, and one beside the copy button shows all. The copy has the values. A search doesn't find them.
+    Under a token is how it is signed and until when it is good, and what it says once it is shown. Values such as `true` or `${NAME}` are not hidden. This holds for Markdown in chats, files, and notes too, unless the owner comments on the lines.
+  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it. In a syslog the words say it, such as `Failed`.
+  - **Times in a crontab** have what they mean beside them, such as `On weekdays at 02:30`.
+  - **A text in LaTeX** reads as it prints, with its titles, lists, tables, and formulas, and `Show code` switches to the text. What the app doesn't know in it shows as it was written.
   - **CSV and TSV** are a table, which sorts and copies like any other.
-  - **HTTP** has the method and the status in color, and a body of JSON folds.
-  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed.
+  - **HTTP** has the method and the status in color, and a body of JSON folds. A mail (`mime`) is taken apart at its boundaries.
+  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed, and two buttons expand and collapse all.
   - **SVG and HTML** have a preview, and `Show code` switches to the text. A drawing is a picture, so it runs nothing and loads nothing. In a dark window one with dark colors stands on white. A page is in [the frame of canvases](canvases.md), up to 480 high, and reaches nothing. Only a whole page without
     scripts shows at once, with a policy that lets none run. Any other begins as code and waits for a click, since a script that never ends would hold up the app each time the conversation opens. A link in a page asks first. A drawing with more than 20,000 parts stays code.
-  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters and tables over 10,000 cells stay lines.
+  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters or with a word of 3,000 has no colors. Code over 60,000 characters and tables over 10,000 cells stay lines.
 - **LaTeX is drawn as a formula** wherever Markdown is: `$x$`, `\(x\)`, `$$x$$`, `\[x\]`, and a fence with `math` or `latex`. One that stands alone is in the middle and has a button that copies it. Amounts of money, names of variables in a shell, and words in escaped brackets stay text
   (`model/formula.ts` has the rules), and so does a formula that can't be read. While a reply is written, one shows once it is whole. The search does not look in them.
   - The library is [KaTeX](https://katex.org) (MIT), which the owner approved. It is part of the app with its fonts, comes with the first formula, and may not link, load, or name anything.
@@ -756,6 +772,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
   over the whole window, which draws it up to twice as large, and smaller until its text gets hard to read.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
+  - It stands in the text without a box and without a name, and its buttons lie over its corner while the pointer is on it. Its source has both, as all code has.
   - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
     node is in the color of its name. A box is a step lighter than the ground that the diagram stands on, and a step darker in light mode, also in a card and in the side panel. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
     classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
@@ -766,6 +783,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
   - `drawing-fixed.ts` puts right what no setting of mermaid changes, such as dates that run into each other. A commit without a name has none in the picture, since
     mermaid makes one up.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
+- **Graphviz and PlantUML are drawn in the same way** (`dot`, `graphviz`, `plantuml`, `puml`), by [Viz.js](https://github.com/mdaines/viz-js) and [PlantUML's own library](https://www.npmjs.com/package/@plantuml/core) (both MIT, approved by the owner). Each has a worker of its own, which begins with the first such
+  diagram. Its policy lets it run WebAssembly, which Graphviz is, and load nothing. PlantUML wants a page to draw in, so `worker-page.ts` is what it needs of one. Colors that such a diagram brings along stay, on a white ground in a dark window.
 - **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.
 
@@ -773,7 +792,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
 [voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
-records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, and
+records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, until
+the owner changes it under Shortcuts. The page hears it itself, because a menu can't tell when a key is let go, and
 `/voice` does the same as a click. The field shows words as they are
 recognized, a level, and the time. Nothing is sent by it: `Return` and the send button only stop a recording.
 
@@ -793,9 +813,13 @@ recognized, a level, and the time. Nothing is sent by it: `Return` and the send 
 
 ## Being asked
 
-A question, a permission, or a sandbox rerun is a card. **It has a fixed place**, between the
-conversation and the field, so nothing that is written above can move its buttons. One card is
-shown, the oldest first, with `1 of 3` when more wait.
+A question, a permission, or a sandbox rerun is a card. **It stands in the place of the message
+field**, so nothing that is written above can move its buttons. One card is shown, the oldest first,
+with `1 of 3` when more wait. The row under the field, with the model and the mode, stays.
+
+- **The draft is kept** behind the card, and is in the field again once the card is answered.
+- **`Write a message` brings the field back.** The card is one line above it then, with what it asks, its command, and `Answer`, which opens it again, as `⌘J` does.
+- **A card that comes while the owner writes is that one line from the start**, so no letter lands on it. It is one when they typed in the last four seconds and the field has something in it.
 
 - **What was allowed leaves no line of its own.** Its command is there, and the answer goes into the fold with it.
 - **A card can be answered at once**, by owner decision, however long its command is. Only the second press of a double click is left
@@ -815,8 +839,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A request that is newer than the app** offers only `No`.
 - **A workflow that wants to start** shows its steps as a small diagram, with its inputs and its limits. `Cancel` is at the left, `Always allow <name>` and `Start` at the right.
 - **A question with a [page](automations.md#making-one)** shows its sections where a command would stand, with the last choice at the left and the others at the right. With a page that is newer than the app, the last choice is the only one, which changes nothing.
-- **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
-  go on from it. VoiceOver announces a new card. No choice answers to `Return`.
+- **The card has the keyboard**, as the field had it, but no button of it does, so neither `Return` nor `Space` answers by itself. `⌘J` goes to its first choice, and `Tab` and `Space` go on from there. VoiceOver announces a new card.
+- **The owner's own words are a line in the card.** What is typed goes there. On a permission it says `No, and tell it what to do instead`, and `Return` refuses with that as the reason.
+- **`Esc` refuses or skips**, and the next one stops the turn. With words in the line, the first leaves them and goes back to the card.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address
   `localhost:4321`, and who can open it: programs on this Mac, and nothing outside it. The choices are `No`, `Always in this project`, `This session`, and `Once`.
 - **A [question of the model](#a-question-of-the-model)** has its choices on the card.
@@ -834,9 +859,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
 - **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
-- **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
-  the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.
-- **`Skip`**, at the top right of the card, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
+- **The line for the owner's own words** is the answer when nothing is chosen, [also without a choice](rpc.md#what-the-session-connection-gains), and goes along with a choice when there is one.
+- **`Skip`**, at the top of the card, declines, as `Esc` does, and the model hears that.
 - **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered, except for a question that waited, whose answer is a message.
 
 ## The panel
@@ -944,7 +968,7 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
 - **`⌃` with the backtick key** shows the terminal and puts the keyboard there, or closes the panel when it has it already. While a
-  terminal has the keyboard, only shortcuts with `⌘` belong to the app, and `Esc` goes to the shell.
+  terminal has the keyboard, only shortcuts with `⌘`, and those with `⌃` that something in the menus has, belong to the app, and `Esc` goes to the shell.
 - **Text that a program prints cannot act on the app**: it cannot read or write the clipboard, set the window's title, or open a
   link by itself. A link opens with a `⌘` click, and asks as in the conversation.
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
@@ -1073,18 +1097,22 @@ The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
-| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
+| Appearance | Light, dark, or as the system is, [the colors of each](#themes), fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| [Shortcuts](#shortcuts) | The keys of everything in the menus, the one that opens the quick window, and what the message field has | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Widgets | The owner's [widgets](widgets.md#in-the-mac-app): on or off, where their lines stand, looking at one, removing one, and making one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
+| [Git](#git-hooks-and-instructions) | Worktrees and the names of branches, what Auto-Merge may do and when it stops, and how far back a session can be undone | Only whether sessions get a worktree |
 | [GitHub](#github) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | On its page, only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | On its page, only lower |
 | Agents | [What holds for all agents, and the owner's own](#agents) | On its page |
-| Skills | The owner's skills, and those of plugins with their name | On its page |
+| [Skills](#skills) | The owner's skills, and those of plugins with their name | On its page |
+| [Hooks](#git-hooks-and-instructions) | The owner's [hooks](extensions.md#hooks), and how many each plugin brings | No |
+| [Instructions](#git-hooks-and-instructions) | How Servo writes its replies, which files with instructions it reads, and where a long one is cut | No |
 | Plugins | [Agent Plugins](#agent-plugins), and the built-in plugins with whether each is on | No |
 | MCP servers | [The owner's servers](#mcp-servers), each with its state, tools, and sign-in | On its page |
 | Storage | [What sessions take](#storage), the limits, and trimming | No |
@@ -1110,21 +1138,40 @@ have nothing for a single one.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
 
+### Shortcuts
+
+- **`⌘W` closes what is in use**: a file, a web page, or a terminal in the side panel, then the tab of the panel, and from the conversation the window. `⇧⌘W` always closes the window. `⌃Tab` and `⌃⇧Tab` go through the tabs of the panel, or through those inside
+  the one that has the keyboard.
+- **Every item of the menus that only the app has** can have another shortcut, or none. Those that open a page or a menu and have none by themselves are in the list too.
+- **A click on the keys listens for new ones**, `Delete` takes them off, and `Esc` leaves them. While a window listens, the menus do nothing, except for quitting and for opening the settings.
+- **A shortcut has one owner.** One that something else in the app has can be moved, which the page asks first, and that one then has none. What every app has, such as `⌘C` and `⌘W`, is refused with its name, and so is a key that
+  text is written with.
+- **The menus, the hints, and the tips show what the owner chose**, and one with `⌃` leaves a terminal that has the keyboard. Only what differs from the app's own is kept, with the app's preferences.
+- **Only the Mac app has this page.** A browser keeps most shortcuts for itself, and the Linux app has those of its page as they are.
+
+### Themes
+
+- **Light and dark each have a theme of their own**: the app's, the terminal's one with high contrast, or a [theme file](config.md#themes) that extends one of that side. The choice is the app's, apart
+  from the terminal's `theme` key ([ADR-0191](../adr/0191-a-theme-file-colors-the-app-too.md)).
+- **A file works as it is.** The app takes its page, its text, its accent, and its colors for code, and makes the steps between them, such as the sides and what is selected.
+- **Its entry `app` has what only the app shows.** The left sidebar, the side panel, the message field, code, and the terminal can each have colors of their own, and what such a part leaves out is that of the window.
+- **A changed file shows** when the owner comes back to the app. One that can't be used is listed with the reason, and a theme that was chosen keeps its last good colors.
+
 ### A workspace
 
 One page has all that can be set for a workspace, so nothing about it has to be looked for elsewhere:
 
 1. **Its name, icon, color, and folder.** The icons to choose from are folded away behind `Change…`.
-2. **New sessions**: the model, the effort, the model for titles and summaries, compaction, and whether they get a worktree.
-3. **Permissions**: the mode, the rules, the sandbox, and the network.
-4. **Limits** on cost, tokens, requests, and turns.
+2. **New sessions**: the model, the model for titles and summaries, compaction, and whether they get a worktree.
+3. **Permissions**: the mode and the network.
+4. **Limits** on cost, tokens, and turns.
 5. **The project's own agents, skills, and MCP servers.**
-6. **Trust**, and `Remove from Servo`, which hides the workspace with its sessions until one is started there. It deletes nothing.
+`Remove from Servo` is in the menu of the workspace in the sidebar. Planned here are the effort, the rules, a limit on requests, and trust.
 
 - **What is under 2 to 5 is the project's `.servo.json`**, and the files beside it. The page says that it is for everyone who works on the project. The name, icon,
   and color are the owner's alone.
-- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`. One that it sets is marked, with `Use my default`, which removes it from the file.
-- **Permissions and limits can only be stricter here**, never looser. The looser choices are shown and cannot be pressed, and a line says why.
+- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`, which is also the choice that removes it from the file.
+- **Permissions and limits can only be stricter here**, never looser. The looser choices are left out, and a line says why.
 
 ### GitHub
 
@@ -1149,6 +1196,19 @@ The page has [the owner's config for agents](subagents.md) first, and then the o
   workspace's page the same file under the project's `.servo/agents/`.
 - **Agents can be changed and deleted here**, but not renamed. One in a folder of another tool has `Show in Finder` instead, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
+
+### Skills
+
+- **`New skill` asks for** a name, when to use it, what to type after its name, who may start it (`You and Servo`, `Only you`, `Only Servo`, or `Nobody`), and its instructions. It becomes `~/.servo/skills/<name>/SKILL.md`, or from a
+  workspace's page the same under the project's `.servo/skills/`.
+- **They are changed and deleted like [agents](#agents)**, and [fields that the page does not show](rpc.md#about-skills) stay in the file. One in a folder of another tool has `Show in Finder` instead.
+
+### Git, hooks, and instructions
+
+- **Git** has the keys of `worktree`, `auto_merge`, and `checkpoints` that the owner may set, with what each does in words.
+- **A hook is when, what, and how long.** The form lists every [event](extensions.md#hooks) in words, with what a hook may do then, and what its filter is held against. A program is typed in one line and split into its words, with quotes and without a shell. It needs its full
+  path, and an address needs `https` unless it is on this Mac. Headers that the form does not show stay.
+- **Instructions** holds `session.output_instructions` and what `context_files` reads.
 
 ### Agent Plugins
 
@@ -1209,6 +1269,8 @@ The page decides all of this from [`sessions.watch`](rpc.md), and tells Servo wi
 hosts need not say it too. It does so only while macOS lets the app show notifications. A session that a
 terminal has open is that terminal's to tell. Which events are told is `tui.notifications.on`, so the
 switches in the settings hold for the terminal as well. Whether the text is shown is a choice of the app alone.
+
+**The app's icon in the Dock has a number**, that of the sessions that call the owner, as [the menu bar](#the-menu-bar-and-the-quick-window) has. A switch on the page `Notifications` takes it away.
 
 | Notification | What can be done from it |
 |---|---|
@@ -1358,7 +1420,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
 | [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. So are the [views of MCP servers](canvases.md#views-of-mcp-servers) in the conversation, which can be pinned above the message field. Planned are sites and notes |
-| Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
+| Later | Vim editing |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up
 to date in a folder the two share, with titles, states, and times and nothing from a conversation,

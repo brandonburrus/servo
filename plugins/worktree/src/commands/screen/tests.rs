@@ -134,7 +134,7 @@ async fn the_worktrees_are_grouped_by_who_is_in_them() {
             "# You are here",
             "●main []",
             "# In use",
-            "◜tests [Go to its session]",
+            "⋯tests [Go to its session]",
             "# Free",
             "release [Start a session here]",
             "spare [Start a session here, Remove]",
@@ -229,7 +229,7 @@ async fn only_a_session_that_can_be_opened_can_be_gone_to() {
     );
     shop.look(&said, &[(GO, "spare")], vec![]).await;
     assert!(
-        rows(&said).contains(&"◜spare []".to_owned()),
+        rows(&said).contains(&"⋯spare []".to_owned()),
         "{:?}",
         rows(&said)
     );

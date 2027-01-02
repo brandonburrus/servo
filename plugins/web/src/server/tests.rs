@@ -28,6 +28,11 @@ const PAGE: &[File] = &[
         packed: b"script",
     },
     File {
+        path: "/assets/graph-worker-a.js",
+        media: "text/javascript",
+        packed: b"worker",
+    },
+    File {
         path: "/frame.html",
         media: "text/html; charset=utf-8",
         packed: b"frame",
@@ -428,6 +433,11 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
         assert!(frame.contains(it), "{it} in {frame}");
     }
     assert!(!frame.contains("allow-same-origin"), "{frame}");
+    let graphs = running.get("/assets/graph-worker-a.js", &host).await;
+    assert!(
+        graphs.contains("default-src 'none'; script-src 'wasm-unsafe-eval'\r\n"),
+        "{graphs}"
+    );
     let index = running.get("/", &host).await;
     assert!(index.contains("frame-src 'self';"), "{index}");
     // The page of a plugin's server goes to that server alone.
@@ -461,6 +471,11 @@ async fn the_frame_of_a_view_reaches_the_sites_in_its_address_alone() {
     ] {
         assert!(open.contains(it), "{it} in {open}");
     }
+    // The frame of a page of the model has the same once it names sites, and is closed without.
+    let page = "/frame.html?connect=https://a.example&resources=https://a.example";
+    let page = running.get(page, &host).await;
+    let scripts = "script-src 'unsafe-inline' blob: https://a.example;";
+    assert!(page.contains(scripts), "{page}");
     let closed = running.get("/view.html?connect=&resources=", &host).await;
     assert!(closed.contains("connect-src 'none';"), "{closed}");
     for odd in [

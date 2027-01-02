@@ -1,6 +1,6 @@
 //! Small readings of text that every part of the format shares.
 
-use servo_agent_plugin_sdk::letters_apart;
+pub(crate) use servo_agent_plugin_sdk::nearest;
 
 /// The longest heading, and the longest fixed choice is shorter still.
 pub(crate) const HEADING_MAX: usize = 60;
@@ -44,17 +44,6 @@ pub(crate) fn listed(text: &str) -> Option<Vec<&str>> {
     (depth == 0).then_some(parts)
 }
 
-/// The one of `known` that `word` was most likely meant to be.
-pub(crate) fn nearest<'a>(word: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let word = word.to_lowercase();
-    known
-        .into_iter()
-        .map(|name| (letters_apart(&word, &name.to_lowercase()), name))
-        .min_by_key(|(far, _)| *far)
-        .filter(|(far, name)| *far <= (name.chars().count() / 3).max(1))
-        .map(|(_, name)| name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,14 +56,6 @@ mod tests {
         );
         assert_eq!(listed("risk (one of low"), None);
         assert_eq!(listed("low)"), None);
-    }
-
-    #[test]
-    fn the_nearest_word_is_offered_only_when_it_is_near() {
-        let known = ["read only", "repeat", "retry"];
-        assert_eq!(nearest("readonly", known), Some("read only"));
-        assert_eq!(nearest("Repeat", known), Some("repeat"));
-        assert_eq!(nearest("temperature", known), None);
     }
 
     #[test]

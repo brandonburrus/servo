@@ -3,6 +3,7 @@ import { daysOld, isOld } from "./browser/age";
 import { flowTitle } from "./flows";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
 import { capital, sentence, sized } from "./words";
+import { HERE } from "./system";
 
 export interface Choice {
   kind: "no" | "always" | "session" | "once";
@@ -364,6 +365,14 @@ export function answerWith(ask: Ask, choice: Choice, globs: string[]): Servo.Ans
   return choice.answer;
 }
 
+/** Whether the model can be told why `ask` is refused. */
+export const takesReason = ({ choices: [no] }: Ask): boolean => no?.kind === "no" && "permission_id" in no.answer;
+/** The answer `no` with what the owner has to say to the model. */
+export function refusedWith(no: Choice, words: string): Servo.Answer {
+  const reason = words.trim();
+  return reason && "permission_id" in no.answer ? { ...no.answer, answer: { deny: { reason } } } : no.answer;
+}
+
 export function because(cause: Servo.PermissionCause): string {
   const from = (source: string | null | undefined) =>
     !source ? "" : source === "-c" ? " from -c" : ` in ${spelled(short(source))}`;
@@ -421,6 +430,13 @@ function grant(
       ask.choices = [no, once];
       return ask;
     }
+    case "page_site": {
+      const ask = empty(it.order, `Let “${spelled(request.page)}” load from ${spelled(request.site)}?`);
+      ask.page = `https://${spelled(request.site)}`;
+      ask.reasons = ["The page can also send there whatever is on it."];
+      ask.choices = [no, { ...once, name: "Yes, for this page" }];
+      return ask;
+    }
     case "download": {
       const { size } = request;
       const ask = empty(it.order, `Download ${spelled(request.name)}?`);
@@ -454,7 +470,7 @@ function listens(
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   const dir = it.agent?.dir ?? call?.dir;
   if (dir) ask.reasons.push(`In ${spelled(short(dir))}`);
-  ask.reasons.push("Programs on this Mac can then connect to it");
+  ask.reasons.push(`Programs on ${HERE} can then connect to it`);
   ask.choices = choices;
   return ask;
 }

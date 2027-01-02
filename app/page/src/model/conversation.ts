@@ -1,10 +1,11 @@
 import type * as Servo from "servo-protocol";
+import { reached } from "../host/view-at";
 import { Browser } from "./browser/browser";
-import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
+import { type Mark, Marks, joined, isOfPage, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { isSilent } from "./attention";
 import { Branches } from "./branches";
-import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
+import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, refusedWith, widgetIn } from "./ask";
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
@@ -109,6 +110,9 @@ export const canvasTab = (name: string): Tab => `${CANVAS}${name}`;
 export const canvasOf = (tab: Tab | null): string | null => (tab?.startsWith(CANVAS) ? tab.slice(CANVAS.length) : null);
 export const widgetOf = (tab: Tab | null): string | null => (tab?.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
 
+/** What takes the place of the message field: a question or a permission by its order, what Servo needs before it opens the session, or a view that asks. */
+export type CardKey = number | "need" | "sites";
+
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
   session: string | null = null;
@@ -129,13 +133,18 @@ export class Conversation extends Store {
   asks: Ask[] = [];
   /** The questions that the model goes on without, and that are closed. */
   waitsLater: Ask[] = [];
-  /** The one of those that is open, with the message that was in the field before it. */
-  private opened: { id: Servo.QuestionId; draft: string } | null = null;
+  /** The one of those that is open. */
+  private opened: Servo.QuestionId | null = null;
   /** Those that the owner closed, the last one last. They wait behind the others. */
   private closed: Servo.QuestionId[] = [];
-  /** How far the owner is in questions that have several steps, and what they typed to answer one that they closed. */
+  /** How far the owner is in questions that have several steps. */
   private steps = new Map<Servo.QuestionId, Steps>();
-  private typed = new Map<Servo.QuestionId, string>();
+  /** What the owner typed on the card of each, by its order. It is apart from the message in the field, which waits until the card is gone. */
+  private own = new Map<number, string>();
+  /** The card that is one line over the message field, and not in its place. */
+  private folded: CardKey | null = null;
+  /** Whether the owner is in the middle of a message, which a card that comes then does not take away. */
+  isWriting: (() => boolean) | null = null;
   /** The plan that is written, waits, or is worked on. */
   plan: Servo.PlanFacts | null = null;
   /** One that was completed while it was in view. It stays there until the owner closes it. */
@@ -303,6 +312,17 @@ export class Conversation extends Store {
     says: (text) => this.slash.sayOf("widgets", text),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
   });
+  /** What the owner marked on pages of the browser and on canvases. */
+  readonly pageMarks = new Marks(() => {
+    this.browser?.hasMarked();
+    this.canvases.pins();
+    this.changed();
+  });
+  /** What on the page beside the conversation can be called something with `typed` in it. */
+  async onPage(typed: string): Promise<Mark[]> {
+    const canvas = this.isPanelOpen ? canvasOf(this.panelTab) : null;
+    return canvas !== null ? this.canvases.named(canvas, typed) : ((await this.browser?.named(typed)) ?? []);
+  }
   /** The pages that the model shows, and those of plugins. An agent has none. */
   readonly canvases: Canvases = new Canvases({
     ask: this.inSession.ask,
@@ -313,7 +333,10 @@ export class Conversation extends Store {
     shows: (name, isFirst) => isFirst && this.panel === null && !this.isPanelOpen && this.showPanel(true, canvasTab(name)),
     goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
+    marks: this.pageMarks,
+    draft: () => this.draft,
     reaches: async (address) => this.desk.host.reaches?.(address),
+    reachesSites: async (sites) => this.desk.host.reachesSites?.(reached(sites)),
   });
   /** The views of MCP servers. What an agent of it was shown has only a line. */
   readonly mcpViews: McpViews = new McpViews({
@@ -371,10 +394,11 @@ export class Conversation extends Store {
     super();
     this.draft = "";
     this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking, {
-      read: () => (this.session ? desk.tabsOf(this.session) : null),
+      read: () => (this.session && desk.tabsOf(this.session).files) || null,
       // One that has not begun is gone with the app.
-      write: (it) => this.session && desk.keepTabs(this.session, it),
+      write: (it) => this.session && desk.keepTabs(this.session, { files: it }),
     });
+    this.canvases.subscribe(() => this.keepsCanvases());
     this.merging = new Merging(this, {
       asks: this.inSession, server: () => this.server, settingsChanged: () => desk.takeSettings(),
       fails: (error) => this.stage.is !== "needs" && this.fail(Problem.of(error)),
@@ -491,10 +515,19 @@ export class Conversation extends Store {
   get isBusy() {
     return this.isWorking || this.asks.length > 0 || this.sending.length > 0 || this.jobs.count > 0;
   }
-  /** The question that the field answers. */
-  get answering(): Question | null {
-    const question = this.asks[0] && this.questionIn(this.asks[0]);
-    return question?.takesWords ? question : null;
+  /** Whether the card `key` is in the place of the message field. */
+  isInPlace(key: CardKey): boolean {
+    return this.folded !== key;
+  }
+  /** Make the card `key` one line, so that the owner can write a message, or open it again with `null`. */
+  folds(key: CardKey | null) {
+    if (this.folded === key) return;
+    this.folded = key;
+    this.changed();
+  }
+  /** The card `key` is new, and is one line while the owner writes. */
+  stacks(key: CardKey) {
+    this.folds(this.isWriting?.() ? key : null);
   }
   get isNew() {
     return this.stage.is === "new";
@@ -519,8 +552,9 @@ export class Conversation extends Store {
   }
   private wrote(text: string) {
     this.draft = text;
-    this.browser?.marks.look(text);
+    this.pageMarks.look(text);
     this.browser?.pins();
+    this.canvases.pins();
     this.keepDraft();
     this.changed();
     // A name that is still being typed is not asked for.
@@ -592,6 +626,7 @@ export class Conversation extends Store {
       return;
     }
     if (this.stage.is !== "stored" || !session) return;
+    this.recallsCanvases(session);
     this.comes(true);
     if (this.desk.isRunning(session)) return void this.open().catch(() => {}).finally(() => this.comes(false));
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -601,6 +636,19 @@ export class Conversation extends Store {
         this.fail(it);
       } else this.show(it.blocks, !!it.older, it.waiting, it.plan);
     });
+  }
+
+  /** The canvases that were open come back with their tabs at once, and the panel as it was when the app last ran. */
+  private recallsCanvases(session: string) {
+    const kept = this.desk.host.frame ? this.desk.tabsOf(session).canvases : null;
+    if (!kept || this.inside || !this.canvases.recalls(kept.open)) return;
+    if (this.panel === null && kept.front !== null && this.canvases.of(kept.front)) this.showPanel(true, canvasTab(kept.front));
+  }
+  private keepsCanvases() {
+    if (!this.session || this.inside || !this.canvases.isListed) return;
+    const open = this.canvases.open.map(({ name, title, kind, icon }) => ({ name, title, kind: kind ?? "page", icon: icon ?? null }));
+    const front = this.isPanelOpen ? canvasOf(this.panelTab) : null;
+    this.desk.keepTabs(this.session, { canvases: open.length ? { open, front } : null });
   }
 
   private comes(is: boolean) {
@@ -618,7 +666,7 @@ export class Conversation extends Store {
     this.isLoaded = true;
     this.isComing = false;
     this.read();
-    this.opensForWidgets();
+    this.opensForBeside();
   }
 
   /** Find out what waits, and whether the newest turn failed. */
@@ -785,28 +833,17 @@ export class Conversation extends Store {
   private sorts(all: Ask[]) {
     const idOf = (it: Ask) => it.question?.id;
     const has = (id: Servo.QuestionId) => all.some((it) => idOf(it) === id);
-    for (const kept of [this.steps, this.typed]) for (const id of kept.keys()) if (!has(id)) kept.delete(id);
+    for (const id of this.steps.keys()) if (!has(id)) this.steps.delete(id);
+    for (const order of this.own.keys()) if (!all.some((it) => it.order === order)) this.own.delete(order);
     this.closed = this.closed.filter(has);
-    for (const it of all) {
-      // A message that was being typed as it came is no answer to it.
-      if (it.steps && !it.isLater && !this.steps.has(idOf(it)!)) this.steps.set(idOf(it)!, { ...begun(it.steps), aside: this.draft.trim() });
-    }
-    const { opened } = this;
-    if (opened && !has(opened.id)) this.takesBack();
+    if (this.opened && !has(this.opened)) this.opened = null;
     const rank = (it: Ask) => this.closed.indexOf(idOf(it)!);
-    const isOpen = (it: Ask) => idOf(it) === this.opened?.id;
+    const isOpen = (it: Ask) => !!this.opened && idOf(it) === this.opened;
     const asks = [...all.filter((it) => !it.isLater), ...all.filter((it) => it.isLater && isOpen(it))];
     const later = all.filter((it) => it.isLater && !isOpen(it)).sort((a, b) => rank(a) - rank(b));
+    if (asks[0] && !asks[0].isLater && asks[0].order !== this.asks[0]?.order) this.stacks(asks[0].order);
     if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
     if (JSON.stringify(later) !== JSON.stringify(this.waitsLater)) this.waitsLater = later;
-  }
-
-  /** Put the message back that was in the field before a question was opened. */
-  private takesBack() {
-    const draft = this.opened?.draft;
-    this.opened = null;
-    // With what was typed since, which may be an answer that did not get there.
-    if (draft) this.write([draft, this.draft].filter(Boolean).join("\n\n"), "undone");
   }
 
   private putOlder(blocks: Servo.Block[], hasMore: boolean) {
@@ -883,6 +920,7 @@ export class Conversation extends Store {
   open(answers?: Servo.Answers): Promise<string> {
     this.isQuiet = false;
     this.warn(this.unsaid.splice(0));
+    this.isAttended();
     if (this.handle && this.hasView) return Promise.resolve(this.handle);
     this.opening ??= (this.inside ? this.openIn(this.inside.of) : this.reallyOpen(answers)).finally(() => {
       this.opening = null;
@@ -890,25 +928,46 @@ export class Conversation extends Store {
     return this.opening;
   }
 
-  /** It is being opened, or was, only for what widgets show. Nobody asked for it, so nothing is said of it. */
+  /** It is being opened, or was, only for what is beside it. Nobody asked for it, so nothing is said of it. */
   private isQuiet = false;
   /** What there was to say of that, until something is done with the session. */
   private unsaid: Servo.Warning[] = [];
   private opensSoon: ReturnType<typeof setTimeout> | undefined;
-  /** A widget runs in the host of a session, so one that is looked at for a moment is opened for them. */
-  opensForWidgets() {
+  /** Widgets and canvases need the host of a session, so one that is looked at for a moment is opened for them. */
+  opensForBeside() {
     clearTimeout(this.opensSoon);
-    if (!this.desk.hasWidgets) {
-      if (this.stage.is !== "open" && this.widgets.all.length) this.widgets.shows([]);
-      return;
-    }
-    const waits = () => this.viewers > 0 && !this.inside && !!this.session && this.stage.is === "stored" && this.desk.hasWidgets;
+    if (!this.desk.hasWidgets && this.stage.is !== "open" && this.widgets.all.length) this.widgets.shows([]);
+    const waits = () => this.viewers > 0 && !this.inside && !!this.session && this.stage.is === "stored" && (this.desk.hasWidgets || this.canvases.areAwaited);
     if (waits())
       this.opensSoon = setTimeout(() => {
         if (!waits() || !this.isLoaded || this.server.state.is !== "ready") return;
-        this.open().catch(() => {});
+        this.open().catch(() => this.canvases.areAwaited && this.canvases.ends());
         this.isQuiet = true;
       }, SOON);
+  }
+
+  /** Nobody asked for it but a command that waits for its browser, so Servo does not count the owner as there. */
+  private isPreview = false;
+  /** Open it for a command of it that waits for the browser. */
+  opensForBrowser() {
+    if (this.inside || !this.browser || !this.session) return;
+    if (this.handle && this.stage.is === "open") return this.browser.offer(this.handle);
+    // What opens it already offers the browser then.
+    if (this.opening || this.stage.is !== "stored") return;
+    const isPreview = this.viewers === 0;
+    this.isPreview = isPreview;
+    this.opening = this.reallyOpen().finally(() => {
+      this.opening = null;
+    });
+    this.isQuiet = true;
+    // The command then says that nobody opened it.
+    this.opening.catch(() => {});
+  }
+  /** The owner does something with it, or looks at it. */
+  private isAttended() {
+    if (!this.isPreview) return;
+    this.isPreview = false;
+    this.presents();
   }
 
   /** Follow an agent, over the connection of its session. */
@@ -925,10 +984,11 @@ export class Conversation extends Store {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
     this.hasListed = false;
+    const asPreview = this.isPreview;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
+        ...(answers ? { answers } : {}), ...(asPreview ? { as: "preview" } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
         // Whenever it is needed again, so that its process can end while nobody looks.
         reopens: true,
         // A tab that closed and a connection that broke look the same from there.
@@ -956,6 +1016,7 @@ export class Conversation extends Store {
       );
       if ("needs" in opening) {
         if (this.isQuiet) throw new Problem("Servo needs an answer first", undefined, "needs");
+        this.stacks("need");
         this.stands({ is: "needs", need: opening.needs });
         throw new Problem("Servo needs an answer first", undefined, "needs");
       }
@@ -969,6 +1030,10 @@ export class Conversation extends Store {
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      // The owner may have come to it meanwhile.
+      if (asPreview && this.viewers) this.isPreview = false;
+      if (asPreview) this.inView = false;
+      if (asPreview && !this.isPreview) this.presents();
       for (const it of this.within.values()) if (it.viewers) it.look();
       this.desk.tellsWhoIsSeen();
       this.browser?.offer(handle);
@@ -979,6 +1044,7 @@ export class Conversation extends Store {
     } catch (error) {
       if (this.stage.is !== "needs") {
         this.handle = null;
+        this.isPreview = false;
         this.stands({ is: this.session ? "stored" : "new" });
       }
       throw error;
@@ -1150,11 +1216,12 @@ export class Conversation extends Store {
     this.hasView = false;
     for (const it of this.within.values()) it.wasLost();
     this.inView = true;
+    this.isPreview = false;
     this.activity = null;
     this.asks = [];
     this.waitsLater = [];
     this.reviews(undefined);
-    this.takesBack();
+    this.opened = null;
     this.queue = [];
     this.slash.drop();
     this.jobs.drop();
@@ -1166,12 +1233,19 @@ export class Conversation extends Store {
   private inView = true;
   private saysView: Promise<unknown> = Promise.resolve();
   isInView(is: boolean) {
-    const { handle } = this;
-    if (!handle || this.stage.is !== "open" || is === this.inView) return;
+    if (!this.handle || this.stage.is !== "open") return;
+    if (this.viewers) this.isAttended();
+    if (is === this.inView) return;
     this.inView = is;
+    this.presents();
+  }
+  /** Tell Servo how the owner has it. */
+  private presents() {
+    const { handle } = this;
+    if (!handle || this.stage.is !== "open") return;
     // One after the other, since Servo answers calls at the same time.
     this.saysView = this.saysView.then(async () => {
-      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: "surface", in_view: is });
+      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: this.isPreview ? "preview" : "surface", in_view: this.inView });
     }).catch(() => {});
   }
 
@@ -1342,7 +1416,7 @@ export class Conversation extends Store {
         this.refresh();
         this.seeksWork();
         this.closeIfIdle();
-        this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
+        this.pageMarks.ended(state.activity.last_turn?.reason === "completed");
       }
       this.merging.looks();
     }
@@ -1448,6 +1522,7 @@ export class Conversation extends Store {
     this.tab = tab ?? this.tab;
     if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
     if (is && tab === "Terminal") this.terminals?.opened();
+    this.keepsCanvases();
     if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
@@ -1658,8 +1733,7 @@ export class Conversation extends Store {
     // An agent is told words and nothing else.
     if (this.inside) return [];
     const all = this.attachments.of(this.draft);
-    // An answer is only words, so the files that it names are not read.
-    return this.answering ? all.filter((it) => it.is !== "text") : all;
+    return all;
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
@@ -1671,24 +1745,21 @@ export class Conversation extends Store {
   }
   /** What the owner marked on a page for the message. */
   get marks(): Mark[] {
-    return this.browser?.marks.of(this.draft) ?? [];
-  }
-  /** What is marked changed, which the field shows too. */
-  hasMarked() {
-    this.changed();
+    return this.pageMarks.of(this.draft);
   }
   /** What the page calls what the message at `order` names so. */
   markedAs(tag: string, order?: number): string | undefined {
-    const known = this.browser?.marks.names.get(tag);
+    const known = this.pageMarks.names.get(tag);
     if (known || order === undefined) return known;
-    let beside: string | undefined;
-    // The first one after the message is its own.
+    let beside: string[] = [];
+    // What stands right after the message is its own.
     this.transcript.lastBlock((it, at) => {
       if (at <= order) return null;
-      if (it.kind === "outside" && it.from === FROM) beside = it.message;
+      if (it.kind !== "outside") beside = [];
+      else if (isOfPage(it.from)) beside.push(it.message);
       return undefined;
     });
-    return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
+    return beside.flatMap((it) => readBeside(it) ?? []).find((it) => it.tag === tag)?.name;
   }
   /** Whether the block at `order` went with a message of the owner's, which is right before it and others of its kind. */
   isBeside(order: number): boolean {
@@ -1716,7 +1787,7 @@ export class Conversation extends Store {
   unmark(it: Mark) {
     const without = Marks.without(this.draft, it);
     if (without !== this.draft) this.write(without);
-    this.browser?.marks.drop(it);
+    this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
   opens({ path, lines, isFolder, name, held }: Mention) {
@@ -1738,7 +1809,7 @@ export class Conversation extends Store {
   }
   /** What the draft names, to draw it. */
   namedIn = (text: string): Said[] => {
-    const marks = this.browser?.marks.named(text) ?? [];
+    const marks = this.pageMarks.named(text);
     const names = this.attachments.named(text);
     if (!marks.length) return names;
     return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
@@ -1750,7 +1821,7 @@ export class Conversation extends Store {
 
   /** Whether files can go with what is in the field. */
   get takesFiles() {
-    return !this.inside && !this.answering && !isShell(this.draft);
+    return !this.inside && !isShell(this.draft);
   }
 
   /** The path of `file` in the folder that the session works in. Servo takes no file from elsewhere. */
@@ -1762,7 +1833,6 @@ export class Conversation extends Store {
   attach(given: Given[]) {
     if (!given.length) return;
     if (this.inside) return this.refuse(new Problem("A message to an agent can't carry files", "Write where a file is, and the agent reads it.", "warning"));
-    if (this.answering) return this.refuse(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
     if (isShell(this.draft)) return this.refuse(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
     this.toField?.();
     const mine = this.attachments;
@@ -2094,10 +2164,11 @@ export class Conversation extends Store {
       this.ofCommand = own;
       return this.run(command.slice(1), text.slice(command.length));
     }
-    const marks = this.browser?.marks.take(text) ?? [];
+    const marks = this.pageMarks.take(text);
     this.browser?.marksWith(null);
+    this.canvases.marksWith(null);
     // What Servo did there before is not about these.
-    if (marks.length) for (const { tab } of this.browser!.leaves) if (tab) tab.did = "";
+    if (marks.length) for (const { tab } of this.browser?.leaves ?? []) if (tab) tab.did = "";
     this.post(joined(text, marks), way, own, undefined, marks);
   }
   private isSent(text: string) {
@@ -2269,7 +2340,7 @@ export class Conversation extends Store {
   private letterBack({ id, line, text, own, attached, marks, views }: Letter) {
     // Nobody typed it, so it does not go into the field. Its button is there again.
     if (this.requests.has(id)) return this.forgets(id);
-    this.browser?.marks.back(marks);
+    this.pageMarks.back(marks);
     this.mcpViews.back(views);
     this.comesBack(line || (marks.length ? split(text).text : text), own ?? attached);
   }
@@ -2343,13 +2414,13 @@ export class Conversation extends Store {
       if (!mine) {
         const own = this.noneYet();
         const { text, notes } = split(it.text);
-        const isHere = this.browser?.marks.took(it.beside ?? [], notes);
+        const isHere = this.pageMarks.took(it.beside ?? [], notes);
         return this.comesBack(own.took(isHere ? { ...it, text } : it), own);
       }
       // The files are here, and they are given to Servo again when it is sent.
       for (const { attachment_id } of it.attachments ?? [])
         if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
-      this.browser?.marks.back(mine.marks);
+      this.pageMarks.back(mine.marks);
       if (mine.line) return this.comesBack(mine.line, mine.own ?? mine.attached);
       this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
@@ -2396,22 +2467,29 @@ export class Conversation extends Store {
     }
   }
 
-  /** Answer in the owner's own words, which come back when Servo does not take them. */
-  replyWith(question: Question, text: string) {
-    if (!this.handle) return;
-    if (this.attached.length) {
-      return this.refuse(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
-    }
-    this.settles();
-    this.write("");
-    const reply = inWords(question, text);
-    const ask = this.asks[0];
-    if (ask?.steps) return this.go(ask, answered(this.stepsOf(ask), reply));
-    this.server.callIn(this.handle, "answer", { question_id: question.id, reply }, (it) => {
-      if (!(it instanceof Problem)) return;
-      this.write([text, this.draft].filter(Boolean).join("\n\n"));
-      this.fail(it);
-    });
+  /** Answer with the words that the owner typed on the card. */
+  replyWith(ask: Ask) {
+    const question = this.questionIn(ask);
+    const text = this.ownFor(ask).trim();
+    if (!question || !text) return;
+    const steps = ask.steps && this.stepsOf(ask);
+    const reply = inWords(question, text, steps?.replies[steps.at])!;
+    if (ask.steps) return this.go(ask, answered(this.stepsOf(ask), reply));
+    // The words are on the card until it goes, so they are still there when Servo did not get them.
+    this.give({ question_id: question.id, reply });
+  }
+  /** What the owner typed on the card of `ask`. */
+  ownFor(ask: Ask): string {
+    return this.own.get(ask.order) ?? "";
+  }
+  writesOwn(ask: Ask, text: string) {
+    this.own.set(ask.order, text);
+    this.changed();
+  }
+  /** Refuse `ask`, and tell the model what the owner typed on its card. */
+  refuses(ask: Ask) {
+    const no = ask.choices[0];
+    if (no) this.give(refusedWith(no, this.ownFor(ask)));
   }
 
   /** The question of `ask` that can be answered now: one of its steps, or none while their summary is there. */
@@ -2423,25 +2501,18 @@ export class Conversation extends Store {
   }
   private go(ask: Ask, to: Steps) {
     this.steps.set(ask.question!.id, to);
-    if (!this.draft.trim()) this.write(wordsIn(to.replies[to.at] ?? null) ?? "");
-    this.changed();
+    this.writesOwn(ask, wordsIn(to.replies[to.at] ?? null) ?? "");
   }
-  /** What is in the field to answer the step of `ask` in view, which a message from before it is not. */
-  wordsFor(ask: Ask): string {
-    const text = this.draft.trim();
-    return text === this.stepsOf(ask).aside ? "" : text;
-  }
-  /** Show the step `at` of `ask`. What is in the field answers the one that is left, and comes back into it there. */
+  /** Show the step `at` of `ask`. What is typed on the card answers the one that is left, and comes back there. */
   goes(ask: Ask, at: number) {
     const steps = this.stepsOf(ask);
     const { at: from, replies } = steps;
     const question = this.questionIn(ask);
     if (!question?.takesWords) return this.go(ask, { ...steps, at });
-    const text = this.wordsFor(ask);
+    const text = this.ownFor(ask).trim();
     const last = replies[from] ?? null;
     // Words that the owner took out are no answer any more.
-    const reply = text ? inWords(question, text) : wordsIn(last) === null ? last : null;
-    if (text) this.write("");
+    const reply = text && text !== wordsIn(last) ? inWords(question, text, last) : text || wordsIn(last) === null ? last : inWords(question, "", last);
     this.go(ask, { ...steps, at, replies: replies.map((it, n) => (n === from ? reply : it)) });
   }
   /** Give the answers to all the questions of `ask`. */
@@ -2451,35 +2522,31 @@ export class Conversation extends Store {
 
   /** Open a question that the model goes on without. */
   opensLater(ask: Ask) {
-    const { id } = ask.question!;
-    this.opened = { id, draft: this.draft };
-    this.write(this.typed.get(id) ?? "");
+    this.opened = ask.question!.id;
+    this.folded = null;
     this.read();
   }
   /** Close it again. It goes on waiting, behind the others. */
   closesLater(ask: Ask) {
     const { id } = ask.question!;
-    if (this.opened?.id !== id) return;
-    this.typed.set(id, this.draft);
-    this.write("");
-    this.takesBack();
+    if (this.opened !== id) return;
+    this.opened = null;
     this.closed = [...this.closed.filter((it) => it !== id), id];
     this.read();
   }
 
-  /** `comment` is what the owner has to say beside their choice. */
-  choose(question: Question, choices: string[], comment = "") {
+  /** Answer with `choices`. What the owner typed on the card goes along. */
+  choose(question: Question, choices: string[]) {
     const several = this.asks.find((it) => it.steps?.includes(question as Step));
     if (several) {
-      const steps = this.stepsOf(several);
-      if (this.draft.trim() === wordsIn(steps.replies[steps.at] ?? null)) this.write("");
-      return this.go(several, answered(steps, { answered_choices: { choices, context: null } }));
+      const context = this.ownFor(several).trim() || null;
+      return this.go(several, answered(this.stepsOf(several), { answered_choices: { choices, context } }));
     }
     const ask = this.asks.find((it) => it.question === question);
     const widget = ask && widgetIn(ask);
     const isOn = !!widget && ask.bar!.yes.includes(choices[0]!);
     this.give({
-      question_id: question.id, reply: { answered_choices: { choices, context: comment.trim() || null } },
+      question_id: question.id, reply: { answered_choices: { choices, context: (ask && this.ownFor(ask).trim()) || null } },
     }, isOn ? () => {
       this.slash.sayOf("widgets", `The widget ${widget} is on. You can turn it off in Settings`);
       this.desk.readWidgets();
@@ -2600,7 +2667,7 @@ const around = (at: Conversation, shows: (isUrgent: boolean) => void) => ({
   get root() { return at.root; },
   get handle() { return at.handle; },
   get draft() { return at.draft; },
-  marked: () => at.hasMarked(),
+  marks: at.pageMarks,
 });
 
 /** What costs something, or fills the context. */

@@ -32,7 +32,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use servo_agent_plugin_sdk::{
-    Page, PageAct, PageAnswer, PageContent, PageDetail, PagePart, PageQuestion, is_invisible,
+    Page, PageAct, PageAnswer, PageContent, PageDetail, PageKey, PagePart, PageQuestion,
+    is_invisible,
 };
 use tokio::sync::oneshot;
 use unicode_width::UnicodeWidthStr;
@@ -413,7 +414,7 @@ impl Pager {
         if !self.acting
             && let Some(browser) = self.browser_mut()
         {
-            browser.turn(None);
+            browser.turn(false);
         }
         if self.question.as_ref().is_some_and(Question::is_answered) {
             self.question = None;
@@ -528,17 +529,17 @@ impl Pager {
         self.since = self.since.checked_sub(by).expect("a clock that ran");
     }
 
-    /// Turn the marks of a page whose command takes a while to `phase`, and let go of a
+    /// Turn the marks of a page whose command takes a while and let go of a
     /// question that is answered, for the page behind it. Says whether anything turns.
-    pub(crate) fn spin(&mut self, phase: u8) -> bool {
+    pub(crate) fn spin(&mut self) -> bool {
         let works = self.working().is_some();
         if works {
             self.question = None;
         }
         if let Some(browser) = self.browser_mut() {
-            browser.turn(works.then_some(phase));
+            browser.turn(works);
         }
-        works | self.question.as_mut().is_some_and(|up| up.turn(phase))
+        works | self.question.as_mut().is_some_and(|up| up.turn())
     }
 
     /// Take a click at a cell of the screen.
@@ -608,6 +609,23 @@ impl Pager {
                 _ => None,
             },
         }
+    }
+
+    /// Whether a letter typed now is a key, and not text.
+    pub(crate) fn takes_letters(&self) -> bool {
+        self.question.is_none()
+            && self.review().is_none()
+            && !self.browser().is_some_and(Browser::is_typing)
+    }
+
+    /// Whether something that can be done on the page has `key`.
+    pub(crate) fn has(&self, key: PageKey) -> bool {
+        let actions = match &self.content {
+            Content::Browser(browser) => browser.actions(),
+            Content::Diagram(flow) => flow.actions(),
+            _ => Vec::new(),
+        };
+        actions.iter().any(|action| action.key == Some(key))
     }
 
     /// Take a key for the question that is up, if one is.

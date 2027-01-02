@@ -41,6 +41,14 @@ pub enum GrantRequest {
     /// The model may give these files to a page of this site.
     #[non_exhaustive]
     Upload { site: String, files: Vec<String> },
+    /// A page that the model made may load from this site, and send there what it holds.
+    #[non_exhaustive]
+    PageSite {
+        /// The title of the page.
+        page: String,
+        /// The host, which is reached with `https`.
+        site: String,
+    },
     /// A page of this site may put this file into the folder of the session.
     #[non_exhaustive]
     Download {
@@ -91,6 +99,15 @@ impl GrantRequest {
         }
     }
 
+    /// A request for the page `page` to load from `site`.
+    #[must_use]
+    pub fn page_site(page: impl Into<String>, site: impl Into<String>) -> Self {
+        Self::PageSite {
+            page: page.into(),
+            site: site.into(),
+        }
+    }
+
     /// A request to download `name`, which `site` says has `size` bytes, from `address`.
     #[must_use]
     pub fn download(
@@ -127,6 +144,9 @@ impl GrantRequest {
                 format!("Give this file to {site}?")
             }
             Self::Upload { site, .. } => format!("Give these files to {site}?"),
+            Self::PageSite { page, site } => {
+                format!("Let \u{201c}{page}\u{201d} load from {site}?")
+            }
             Self::Download { site, name, .. } => format!("Download {name} from {site}?"),
         }
     }
@@ -139,6 +159,9 @@ impl GrantRequest {
             Self::Site { address, .. } | Self::Download { address, .. } => Cow::Borrowed(address),
             Self::Script { script, .. } => Cow::Borrowed(script),
             Self::Upload { files, .. } => Cow::Owned(files.join(", ")),
+            Self::PageSite { .. } => {
+                Cow::Borrowed("The page can also send there whatever is on it.")
+            }
         })
     }
 
@@ -153,6 +176,7 @@ impl GrantRequest {
             Self::Upload { site, files } => {
                 Self::upload(site, files.iter().map(|file| redact(file)).collect())
             }
+            Self::PageSite { page, site } => Self::page_site(redact(&page), site),
             Self::Download {
                 site,
                 address,
@@ -174,6 +198,9 @@ impl GrantRequest {
             Self::Site { site, .. } => format!("opening {site}"),
             Self::Script { site, .. } => format!("running a script on {site}"),
             Self::Upload { site, .. } => format!("giving files to {site}"),
+            Self::PageSite { page, site } => {
+                format!("loading from {site} in \u{201c}{page}\u{201d}")
+            }
             Self::Download { site, name, .. } => format!("downloading {name} from {site}"),
         }
     }
@@ -190,7 +217,10 @@ impl GrantRequest {
         ];
         match self {
             Self::Listen { .. } | Self::Site { .. } => &ALL,
-            Self::Script { .. } | Self::Upload { .. } | Self::Download { .. } => &ALL[..2],
+            Self::Script { .. }
+            | Self::Upload { .. }
+            | Self::PageSite { .. }
+            | Self::Download { .. } => &ALL[..2],
         }
     }
 }
