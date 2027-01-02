@@ -1,0 +1,435 @@
+---
+title: Programmatic Agents in Python
+description: "Build an agent into your own Python program, with your instructions, your functions as commands in its shell, and as much of your computer as you decide."
+order: 112
+---
+
+You can build an agent into a program of your own: a support chat, a report
+writer, a bot. You give it instructions and functions to call, and Servo runs the
+model, the commands, and the sandbox. The people who use your program do not see
+Servo.
+
+This page assumes you know Python and a little `asyncio`. There are pages for
+[Rust](/reference/programmatic-agents/) and [TypeScript](/reference/programmatic-agents-typescript/)
+too. To run Servo from a shell script instead, use [scripted runs](/docs/use/scripting/).
+
+## Set it up
+
+You need [Python](https://www.python.org) 3.10 or later, on macOS or Linux.
+
+1. Add the package:
+
+   ```sh
+   pip install servo-agent-sdk
+   ```
+
+   The package brings the `servo` program with it, so there is nothing else to install.
+
+2. Set the key of your provider, such as `OPENAI_API_KEY`. To read another variable, give the agent
+   `api_key_env="NAME"`. If you keep keys in a secret store, pass the key as `api_key`.
+
+## Ask a question
+
+Save this as `support.py` and run it with `python support.py`:
+
+```python
+from servo_agent_sdk import Agent
+
+agent = Agent(
+    "support",
+    model="openai/gpt-6.2-sol",
+    instructions="You help the customers of a bike shop. Be brief.",
+)
+result = agent.run_sync("How often should I oil my chain?")
+print(result.output)
+```
+
+An `Agent` is a description with a name of your choice. Each `run_sync` on it is a conversation of
+one message.
+
+`run_sync` is for scripts. In a program that uses `asyncio`, write `await agent.run("...")`. The
+examples from here on do that, so each belongs in an `async` function. For a conversation that goes
+on, open a session and run its messages there:
+
+```python
+async with agent.session() as session:
+    await session.run("Which tires fit a 28 inch wheel?")
+    result = await session.run("And for winter?")
+```
+
+Up to 64 sessions of one agent can be open at once. `async with` closes each when you are done with
+it. To keep one open for longer, write `session = await agent.session()`, and call
+`await session.close()` later. All of them end with your program, even if it is killed. An ended
+session is deleted, unless you [name a folder](#add-tools-of-servo) to keep it in.
+
+## Give it something to do
+
+A tool is a function of your program that the model can call as a command. Its docstring says what it
+is for, and the types of its parameters say what it takes. Both become the help that the model reads:
+
+```python
+from typing import Annotated
+
+from servo_agent_sdk import ToolError, tool
+
+
+@tool
+def opening_hours(day: Annotated[str, "The day, such as `monday`."]) -> str:
+    """Say when the shop is open on a day."""
+    if day == "sunday":
+        raise ToolError("the shop is closed on sundays")
+    return "9 am to 6 pm"
+
+
+open_agent = agent.clone(tools=[opening_hours])
+```
+
+`agent.clone(...)` gives you another agent and leaves the first as it is. Its `tools` are added to
+those that are there. You can also list them where you make the agent.
+
+The model now runs `opening-hours --day monday`. It is a command like any other in the
+model's shell, so it also works in a pipe, a loop, or a script:
+
+```sh
+for day in saturday sunday; do opening-hours --day $day; done | grep -v closed
+```
+
+The model reads text as you return it, and any other value as JSON. It reads the message of a
+`ToolError` too, so put nothing in there that the user may not see. Any other error goes to the
+logger `servo_agent_sdk`, and the model reads only that the tool failed.
+
+- A parameter can be text, a number, a `bool`, a list, a `dict`, a `Literal`, an enum, a dataclass,
+  a `TypedDict`, or a model of [Pydantic](https://docs.pydantic.dev). One with a default can be left out.
+- A function can be `async`. One that is not runs in a thread of its own, so that it does not hold up
+  the rest of your program. Two calls can run at once.
+- For several commands on one subject, put `@tool` on a class and `@subtool` on its methods, and add an
+  object of it: `tools=[Orders(database)]`. The model then writes `orders cancel --id A-1001`.
+
+## Take the user from the session
+
+Your tools run in your program, with everything it can do. The model writes their
+arguments, and whoever writes to your agent can talk the model into any of them. If
+`find-order` took the number of a customer, one customer could ask for the orders of
+another.
+
+So give the session the user you signed in as its `context`. A tool gets it through a parameter of the
+type `Call`, which the model does not see and cannot change:
+
+```python
+from typing import Annotated
+
+from servo_agent_sdk import Agent, Call, ToolError, tool
+
+
+@tool
+async def find_order(
+    id: Annotated[str, "The number of the order, such as `A-1001`."],
+    call: Call[Customer],
+) -> Order:
+    """Find one order of the customer."""
+    order = await orders.find(id, customer=call.context.id)
+    if order is None:
+        raise ToolError("this customer has no such order")
+    return order
+
+
+agent = Agent(
+    "support",
+    model="openai/gpt-6.2-sol",
+    instructions="You help the customers of a bike shop with their orders.",
+    tools=[find_order],
+)
+
+async with agent.session(context=signed_in) as session:
+    result = await session.run("Where is order A-1001?")
+```
+
+`Customer`, `Order`, `orders`, and `signed_in` stand for your own code. The lookup takes both the
+number of the order and the customer, so order `A-1001` of somebody else is not found,
+whatever the message says. A `run` on the agent takes a context in the same way:
+`agent.run("...", context=customer)`.
+
+### Ask before a call
+
+Write `@tool(asks=True)` for a tool that does something you want confirmed, and decide in
+`on_permission`. Without that handler, every such call is refused.
+
+```python
+from servo_agent_sdk import Permission, Refuse, tool
+
+
+@tool(asks=True)
+def cancel_order(id: str) -> str:
+    """Cancel an order."""
+    return cancel(id)
+
+
+async def decide(asked: Permission) -> bool | Refuse:
+    return await confirm(asked.line) or Refuse("the customer said no")
+
+
+careful = agent.clone(tools=[cancel_order], on_permission=decide)
+```
+
+## Decide what else it can reach
+
+The model has a real shell, which [Servo's sandbox](/docs/use/sandbox/) holds. With nothing
+set, that shell has the programs of the system, your tools, and an empty folder. Name more
+if the agent needs it:
+
+| You write | The model can run | It reaches |
+|---|---|---|
+| Nothing, or `shell=Shell.scratch()` | Your tools and the programs of the system | An empty folder that is deleted with the session |
+| `shell=Shell.workspace("./data")` | The same | That folder too. With `read_only=True` after the path it cannot write there |
+
+Neither has a network. `Shell.scratch(allow_hosts=["example.com"])` opens it to those
+hosts, and a workspace takes the same. Your tools run in your program, so they reach whatever it
+does.
+
+- On Linux the sandbox is bubblewrap, which most containers do not allow. Where it cannot run,
+  the session does not open, and the error says why. See [Run it in a
+  container](#run-it-in-a-container).
+- In the empty folder every program runs without a question. In a workspace, one that does
+  more than read goes to `on_permission`. To let them all run, set `permissions="all"`.
+- Your tools never need a yes, unless you write `asks=True`. Then each call asks, also one in a pipe
+  or a script.
+- If strangers write to your agent, they can have it run any program of the system in that
+  empty folder. They reach nothing else, but they use your processor.
+- Git has no history to show in a workspace that is a linked worktree, since that is stored
+  outside the folder.
+- A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
+  `@tool(name="run-tests")` gives it another one than the function has.
+
+### Run it in a container
+
+Most containers do not let Servo's sandbox run. If your program has a container of its own,
+the container can hold the shell instead:
+
+```python
+from servo_agent_sdk import Shell
+
+contained = agent.clone(shell=Shell.scratch(unsandboxed=True))
+```
+
+The model can then do all that your program can: read its files, its memory, and its keys, and
+reach its network. Use this only in a container that has nothing to lose. Programs that do more
+than read then go to `on_permission`, as in a workspace.
+
+## Add tools of Servo
+
+Servo has tools of its own. Each is off until you add it to `tools`, beside yours:
+
+| Tool | What the model gets |
+|---|---|
+| `Memory.for_user(id)` | Notes that last from one session of this user to the next. `Memory.shared()` has one set for everybody, which any user can write to |
+| `Jobs()` | Programs that keep running while it goes on |
+| `Web()` | `fetch` for public web pages, and `search` once you name a service |
+| `Mcp.http(name, url)`, `Mcp.program(name, command, args)` | The tools of an MCP server |
+| `ContextFiles()` | The `AGENTS.md` of the workspace |
+
+```python
+from servo_agent_sdk import Memory, Web
+
+support = agent.clone(
+    home="./agent-data",
+    tools=[Web(allow_hosts=["docs.example.com"])],
+)
+
+# For each customer who writes:
+for_customer = support.clone(tools=[Memory.for_user(customer_id)])
+```
+
+- Memory and sessions are kept in the folder that you name as `home`. Without one,
+  sessions are deleted when they end, and memory when your program ends. With one,
+  `agent.resume(id)` goes on with the session whose `session.id` you kept.
+- Name the folder once, and use `clone` for each user, as above. Each agent that is made with a
+  `home` starts another `servo`, and only one program at a time can use a folder.
+- A user can have `Web` open an address with parts of the conversation in it. Name the hosts
+  when the conversation holds anything private.
+- An MCP server runs outside the sandbox.
+
+`Agent` also takes `skills=["./skills"]` for [skills](/docs/customize/skills/), and
+`on_question`, which lets the model ask the user something. `AgentLoop` is the same type
+without these two: beside its shell, the model has only what you add.
+
+## Hand tasks to another agent
+
+An agent can have other agents. Make each like any agent, and say in `about` what it is
+for, which the model reads to choose one:
+
+```python
+from servo_agent_sdk import Agent, Web
+
+researcher = Agent(
+    "researcher",
+    about="Finds facts in the documentation.",
+    instructions="Answer from the documentation only, and name the page.",
+    tools=[Web(allow_hosts=["docs.example.com"])],
+)
+support = agent.clone(agents=[researcher])
+```
+
+The model hands the researcher a task, and the researcher works on it in a conversation of its own.
+Only its answer comes back. The pages it read do not fill the conversation with your customer.
+
+- Each agent has the tools you give it and no others. In the example, only the researcher can open
+  pages. To give both the same tool, list it in both.
+- Without a `model`, it runs on the model of the agent above it. Another model has to be from
+  the same provider.
+- Both work in one session and one shell. To keep the other agent from writing in a workspace, give
+  it the same shell with `read_only=True`.
+- Its `limits` hold for each task. The limits of the agent above it hold for everything
+  together.
+- Handlers, hooks, keys, settings, and memory belong to the agent above it. If the other agent has
+  one of its own, no session opens, and the error names it.
+
+## See and change what it does
+
+Hooks are functions of yours that run at fixed points:
+
+```python
+from servo_agent_sdk import Change, Hooks, RunEnd, ToolAfter, ToolBefore
+
+
+def show(at: ToolBefore) -> None:
+    print(f"{at.about}: {at.line}")
+
+
+def hide_cards(at: ToolAfter) -> Change | None:
+    if "card-number" in at.text:
+        return Change("This text had a card number in it.")
+    return None
+
+
+def count(at: RunEnd) -> None:
+    print(f"{at.usage.requests} requests")
+
+
+watched = agent.clone(hooks=Hooks(tool_before=show, tool_after=hide_cards, run_end=count))
+```
+
+| Hook | Runs | Can return |
+|---|---|---|
+| `tool_before` | Before each line of the shell | `Change(line)` to run another one, or `Refuse(reason)` |
+| `tool_after` | Before the model reads what a line printed | `Change(text)` for the model to read instead |
+| `model_before` | Before each request to the model | `Refuse(reason)` to end the run |
+| `run_end` | When a run is over, before you get its result | Nothing |
+
+One that returns nothing lets the work go on. The first three also see what the other agents do,
+and `at.subagent` is true there. Each has the `context` of the session in `at.context`.
+
+A hook has up to a minute. If it raises an error or takes longer, Servo stops what the hook was asked
+about: the line does not run, the model does not get the output, or the run ends.
+
+Do not rely on `tool_before` to forbid something, because one thing can be written as many
+different lines. Leave out the tool instead, or close the shell to it.
+
+## Get an answer your code can use
+
+Name the type of the answer as `output`, and you get a value of it:
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+
+
+@dataclass
+class Triage:
+    urgent: bool
+    summary: Annotated[str, "One sentence."]
+
+
+result = await session.run("Triage this message: ...", output=Triage)
+if result.output.urgent:
+    print(f"Call them: {result.output.summary}")
+```
+
+The model has to support structured output. The type can also be a `TypedDict` or a model of Pydantic.
+An answer that breaks a rule of such a model, such as `Field(ge=1)`, is a `MisfitError` with the
+answer in it. You can pass a JSON Schema as a `dict` too. Limits in that are told to the model but
+not checked, because some providers refuse them.
+
+Beside `output`, a result has `usage`, which says what the run used: requests, tokens, and the cost
+where the price of the model is known. That includes its other agents.
+
+To show progress, use `stream`, and go through what happens until the result is there:
+
+```python
+from servo_agent_sdk import Again, Text
+
+run = session.stream("Where is order A-1001?")
+async for event in run:
+    if isinstance(event, Text):
+        print(event.text, end="", flush=True)
+    elif isinstance(event, Again):
+        print("\n(trying again)")
+result = await run.result()
+```
+
+`Again` means that a request failed and is sent once more, so the text since the last
+command comes again from its start. The other events are `Thinking`, `Command`, and `Output`.
+
+`run.interrupt()` stops it, along with the tool, the other agents, and the jobs that work on it.
+Leaving the loop early does the same, and so does canceling a `run`, as `asyncio.timeout` does. An
+`async` tool is canceled then. One that runs in a thread can look at `call.stopped.is_set()`.
+
+## Limit what it spends
+
+Everybody who writes to your agent spends your money. One message ends after 50 requests to
+the model, counting those of its other agents. Set your own limits:
+
+```python
+from servo_agent_sdk import Limits
+
+limited = agent.clone(limits=Limits(requests=20, cost_micros=50_000, seconds=120))
+```
+
+`cost_micros` is in millionths of a US dollar, so this is 5 cents. The
+limits hold for each message. How many messages a user can send is for your program to limit.
+
+## What it does not share with your own Servo
+
+If you use Servo yourself, an agent in your program reads none of your setup. Your config, skills,
+memory, hooks, and sessions stay out of it. Settings that you want it to have, such as the
+address of a provider of your own, go in with `settings={"providers.local.base_url": url}`.
+
+## If it does not work
+
+Every error of the package is an `AgentError`, and its class says what kind it is.
+
+- `NoServoError`: the `servo` program is missing or does not start. The package has one for macOS and
+  Linux, on Apple silicon, ARM, and x86-64. You can name a program of your own with
+  `servo="/path/to/servo"`.
+- `WrongServoError`: the `servo` that you named has another version. Until 1.0, both have to be the
+  same up to the last number, such as 0.36.0 and 0.36.2.
+- `the agent has no key for ...`: set the variable that the message names, or pass `api_key`.
+- `LimitError`: a limit ended the run. The message says which.
+- `the linux sandbox executor is unavailable: ...`: install bubblewrap as the message says, or
+  see [Run it in a container](#run-it-in-a-container).
+- `a session belongs to the event loop that it was opened in`: use a session only within the
+  `asyncio.run` that opened it. An agent works in any of them.
+
+## License
+
+`servo-agent-sdk` is MIT-licensed, and the agents you build with it are yours. You may run them on the unmodified `servo` program and ship that program with them, also commercially. We do not consider this a Competing Use under the FSL, unless your product is itself a general-purpose coding agent.
+
+The `servo` program is under the
+[FSL-1.1-MIT](https://github.com/brandonburrus/servo/blob/main/LICENSE.md).
+
+## Recap
+
+- `Agent(...)` describes an agent. `run` says one message to it, and `session` opens a
+  conversation.
+- Your functions are its commands. They run in your program, so check in them what the
+  user may do.
+- The user comes from the `context` of the session, never from an argument.
+- Your functions are commands in a sandboxed shell with an empty folder. `Shell.workspace`
+  opens a folder of yours.
+- `agent.clone(...)` adds tools, other agents, and hooks.
+- 50 requests for each message is the default limit.
+
+## Next
+
+- [Sandbox](/docs/use/sandbox/)
+- [Permissions](/docs/use/permissions/)
+- [Harness Plugins](/reference/harness-plugins/)

@@ -245,6 +245,154 @@ fn in_typescript() -> Vec<Example> {
     ]
 }
 
+const PY_SHOP: &str = "agent = shop()";
+
+fn in_python() -> Vec<Example> {
+    vec![
+        Example {
+            heading: "Ask a question",
+            before: "",
+            after: "",
+            replies: || vec![says("Every 200 km.")],
+            prints: &["Every 200 km."],
+            reads: &["oil my chain"],
+        },
+        Example {
+            heading: "Ask a question",
+            before: PY_SHOP,
+            after: "print(result.output)",
+            replies: || vec![says("28 x 1.75"), says("Studded ones.")],
+            prints: &["Studded ones."],
+            reads: &["And for winter?"],
+        },
+        Example {
+            heading: "Give it something to do",
+            before: PY_SHOP,
+            after: "await open_agent.run('When are you open?')",
+            replies: || {
+                vec![
+                    runs("opening-hours --day monday"),
+                    runs("opening-hours --day sunday"),
+                    runs("opening-hours --help"),
+                    says("Until 6 pm."),
+                ]
+            },
+            prints: &[],
+            reads: &[
+                "9 am to 6 pm",
+                "the shop is closed on sundays",
+                "The day, such as `monday`.",
+            ],
+        },
+        Example {
+            heading: "Take the user from the session",
+            before: "from dataclasses import dataclass
+@dataclass
+class Customer: id: int
+@dataclass
+class Order: status: str
+class orders:
+    async def find(id, customer):
+        return Order('on its way') if (id, customer) == ('A-1001', 7) else None
+signed_in = Customer(7)",
+            after: "await agent.run('And mine?', context=Customer(8)); print(result.output)",
+            replies: || {
+                vec![
+                    runs("find-order --id A-1001"),
+                    says("On its way."),
+                    runs("find-order --id A-1001"),
+                    says("There is none."),
+                ]
+            },
+            prints: &["On its way."],
+            reads: &["on its way", "this customer has no such order"],
+        },
+        Example {
+            heading: "Ask before a call",
+            before: "agent = shop()
+def cancel(id): return f'{id} is canceled'
+async def confirm(line): return 'A-1001' in line",
+            after: "await careful.run('Cancel both.')",
+            replies: || {
+                vec![
+                    runs("cancel-order --id A-1001"),
+                    runs("cancel-order --id A-1002"),
+                    says("Done."),
+                ]
+            },
+            prints: &[],
+            reads: &["A-1001 is canceled", "the customer said no"],
+        },
+        Example {
+            heading: "Run it in a container",
+            before: PY_SHOP,
+            after: "await contained.run('Say something.')",
+            replies: || vec![runs("echo from the shell"), says("Done.")],
+            prints: &[],
+            reads: &["from the shell"],
+        },
+        Example {
+            heading: "Add tools of Servo",
+            before: "agent = shop(); customer_id = '7'",
+            after: "
+async with for_customer.session() as session: await session.run('What can you do?')
+await support.close()
+async with for_customer.resume(session.id) as session: await session.run('And now?')",
+            replies: || {
+                vec![
+                    runs("memory --help; fetch --help; fetch https://example.org"),
+                    says("Done."),
+                    says("Again."),
+                ]
+            },
+            prints: &[],
+            reads: &["memory save", "example.org", "And now?"],
+        },
+        Example {
+            heading: "Hand tasks to another agent",
+            before: PY_SHOP,
+            after: "await support.run('What can you do?')",
+            replies: || vec![runs("agent start --help"), says("Done.")],
+            prints: &[],
+            reads: &["agent start"],
+        },
+        Example {
+            heading: "See and change what it does",
+            before: PY_SHOP,
+            after: "await watched.run('Show the card.')",
+            replies: || vec![runs("echo card-number 4000"), says("Done.")],
+            prints: &["echo card-number 4000", "2 requests"],
+            reads: &["had a card number in it"],
+        },
+        Example {
+            heading: "Get an answer your code can use",
+            before: "session = await shop().session()",
+            after: "",
+            replies: || vec![says(r#"{"urgent": true, "summary": "The brakes fail."}"#)],
+            prints: &["Call them: The brakes fail."],
+            reads: &[],
+        },
+        Example {
+            heading: "Get an answer your code can use",
+            before: "session = await shop().session()",
+            after: "print(result.usage.requests)",
+            replies: || vec![says("It is on its way.")],
+            prints: &["It is on its way.1"],
+            reads: &[],
+        },
+        Example {
+            heading: "Limit what it spends",
+            before: PY_SHOP,
+            after: "
+try: await limited.run('Go on.')
+except Exception as error: print(type(error).__name__)",
+            replies: || (0..30).map(|_| runs("true")).collect(),
+            prints: &["LimitError"],
+            reads: &[],
+        },
+    ]
+}
+
 #[test]
 fn every_example_of_the_guide_for_typescript_works() {
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/typescript");
@@ -285,5 +433,20 @@ fn every_example_of_the_guide_for_typescript_works() {
         let mut node = Command::new("node");
         node.arg(file);
         node
+    });
+}
+
+#[test]
+fn every_example_of_the_guide_for_python_works() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guide = root.join("../../docs/content/latest/reference/programmatic-agents-python.mdx");
+    let (found, examples) = (examples_of(&guide, "python"), in_python());
+    let place = tempfile::tempdir().expect("a folder");
+    write_all(&found, &examples, place.path(), "py");
+    let runner = root.join("agents/guide/run.py");
+    run_all(&found, &examples, place.path(), "py", &|file| {
+        let mut python = Command::new("python3");
+        python.arg(&runner).arg(file);
+        python
     });
 }

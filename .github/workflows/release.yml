@@ -10,7 +10,7 @@ on:
     tags: ["v*"]
     branches: ["release/v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "docs/public/install.sh", "scripts/mac-link.py", "scripts/npm-packages.py"]
+    paths: [".github/workflows/release.yml", "docs/public/install.sh", "scripts/mac-link.py", "scripts/npm-packages.py", "scripts/python-packages.py"]
   # On a `v*` tag this is the release itself. On a branch it only builds.
   workflow_dispatch:
 
@@ -292,6 +292,43 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+  # The SDK for Python, as a wheel for each platform with its `servo` in it.
+  sdk-wheels:
+    name: Build the Python SDK
+    needs: [build, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the version
+        run: python3 scripts/release-assets.py version >> "$GITHUB_ENV"
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: "*-{darwin,musl}"
+          path: dist
+          merge-multiple: true
+      - name: Pack
+        run: |
+          python3 scripts/python-packages.py "$VERSION" dist wheels | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install it and start an agent
+        run: scripts/tests/install-python-package.sh "$VERSION" wheels
+      - name: Keep the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sdk-wheels
+          path: wheels/*.whl
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
   # The jobs that can write to the repository compile nothing.
   upload:
     name: Upload to the draft release
@@ -395,6 +432,32 @@ jobs:
         run: |
           uv publish --trusted-publishing always --check-url https://pypi.org/simple/ python/*
 
+  # Apart from the other one, so that one of them can go out when the other does not.
+  pypi-sdk:
+    name: Publish the Python SDK
+    needs: [upload, packages, sdk-wheels]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Fetch the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sdk-wheels
+          path: wheels
+      # Run again, it skips what PyPI has already.
+      - name: Publish
+        run: |
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ wheels/*
+
   # npm trusts this file and the environment by name too, and the release does not wait for it
   # either. It is signed in by `id-token` alone, so there is no token to keep.
   npm:
@@ -451,7 +514,7 @@ jobs:
   # GitHub tells whoever started a run how it ended, and here that is a bot.
   report:
     name: Report on the pull request
-    needs: [build, mac-parts, mac, packages, wheel, npm-packages, upload, crates, pypi, npm, publish]
+    needs: [build, mac-parts, mac, packages, wheel, npm-packages, sdk-wheels, upload, crates, pypi, pypi-sdk, npm, publish]
     if: always() && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -155,6 +155,16 @@ an agent installs one thing.
 - **npm trusts `release.yml` and the environment `release`**, so there is no token to keep. It never holds up a release, and run again it skips what npm
   has.
 
+### The SDK on PyPI
+
+[`servo-agent-sdk`](https://pypi.org/project/servo-agent-sdk/) on PyPI is the [SDK for Python](agent-sdk.md#in-python), which brings `servo` too.
+
+- **A wheel for each platform.** `scripts/python-packages.py` builds the package once, and puts the `servo` of each archive in a copy with the tags of its platform. The
+  programs for Linux need no library, so one wheel is for both glibc and musl.
+- **There is no source distribution**, because `pip` would take it where no wheel fits, and it would have no program.
+- **A release installs the wheel** in an empty environment and runs an agent on the `servo` that came with it.
+- **It is trusted and published as `servo-workflow` is**, in a job of its own, so that one goes out when the other does not.
+
 ## The install script
 
 ```

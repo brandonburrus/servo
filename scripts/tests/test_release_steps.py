@@ -257,7 +257,17 @@ class PublishTests(StepsTestCase):
 
 class ReportTests(StepsTestCase):
     def report(self, **results: str) -> str:
-        jobs = ("build", "packages", "wheel", "upload", "crates", "pypi", "npm", "publish")
+        jobs = (
+            "build",
+            "packages",
+            "wheel",
+            "upload",
+            "crates",
+            "pypi",
+            "pypi-sdk",
+            "npm",
+            "publish",
+        )
         needs = {job: {"result": results.get(job, "success")} for job in jobs}
         result = steps.report(VERSION, COMMIT, "https://run", json.dumps(needs))
         assert isinstance(result, str)
@@ -274,7 +284,8 @@ class ReportTests(StepsTestCase):
         self.assertIn("is published", text)
 
     def test_a_failure_says_what_is_public(self) -> None:
-        skipped = {"crates": "skipped", "pypi": "skipped", "npm": "skipped", "publish": "skipped"}
+        jobs = ("crates", "pypi", "pypi-sdk", "npm", "publish")
+        skipped = dict.fromkeys(jobs, "skipped")
         early = self.report(packages="failure", **skipped)
         self.assertIn("stopped at: packages. Nothing is public.", early)
         crates = self.report(crates="failure", publish="skipped")

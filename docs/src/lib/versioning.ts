@@ -308,7 +308,7 @@ export function sectionLandingHref(groups: NavGroup[]): string {
 
 /** Reference pages that have a heading of their own in the sidebar, below the others. */
 const REFERENCE_GROUPS: readonly DocTabGroup[] = [
-  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/programmatic-agents-typescript', 'reference/harness-plugins', 'reference/plugin-sdk'] },
+  { label: 'Programmatic Use', pages: ['reference/programmatic-agents', 'reference/programmatic-agents-typescript', 'reference/programmatic-agents-python', 'reference/harness-plugins', 'reference/plugin-sdk'] },
 ];
 
 /** The current edition's sidebar of Reference, from its top-level entries. A group without a page here is left out. */

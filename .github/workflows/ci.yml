@@ -148,8 +148,8 @@ jobs:
         run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
 
   # The types that an app reads `servo rpc` with, compiled and tried. That they fit the
-  # schema is an invariant, which `Lint (invariants)` checks. The SDK for TypeScript is held to
-  # its own tests here too, which need no `servo`.
+  # schema is an invariant, which `Lint (invariants)` checks. The SDKs for TypeScript and Python are
+  # held to their own tests here too, which need no `servo`.
   app-types:
     name: App types
     needs: plan
@@ -172,6 +172,13 @@ jobs:
         run: task app:test
       - name: Check the SDK for TypeScript
         run: task sdk:typescript
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Check the SDK for Python
+        run: task sdk:python
 
   # The Mac app's shell, on a Mac: its format, lint, and tests, with the page built into it.
   # A Mac is only asked for when the app or the protocol changed.

@@ -129,6 +129,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins/mcp': 'brand-mcp',
   'reference/programmatic-agents': 'square-code',
   'reference/programmatic-agents-typescript': 'square-code',
+  'reference/programmatic-agents-python': 'square-code',
   'reference/harness-plugins': 'blocks',
   'reference/plugin-sdk': 'toy-brick',
   'reference/plugin-sdk/registration': 'layers',

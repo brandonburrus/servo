@@ -6,7 +6,7 @@ Usage: set-release-version.py <tag> [prerelease]
 The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when `prerelease` is
 `true`. `prerelease` defaults to `false`. The workspace dependency constraints,
-the Python package, the TypeScript SDK, and the lockfile are rewritten in the same pass so
+the Python packages, the TypeScript SDK, and the lockfile are rewritten in the same pass so
 `cargo publish --locked` sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI
 embeds, has no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
 the release pull request; crates.io publishing happens after it merges.
@@ -25,8 +25,12 @@ TAG = re.compile(
     r"(?:-rc\.(?:0|[1-9]\d*))?)$"
 )
 
-# `servo-workflow`, the module that workflow scripts import.
-PYTHON_PACKAGE = Path("plugins/workflows/pyproject.toml")
+# `servo-workflow`, the module that workflow scripts import, and `servo-agent-sdk` on PyPI.
+PYTHON_PACKAGES = (
+    Path("plugins/workflows/pyproject.toml"),
+    Path("sdk/python/pyproject.toml"),
+    Path("sdk/python/src/servo_agent_sdk/_version.py"),
+)
 # `servo-agent-sdk` on npm, and how many versions of its own each file has.
 NPM_PACKAGE = {
     Path("sdk/typescript/package.json"): 1,
@@ -85,10 +89,10 @@ def rewrite_manifest(text: str, version: str) -> str:
     return text[: dependencies.start("body")] + body + text[dependencies.end("body") :]
 
 
-def rewrite_python(text: str, version: str) -> str:
+def rewrite_python(text: str, version: str, what: str) -> str:
     # PyPI reads `1.2.3-rc.1` as `1.2.3rc1`.
-    field = re.compile(r'(?m)^version = "[^"]*"$')
-    return replace_exactly(text, field, f'version = "{version}"', 1, "version in pyproject.toml")
+    field = re.compile(r'(?m)^(version|VERSION) = "[^"]*"$')
+    return replace_exactly(text, field, rf'\g<1> = "{version}"', 1, f"version in {what}")
 
 
 def rewrite_npm(text: str, version: str, count: int, what: str) -> str:
@@ -169,19 +173,20 @@ def main(argv: list[str]) -> int:
     manifest_path = root / "Cargo.toml"
     lock_path = root / "Cargo.lock"
     changelog_path = root / "CHANGELOG.md"
-    python_path = root / PYTHON_PACKAGE
     manifest = rewrite_manifest(manifest_path.read_text(), version)
     members = workspace_members(root)
     lock = rewrite_lock(lock_path.read_text(), members, version)
-    python = rewrite_python(python_path.read_text(), version)
-    npm = {
+    packages = {
+        root / path: rewrite_python((root / path).read_text(), version, path.name)
+        for path in PYTHON_PACKAGES
+    }
+    packages |= {
         root / path: rewrite_npm((root / path).read_text(), version, count, path.name)
         for path, count in NPM_PACKAGE.items()
     }
     check_changelog(changelog_path.read_text(), version)
-    for path, text in npm.items():
+    for path, text in packages.items():
         path.write_text(text)
-    python_path.write_text(python)
     manifest_path.write_text(manifest)
     lock_path.write_text(lock)
     print(version)
