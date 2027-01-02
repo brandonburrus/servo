@@ -1,0 +1,33 @@
+{
+  "name": "servo-agent-sdk",
+  "version": "0.36.0",
+  "description": "Build AI agents in code that run on the Servo agent harness",
+  "keywords": ["servo", "agent", "sdk", "llm", "ai"],
+  "homepage": "https://getservo.dev/reference/programmatic-agents-typescript/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brandonburrus/servo.git",
+    "directory": "sdk/typescript"
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "LICENSE-MIT"],
+  "sideEffects": false,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc",
+    "test": "node --test --expose-gc \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "6.0.3",
+    "zod": "^4.6.7"
+  }
+}

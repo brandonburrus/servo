@@ -721,22 +721,28 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **Code of more than 24 lines shows its first 20** in a conversation, and a button for the others. Opening it keeps its first lines in place, and closing it keeps the button there. Code that is still written folds from 21 lines on. A fence that names its file (`rust src/main.rs`,
   `rust:src/main.rs`, or `title="src/main.rs"`) has that over it in place of the language, and a click opens it.
 - **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
-- **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
+- **A copy button is as far from the top as from the side**, level with the first line of the code or the header. The buttons of a block show only while the pointer is over it or the keyboard is in it, and have a ground of their own only under the pointer.
+- **The name over a block has the icon of its language or file** in front, or one for code where the theme has none. A color in CSS has a chip of it in front.
 - **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
 - **Some blocks of code in a conversation show as what they are**, by the language of their fence. Traces, logs, and folders are also known by their lines when the fence names none. Each keeps its text for the copy button and the search, and is cut
   after 20 lines like other code.
   - **JSON and YAML** open and close, with an arrow right before each key. What is deeper than three levels begins closed and says what is in it, such as `3 items`. A click with `⌥` does the same to all that is inside. JSON in one long line gets a line for each name, unless a value
-    would change by that.
+    would change by that. Two buttons expand and collapse all. In HCL, nginx, and BibTeX, what is in braces opens and closes in the same way.
+  - **JSON Lines** have a row for each record, which opens to its names. One arrow opens and closes it.
   - **Changes** (`diff`) have a part for each file, with its icon, its counts, and its lines as in `Changes`. Without the names of files they are lines of code.
   - **Commands** are copied without the `$` before them and without what they printed. One can go on over lines, such as a loop or a quote. A button puts them [at a prompt in `Terminal`](#terminals).
   - **Stack traces** of Python, JavaScript, Java, Rust, and Go have what went wrong in red, and open the files of the project at their line. Two or more calls in libraries after each other are one row until it is pressed.
-  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it.
+  - **Files with keys in them** (`pem`, `jwt`, `.env`, `.npmrc`, `.netrc`, and the like, and keys and tokens without a language) show a button in place of each value, from the first character on. It shows that value, and one beside the copy button shows all. The copy has the values. A search doesn't find them.
+    Under a token is how it is signed and until when it is good, and what it says once it is shown. Values such as `true` or `${NAME}` are not hidden. This holds for Markdown in chats, files, and notes too, unless the owner comments on the lines.
+  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it. In a syslog the words say it, such as `Failed`.
+  - **Times in a crontab** have what they mean beside them, such as `On weekdays at 02:30`.
+  - **A text in LaTeX** reads as it prints, with its titles, lists, tables, and formulas, and `Show code` switches to the text. What the app doesn't know in it shows as it was written.
   - **CSV and TSV** are a table, which sorts and copies like any other.
-  - **HTTP** has the method and the status in color, and a body of JSON folds.
-  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed.
+  - **HTTP** has the method and the status in color, and a body of JSON folds. A mail (`mime`) is taken apart at its boundaries.
+  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed, and two buttons expand and collapse all.
   - **SVG and HTML** have a preview, and `Show code` switches to the text. A drawing is a picture, so it runs nothing and loads nothing. In a dark window one with dark colors stands on white. A page is in [the frame of canvases](canvases.md), up to 480 high, and reaches nothing. Only a whole page without
     scripts shows at once, with a policy that lets none run. Any other begins as code and waits for a click, since a script that never ends would hold up the app each time the conversation opens. A link in a page asks first. A drawing with more than 20,000 parts stays code.
-  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters and tables over 10,000 cells stay lines.
+  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters or with a word of 3,000 has no colors. Code over 60,000 characters and tables over 10,000 cells stay lines.
 - **LaTeX is drawn as a formula** wherever Markdown is: `$x$`, `\(x\)`, `$$x$$`, `\[x\]`, and a fence with `math` or `latex`. One that stands alone is in the middle and has a button that copies it. Amounts of money, names of variables in a shell, and words in escaped brackets stay text
   (`model/formula.ts` has the rules), and so does a formula that can't be read. While a reply is written, one shows once it is whole. The search does not look in them.
   - The library is [KaTeX](https://katex.org) (MIT), which the owner approved. It is part of the app with its fonts, comes with the first formula, and may not link, load, or name anything.
@@ -755,6 +761,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
   over the whole window, which draws it up to twice as large, and smaller until its text gets hard to read.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
+  - It stands in the text without a box and without a name, and its buttons lie over its corner while the pointer is on it. Its source has both, as all code has.
   - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
     node is in the color of its name. A box is a step lighter than the ground that the diagram stands on, and a step darker in light mode, also in a card and in the side panel. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
     classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
@@ -765,6 +772,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
   - `drawing-fixed.ts` puts right what no setting of mermaid changes, such as dates that run into each other. A commit without a name has none in the picture, since
     mermaid makes one up.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
+- **Graphviz and PlantUML are drawn in the same way** (`dot`, `graphviz`, `plantuml`, `puml`), by [Viz.js](https://github.com/mdaines/viz-js) and [PlantUML's own library](https://www.npmjs.com/package/@plantuml/core) (both MIT, approved by the owner). Each has a worker of its own, which begins with the first such
+  diagram. Its policy lets it run WebAssembly, which Graphviz is, and load nothing. PlantUML wants a page to draw in, so `worker-page.ts` is what it needs of one. Colors that such a diagram brings along stay, on a white ground in a dark window.
 - **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.
 

@@ -1,0 +1,1 @@
+default-src 'none'; script-src 'wasm-unsafe-eval'

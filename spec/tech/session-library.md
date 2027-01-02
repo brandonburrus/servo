@@ -45,7 +45,7 @@ works on one agent alone, and the message names its parent.
 │ token bucket                                               Every project │
 │                                                                          │
 │ Titles                                                                   │
-│ ◜ Token bucket limiter                                               12m │
+│ ⋯ Token bucket limiter                                               12m │
 │                                                                          │
 │ In conversations                                                         │
 │   Fix flaky login test                                            Dec 19 │

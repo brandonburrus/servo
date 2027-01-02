@@ -11,8 +11,8 @@ expression: "surface.frame(80, 24)"
  │ ? Billing export      Run git push origin main?                         4m │
  │                                                                            │
  │ Running                 ╭─ Billing export ───────╮                         │
- │ ◜ Rate limiter        Ru│ Stop            Ctrl+X │                      1h │
- │ ◜ Sessions screen     Op│ Rename                 │                      1h │
+ │ ∴ Rate limiter        Ru│ Stop            Ctrl+X │                      1h │
+ │ ∴ Sessions screen     Op│ Rename                 │                      1h │
  │   Release notes       Th│ Keep its files         │                     30m │
  │                         │ Export as Markdown     │                         │
  │ Finished                │ Show all projects  Tab │                         │

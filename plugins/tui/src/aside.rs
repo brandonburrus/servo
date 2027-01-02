@@ -30,7 +30,7 @@ use crate::list;
 use crate::markdown::{self, Chrome};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
-use crate::view::{FAULT, HINT, MARK, WEDGE, plain_feedback, spinner, wrap_guarded};
+use crate::view::{FAULT, HINT, gutter, plain_feedback, spinner, wrap_guarded};
 
 /// What the first row calls a side question, and what it calls another command's answer.
 const HEADINGS: (&str, &str) = ("Side question", "Answer");
@@ -100,8 +100,6 @@ pub(crate) struct Aside {
     pub(crate) state: State,
     /// The first row of the answer the box draws.
     top: usize,
-    /// Ticks counted while pending, which is where the spinner's position comes from.
-    frames: u64,
     /// Written by the frame that draws the box, which is why it is a cell: the
     /// frame is given the box to read and is the only thing that knows these.
     shown: std::cell::Cell<Shown>,
@@ -123,7 +121,6 @@ impl Aside {
             aged: std::cell::RefCell::default(),
             state: State::Pending,
             top: 0,
-            frames: 0,
             shown: std::cell::Cell::new(Shown::default()),
         }
     }
@@ -148,16 +145,10 @@ impl Aside {
         said
     }
 
-    /// Which frame of the spinner the pending box is on.
-    pub(crate) fn frame(&self) -> u64 {
-        self.frames
-    }
-
     /// One tick of the surface's clock: one still waiting has a spinner to turn, and an
     /// answer on screen only its age. Says whether there is something new to draw.
     pub(crate) fn tick(&mut self) -> bool {
         if self.state == State::Pending {
-            self.frames = self.frames.wrapping_add(1);
             return true;
         }
         let shown = self.aged.borrow().clone();
@@ -369,10 +360,7 @@ fn rows(open: &Aside, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
     rows.push(Line::default());
     rows.extend(match &open.state {
         State::Pending => vec![Line::from(vec![
-            Span::styled(
-                spinner((open.frame() / WEDGE) as u8).to_string(),
-                palette.style(Role::Accent),
-            ),
+            Span::styled(spinner(), palette.style(Role::Dim)),
             Span::styled(" Thinking", palette.style(Role::Dim)),
         ])],
         State::Answered(text) => markdown::render(text, inner, Chrome::new(palette)),
@@ -390,8 +378,8 @@ fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Li
     let hint = plain_feedback(hint);
     let alert = palette.style(Role::Alert);
     let dim = palette.style(Role::Dim);
-    let body = inner.saturating_sub(MARK).max(1);
-    let hang = || Span::raw(" ".repeat(MARK));
+    let body = inner.saturating_sub(gutter()).max(1);
+    let hang = || Span::raw(" ".repeat(gutter()));
     let mut out: Vec<Line<'static>> = Vec::new();
     let problem = format!("Error: {problem}");
     let first_guard = "Error: ".chars().count();
@@ -402,9 +390,9 @@ fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Li
     {
         let lead = match at {
             0 => vec![
-                Span::raw(" ".repeat(MARK - 2)),
-                Span::styled(FAULT.to_string(), alert),
                 Span::raw(" "),
+                Span::styled(FAULT.to_string(), alert),
+                Span::raw(" ".repeat(gutter() - 2)),
             ],
             _ => vec![hang()],
         };
@@ -419,9 +407,9 @@ fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Li
     {
         let lead = match at {
             0 => vec![
-                Span::raw(" ".repeat(MARK - 2)),
-                Span::styled(HINT.to_string(), dim),
                 Span::raw(" "),
+                Span::styled(HINT.to_string(), dim),
+                Span::raw(" ".repeat(gutter() - 2)),
             ],
             _ => vec![hang()],
         };

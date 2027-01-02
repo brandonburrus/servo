@@ -40,6 +40,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1136** — An agent of an agent is an ordinary one with its own tools, which the agent above it is not offered. Test: `what_only_a_subagent_has_is_not_offered_to_the_agent_above_it`.
   - [x] **S1137** — Hooks before and after a line, before a request, and at the end of a run, in the program. One that fails lets nothing through. Tests: `hooks_see_and_change_what_the_agent_and_those_below_it_do`, `a_hook_that_fails_lets_nothing_through`.
   - [x] **S1138** — The guide shows each, and its examples run as tests in `testing/e2e/tests/agents_guide.rs`.
+- [x] **F227 — Agents in code, TypeScript** (P4) (after `F226`). The package `servo-agent-sdk` on npm. [Building agents in code](../../tech/agent-sdk.md#in-typescript).
+  - [x] **S1085** — The same types, tools, and built-ins as in Rust, held to the same cases against a scripted model. ([E2E](../../../testing/e2e/tests/agents_in_languages.rs))
+  - [x] **S1086** — The `servo` program comes with the package, for macOS and Linux on both processors. ([Distribution](../../tech/distribution.md#the-npm-package))
+- [x] **F228 — Agents in code, Python** (P4) (after `F227`). The package `servo-agent-sdk` on PyPI, with `@tool` and `@subtool`. [Building agents in code](../../tech/agent-sdk.md#in-python).
+  - [x] **S1087** — The same types, tools, and built-ins, from annotated functions and classes, held to the same cases. ([E2E](../../../testing/e2e/tests/agents_in_languages.rs))
+  - [x] **S1088** — Wheels for each platform carry the `servo` program. ([Distribution](../../tech/distribution.md#the-sdk-on-pypi))
 - [x] **F82 — Python SDK for plugins** (M20) (after `F81`, `F53`, `F80`)
   - [x] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help. ([E2E](../../../testing/e2e/tests/outside_plugins.rs))
 - [x] **F83 — TypeScript SDK for plugins** (M20) (after `F82`)

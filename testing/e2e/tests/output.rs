@@ -185,14 +185,14 @@ fn a_run_in_a_terminal_reads_as_the_transcript() {
         .collect();
     let count = rows
         .iter()
-        .position(|row| row.starts_with("$ Count to twelve"));
+        .position(|row| row.starts_with("$  Count to twelve"));
     let count = count.unwrap_or_else(|| panic!("{text}"));
     assert!(rows[count].contains("✗ (exit 3)"), "{text}");
     assert_eq!(rows[count + 2], "… 2 more lines above", "{text}");
     assert_eq!(rows[count + 12], "12", "{text}");
-    assert!(rows[count + 13].starts_with("$ Greet"), "{text}");
-    assert_eq!(rows[count + 15], "● It is done.", "{text}");
-    assert!(rows[count + 16].starts_with("✓ Completed in"), "{text}");
+    assert!(rows[count + 13].starts_with("$  Greet"), "{text}");
+    assert_eq!(rows[count + 15], "●  It is done.", "{text}");
+    assert!(rows[count + 16].starts_with("✓  Completed in"), "{text}");
     assert_eq!(rows.len(), count + 17, "{text}");
 
     let piped = harness::command(scratch.path(), &Mock::start(replies()).base_url())

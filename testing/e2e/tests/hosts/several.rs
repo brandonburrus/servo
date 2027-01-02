@@ -83,7 +83,7 @@ fn a_message_that_two_terminals_want_to_edit_is_taken_by_one() {
     let home = Home::new();
     let mock = Mock::start(vec![says("An answer."), endless()]);
     let (mut both, host) = two(&home, &mock);
-    let waits = "\u{25c6} write the docs";
+    let waits = "\u{25c6}  write the docs";
     both[0].type_at("take your time\r");
     for terminal in &mut both {
         terminal.wait_for("Enter Queue");

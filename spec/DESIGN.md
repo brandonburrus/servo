@@ -184,13 +184,13 @@ the row under the completion cursor.
 **Key Characteristics:**
 
 - Terminal-native: monospace, one-cell grid, no fonts, no shadows. The one image the surface draws of its own is the
-  spinner's arc.
+  spinner's three dots.
 - One role table for every surface, including `servo run`, read from the active theme.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Three things move: the [lights around the prompt](#prompt-lights), one spinner that turns, an arc in kitty and Ghostty and elsewhere a wedge that turns every 132 ms, four
-  33 ms ticks, and text that [fades](#motion) as it comes or goes. Nothing slides, bounces or blinks.
+- Three things move: the [lights around the prompt](#prompt-lights), one [spinner](#the-spinner) of three dots,
+  and text that [fades](#motion) as it comes or goes. Nothing slides, bounces or blinks.
 
 ## Motion
 
@@ -239,9 +239,9 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | Role | `dark` | `light` | Says |
 |---|---|---|---|
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
-| `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode, the number of a draft pull request and of an issue closed as not planned |
+| `Dim` | `#989898` | `#5f5a66` | a command, a state word, the spinner, a verb in a hint, the prompt field's border outside shell mode, the number of a draft pull request and of an issue closed as not planned |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the `●` of a settled reply, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file and a typed `#123` in the prompt until it is known how it stands, a file `@path` on a completion row and an `@` in inline code |
@@ -336,7 +336,7 @@ built-in is ignored. The file format and errors are in
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
 Green is your turn (the `$` of a `!` command among them), even headings, key caps
 and the `✓` of a command that exited 0. Blue is the send
-control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
+control, odd headings and mentions. Cyan is the model's `$`, a settled reply, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
 send and shell mode. Purple is an agent, blue
 indigo a workflow, pink another session, and a gray lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
@@ -516,8 +516,9 @@ is a glyph.
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
-| `◜◝◞◟` | a command is running, and the surface is at work on the readout row above the field |
-| `●` | a reply that has settled — the wedge come to rest |
+| `•••` | the [spinner](#the-spinner), in `DIM`: a command is running, and the surface is at work on the readout row above the field |
+| `⋯` | the spinner where a mark has one cell, as in a list |
+| `●` | a reply that has settled |
 | `◌` | a thought — the head row of the model's reasoning, in `DIM` |
 | `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
@@ -806,7 +807,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `no file matches`, or `reading the workspace` while the first read of the files
   runs) with `enter sends it as text` against the right edge. A command that nothing matches
   says `did you mean /help?` there when a name is near. For an issue it is `no issue or PR matches`,
-  `Fetching from GitHub... ◜` in `DIM` with the wedge turning, by owner decision, or why GitHub did not answer, with `enter sends it as typed`.
+  `Fetching from GitHub... •••` in `DIM` with the spinner, by owner decision, or why GitHub did not answer, with `enter sends it as typed`.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
   after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
@@ -844,7 +845,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **It stays while a longer name starts with what is typed.** `@echo` keeps the list when there is an `echo2`, with
   `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes. The list of issues stays for a
   number that is whole, by owner decision: a number is most often typed to its end, and `Enter` confirms it rather than sending. One that GitHub has not
-  answered for yet is a row as it was typed, with `Fetching from GitHub... ◜` at the right.
+  answered for yet is a row as it was typed, with `Fetching from GitHub... •••` at the right.
 - **`Tab` moves and `Enter` takes**, as in an editor, by owner decision. `Tab` and `Shift+Tab` go round as `Down` and `Up` do. With
   one row there is nowhere to go, so `Tab` puts it in the line.
 - **What `Enter` does depends on what comes next.** An agent, a skill, a file, and an issue are words of a message that goes on: the name
@@ -856,8 +857,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The turn's state lives on the turn.** No state row is inserted between
   transcript blocks; the surface's own activity sits in the fixed readout row
   above the field, not as part of the transcript.
-- **One column, down the whole exchange.** The reply opens with a four-frame
-  wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
+- **One column, down the whole exchange.** The reply opens with the
+  [spinner](#the-spinner), its middle dot on the column the turn's `◆` occupies, and the
   reply's first line of body follows it after one cell — `● 1 2 3` — so the mark
   and the words are one line, not a mark with a gap under it. The body's wrap
   width keeps the same inset, so the column never costs the prose a cell it
@@ -869,11 +870,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   reply's text, not on whether a turn happened, and the block takes no blank row
   either — the rule that a block owns one row above itself only applies to a
   block that drew something.
-- **It settles in place.** When the turn ends the wedge becomes a `●` (BLACK
-  CIRCLE, U+25CF) in `ACCENT`, the same tone the wedge turned in and the same
-  tone as the `$` and the branch glyph. The disc is the same ink as the thing it
-  replaced, so the end of a turn is the wedge coming to rest rather than a change
-  of subject. It is the *same block* as the turn's `◆` — one solid shape of one
+- **It settles in place.** When the turn ends the three dots become one `●` (BLACK
+  CIRCLE, U+25CF) where the middle one was, in `ACCENT`, the same
+  tone as the `$` and the branch glyph. Work is quiet, and what it came to has the color. It is the *same block* as the turn's `◆` — one solid shape of one
   size — so the gutter's marks read as two ends of the same conversation rather
   than a big mark for you and a small one for the model. A hollow mark would read
   as an outline of the turn's mark, which is a state the reply is not in.
@@ -922,13 +921,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   blank row separates it from the body so the two never read as one paragraph.
   A heading that is still running takes no blank row: the heading and the rows
   beneath it are one thing that has not finished arriving.
-- **In kitty and Ghostty the wedge is a drawn arc**, wherever the surface shows a spinner: a third of a circle in the
-  color the wedge would have, about as wide as the `●` and centred on its column, turning once in 693 ms over 21
-  frames. It takes the mark's cell and the blank after it, so no text moves. The `●` it rests as stays a character.
-  Where the terminal cannot show it (another terminal, tmux, screen, Zellij, `NO_COLOR`, a palette without 24-bit
-  color) the mark is the wedge `◜◝◞◟`. This file says wedge for either.
 - **It is the turn's state, not a command's.** A command block keeps its own
-  narrow `◜` and its own clock, because a command's time is the command's and a
+  spinner and its own clock, because a command's time is the command's and a
   turn's time is the readout's.
 
 - **A finished turn closes with one row**: `✓ Completed in 2m 14s` with the mark in `USER`, `■ Stopped after 21s`, or
@@ -978,7 +972,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **One triangle, two tones.** `▲` (U+25B2) in `WARN` amber is a problem the
   surface carried on past; `▲` in `ALERT` red is what stopped what was asked. The
   label and the tone say which kind it is, and both kinds use the same mark.
-- **One mark, then the body column.** The words wrap at `width - MARK`; the mark
+- **One mark, then the body column.** The words wrap at the width less the gutter; the mark
   and label appear once on the first row. Wrapped rows and every hint row continue
   in the body column without repeating `▲`, `✦`, or a label.
 - **A legacy warning without a hint is a feedback message.** A replayed
@@ -1161,7 +1155,7 @@ agent's label in `AGENT`: `✦ Started agent 3 (reviewer)` or `✦ Told agent 3 
   `4m ago`), over a `FAINT` rule. These two rows stay while the rest scrolls, and are left
   out when the panel has fewer than seven rows. Under them is the whole question in
   `STEER`, a blank row, and what came of it.
-- **Three states.** Pending shows the spinner glyphs of the readout and `Thinking`, and no
+- **Three states.** Pending shows the spinner of the readout and `Thinking`, and no
   age; answered shows the reply rendered as markdown the way a reply is; failed shows the
   failure in the run's vocabulary (`▲ Error:` in `ALERT`, wrapped at the body column, then
   `✦ Hint:` in `DIM`). An answer longer than the panel scrolls, and the window shows on the
@@ -1725,9 +1719,9 @@ page's box and its rules hold here, with these of its own:
 - **An answer that is refused stays in the field**, with the reason in the `ALERT` tone under it until
   the next key.
 - **While the command is at work the page can still be read**, and takes no other action. After
-  200 ms an answered question goes, and the status row has the turning wedge in the accent tone and
-  what is being done, from the action's own label: `◜ Turning off` for `Turn off`, or `Working`
-  where the label has no such verb. The row that is being changed has the wedge in place of its
+  200 ms an answered question goes, and the status row has the spinner and
+  what is being done, from the action's own label: `••• Turning off` for `Turn off`, or `Working`
+  where the label has no such verb. The row that is being changed has `⋯` in place of its
   mark, if it has one. Both are gone when the command says what came of it.
 
 ### Help screen
@@ -1824,12 +1818,12 @@ page's box and its rules hold here, with these of its own:
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
   parentheses; `■ stopped` in `DIM`; `→ Job 3 · 2m` all in `DIM` for one that
   became a [background job](tech/long-commands.md), with how long it ran until then.
-- **Running:** the spinner in `ACCENT` and, against the row's right end, what the
-  call has cost so far in `DIM` — `◜ 1.4s`, the same field and the same column a
+- **Running:** the spinner and, against the row's right end, what the
+  call has cost so far, both in `DIM` — `••• 1.4s`, the same field and the same column a
   settled call reports, so a command's row reads one number before and after the
-  answer comes. The mark is the only thing on the row that is coloured.
-- **Composing:** the call as the model is still writing it — the same turning
-  spinner in `ACCENT`, its description, and nothing else: no clock, no command
+  answer comes. What works is quiet, and the mark takes a color when it is settled.
+- **Composing:** the call as the model is still writing it — the same
+  spinner, its description, and nothing else: no clock, no command
   row, no output row. **The description is the model's own sentence from the
   first fragment that carries it**, because the row's job is to say what is
   being done and the call has already said it. Until that fragment lands a `bash`
@@ -1888,7 +1882,7 @@ page's box and its rules hold here, with these of its own:
   because it would say the same thing twice, and the output shown from the start at
   every level, as an expanded block shows it. It is never folded into a condensed
   group, and it keeps a blank row above and below at every level. Running and
-  settled marks are the model's: `◜` with its clock, then `✓`, `✗` or `■`.
+  settled marks are the model's: the spinner with its clock, then `✓`, `✗` or `■`.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive commands the model ran sit directly
@@ -2016,15 +2010,29 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
 
 - **A line is a band** in `BAND`, inside the margin, 1 to 4 rows high, in one of five places: above the title line, below it, above the field, below it, and below the status line. The name of the widget stands at the right end of its first row in `DIM`, and what does not fit before it ends in `…`.
 - **An entry** follows the model and effort on the status line. It goes before anything else there when the line is too narrow.
-- **Text is `PROSE`**, or one of the eight colors of the [templates](tech/title-and-status-rows.md#templates). A bar is `█` in its color and `░` in `FAINT`, a mark that turns is the wedge of a busy row, and a button is underlined in `STEER`. A slash command that Servo has is `ACCENT`, as where it is typed.
+- **Text is `PROSE`**, or one of the eight colors of the [templates](tech/title-and-status-rows.md#templates). A bar is `█` in its color and `░` in `FAINT`, a mark that turns is the spinner, in `DIM` if it names no color, and a button is underlined in `STEER`. A slash command that Servo has is `ACCENT`, as where it is typed.
 - **While Servo asks something**, all of it is `DIM` and nothing in it can be pressed.
 - **The conversation keeps 5 rows.** Lines that were turned on last go first when the terminal is too low, and none stands over a page or another screen.
+
+### The spinner
+
+- **Three dots, each a little after the one before it, in `DIM`**, by owner decision: the Mac app's. One round takes 1.1 s,
+  in a frame for each 33 ms tick. Every spinner on the surface goes by one clock, so they move together.
+- **In kitty and Ghostty they are an image.** Each dot rises and brightens from 45% of its color to all of it. They are
+  centered on the mark's cell and reach into the blanks on both sides, so no text moves. With a blank on one side only
+  they stand a little closer together in two cells.
+- **Any other terminal gets three `•`**, as do tmux, screen, Zellij, `NO_COLOR`, and a palette without 24-bit color. They
+  brighten from 35% and never move. They take three cells, so the gutter before every block is four cells wide there and
+  three elsewhere, and the other marks stand under the middle dot. `servo run` draws them in every terminal. Without
+  24-bit color a dot is dim or not.
+- **A mark with one cell of its own**, as in the lists of `/sessions` and of a command's page, is a `⋯` there that
+  brightens. So is a mark in kitty or Ghostty that has no blank beside it.
 
 ### The readout
 
 - **The readout is a sticky row directly above the field.** What the surface is
   doing sits in its own fixed row above the completion list and field, at
-  `ACCENT` for the spinner and `DIM` for the word: `Working`, `Thinking`,
+  `DIM` for the spinner and the word: `Working`, `Thinking`,
   `Writing`, `Preparing`, `Executing`, `Compacting`, `Stopping`, with `Retrying in 43s, attempt 2 of 6: <reason>` in
   `WARN`, where the reason is the first thing a narrow row cuts. The word names
   what the model is doing rather than who is waiting, and no two things share one: `Working` while
@@ -2044,7 +2052,7 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   commands, and folded summaries keep their words without a time — and return when
   the box closes.
   When an operation blocks on the OS keychain waiting for the person to unlock it,
-  the row shows the `ACCENT` spinner and `DIM` `Waiting for you to unlock the keychain` in place
+  the row shows the spinner and `DIM` `Waiting for you to unlock the keychain` in place
   of the turn's ordinary status and ahead of `Waiting for your answer` when an
   owner question is also open. The duration timers stay suppressed, the spinner
   turns even on an idle surface, and the row returns to the ordinary status when
@@ -2072,7 +2080,7 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   turn started — and it remains fixed above the field whatever row the reader has
   scrolled to, because a transcript scrolled away from a live reply looks exactly
   like a surface doing nothing. While any background job runs, the built-in
-  `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
+  `BackgroundJobs` adornment shows the spinner and
   `Background Jobs: N`, the words in `DIM` and the count in `ACCENT`, in the above-right slot before the turn clock. `Agents: N`
   comes before it for the agents queued or working, with a `FAINT` slash between the
   two (`Agents: 2 / Background Jobs: 1`). A wake for a time adds `Wake: 10m`. A [goal](tech/goals.md) that is open stands before all of them, as
