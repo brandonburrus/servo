@@ -8,8 +8,10 @@ works() {
   bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc true
 }
 
-sudo apt-get update -qq
-sudo apt-get install -y -qq bubblewrap
+if ! command -v bwrap >/dev/null; then
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq bubblewrap
+fi
 if ! works 2>/dev/null; then
   sudo tee /etc/apparmor.d/bwrap >/dev/null <<'PROFILE'
 abi <abi/4.0>,

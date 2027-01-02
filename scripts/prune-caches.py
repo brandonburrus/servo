@@ -23,6 +23,8 @@ REPLACED_BY = (
     re.compile(r"(docs-npm-.+)-[0-9a-f]{64}()"),
     re.compile(r"(fuzz-corpus-.+)-\d+-\d+()"),
     re.compile(r"(setup-uv-.+)-[0-9a-f]{64}()"),
+    # By the version of the runner's image, and the list.
+    re.compile(r"(packages-.+)-[0-9.]+-[0-9a-f]{12}()"),
 )
 
 
