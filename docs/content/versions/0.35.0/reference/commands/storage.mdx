@@ -1,0 +1,209 @@
+---
+title: servo storage
+description: "Show the disk space that stored sessions take, by kind, against the storage limit, and remove files they can do without."
+order: 12
+---
+
+`servo storage` shows how much disk space your stored sessions take and what
+Servo removes next to stay under
+[`session.storage.limit`](/reference/configuration/config-json/#session).
+`servo storage trim` removes it now. Conversations stay, unless you set Servo to
+[delete whole sessions](#deleting-whole-sessions).
+
+## Synopsis
+
+```text
+servo storage [--json]
+servo storage trim [--dry-run] [--yes] [--older-than <days>] [--session <id>] [<kind>...]
+```
+
+## What is stored
+
+```text
+$ servo storage
+Storage  1.8 GiB of 16 GiB
+
+  checkpoints     1.1 GiB    61%    212 sessions
+  outputs         380 MiB    21%    340 sessions
+  jobs            226 MiB    12%    57 sessions
+  conversations    96 MiB     5%    847 sessions, 3 kept
+  temporary         0 B       0%
+  other            40 MiB     2%
+
+Outside the limit
+  worktrees       6.2 GiB           4 checkouts
+  voice model     640 MiB
+  logs             12 MiB
+
+Next trim: 38 sessions unused for 30 days, about 700 MiB
+```
+
+| Row | What it holds |
+|---|---|
+| `checkpoints` | The restore points that [`/undo`](/reference/slash-commands/undo/) goes back to. |
+| `snapshots` | The files at the end of each turn, for [a fork that starts there](/reference/commands/session/#which-files-a-fork-starts-with). |
+| `outputs` | Command output that was too long to show the model whole. |
+| `jobs` | Logs of [background jobs](/docs/use/background-jobs/). |
+| `plan` | The files of [plans](/docs/use/plans/) that Servo wrote. |
+| `scratch` | Notes and files that the model keeps for a session. |
+| `conversations` | Everything you and the model said, with the output shown to the model. It goes only when a whole session does. |
+| `temporary` | What commands left in the [temporary folder](#temporary-folders) of a session. |
+| `other` | Files that belong to a session and are never trimmed, and the token counts of [deleted sessions](/reference/commands/usage/#deleted-sessions). |
+| `unreadable` | Sessions that cannot be read. The row is there only when you have some. |
+
+An agent's session is counted with the session that started it. Sizes are the
+space taken on disk. Servo keeps worktrees, the voice model, and its logs outside
+the limit. Remove a worktree with
+[`servo worktree rm`](/reference/commands/worktree/) and the model with
+[`servo voice`](/reference/commands/voice/).
+
+`--json` prints one object:
+
+| Key | Meaning |
+|---|---|
+| `schema_version` | `1`. |
+| `total_bytes`, `limit_bytes` | What stored sessions take, and the limit, which is `null` when there is none. |
+| `sessions`, `kept_sessions` | How many there are, without agents, and how many of them you keep. |
+| `kinds` | One object for each kind that can be trimmed: `name`, `bytes`, and `sessions`. |
+| `conversations_bytes`, `temporary_bytes`, `other_bytes`, `unreadable_bytes` | The other rows. |
+| `largest` | The ten largest sessions: `id`, `title`, `bytes`, `last_used`, and `kept`. |
+| `outside` | `worktrees_bytes`, `worktrees` (how many), `voice_model_bytes`, and `logs_bytes`. A size that cannot be read is `null`. |
+| `next_trim` | How many `sessions` the next cleanup takes something from, and about how many `bytes`. `temporary_bytes` is what it also removes from temporary folders. `deleted_sessions` and `deleted_bytes` are the whole sessions it then deletes, if none of them holds work. |
+
+## The daily cleanup
+
+Servo cleans up by itself after you start the terminal interface or `servo run`,
+at most once a day. It works beside your session, and no command waits for it. A
+cleanup that is not through when the command ends goes on at the next start.
+
+1. It empties the [temporary folders](#temporary-folders) of closed sessions.
+2. It removes the kinds in `session.storage.trim` from every session unused for
+   `session.storage.trim_after_days` days, 30 by default.
+3. When stored sessions still take more than the limit, it goes on with the
+   least recently used ones, and stops at 90% of the limit.
+
+When it removed something, one line on stderr says how much, once the terminal
+interface is closed. `servo run --quiet` leaves the line out. When the total stays
+over the limit, a warning names the three largest sessions. With
+`session.storage.over_limit` set to `warn`, Servo empties temporary folders,
+removes nothing else by itself, and only warns.
+
+## Deleting whole sessions
+
+With `session.storage.over_limit` set to `delete`, the cleanup can also delete
+sessions with their conversations. It does so only when stored sessions are over
+the limit after everything in `session.storage.trim` is gone. The least recently
+used sessions go first, each with its agents, until the total is at 90% of the
+limit.
+
+A session is deleted as
+[`servo session rm`](/reference/commands/session/#servo-session-rm-id---yes)
+deletes it, and cannot be brought back. These stay:
+
+- A session you keep, one that is open, and the one you are resuming.
+- A session whose worktree has uncommitted or unmerged work, or whose agent left
+  a branch that is not merged.
+- A session that may have the only copy of uncommitted work, such as the starting
+  point of a fork.
+
+After a cleanup, Servo names the sessions it deleted and the first three that
+stayed because they hold work.
+
+## While a session is open
+
+The daily cleanup leaves an open session alone, so the session limits itself.
+[`session.storage.session_limit`](/reference/configuration/config-json/#session)
+is the most that its restore points, saved output, and job logs may take, its
+agents' included. It is 1 GiB by default, and `none` turns it off.
+
+Over the limit, Servo makes room as commands run, from the kinds in
+`session.storage.trim` only:
+
+1. The oldest restore points go, but none made since your latest message.
+2. Saved output and job logs go from agents that have ended.
+
+When that is not enough, no more restore points are made, and a warning says so.
+`/undo` does not cover changes made from then on until there is room again. A
+session you keep loses nothing, so its restore points stop at the limit.
+
+This happens whatever `session.storage.over_limit` says.
+
+## When the disk is nearly full
+
+With less than 1 GiB free on the disk that holds your sessions, Servo makes no
+restore points and does not save the full output of a command. The result of the
+command says that its output was not saved. The conversation and the logs of
+background jobs are still written. Both start again once there is space.
+
+## Temporary folders
+
+Each session has a folder of its own for temporary files, which its commands see
+as `TMPDIR`. Build tools and compilers can leave a lot there.
+
+Servo empties the folder when the session ends, along with the folders of the
+agents it started. If Servo was killed first, the daily cleanup does it. This
+happens whatever `session.storage` says, and a session that you keep is left
+alone.
+
+Have a command write anything you want back after the session ends into your
+project, or into the session's [scratch folder](/reference/session-files/).
+
+## `servo storage trim`
+
+With no arguments it does what the daily cleanup does, temporary folders
+included. It lists what goes, and
+asks before it removes anything. With `over_limit` set to `delete`, the list
+includes each session that goes whole, and no session outside the list is deleted:
+
+```sh
+servo storage trim --dry-run
+servo storage trim --older-than 7 checkpoints
+servo storage trim --session 01K3TA --yes
+```
+
+| Option | Meaning |
+|---|---|
+| `<kind>...` | Remove only these kinds, in place of the ones in `session.storage.trim`, and leave temporary folders and whole sessions alone. The age and the limit still choose the sessions. |
+| `--dry-run` | List what would go, and remove nothing. |
+| `-y`, `--yes` | Do not ask. Without a terminal to ask on, it is needed. |
+| `--older-than <days>` | Trim every session unused for this many days, whatever the settings say about age and size. No whole session is deleted. |
+| `-s`, `--session <id>` | Trim this session and its agents, however recent they are. Not with `--older-than`. |
+
+What is removed cannot be brought back.
+
+## What stays
+
+- A session that is open in any Servo process, agents included.
+- A session you keep with
+  [`servo session keep`](/reference/commands/session/#servo-session-keep-id---off).
+- A session that was cut off with commands that may still run, until you resume
+  it.
+- What a plugin or Servo stores that is not one of the kinds.
+
+A trimmed session still resumes and can be forked. `/undo` says that its older
+restore points were removed. The newest saved output and the newest job log are
+replaced by the line `Servo removed this to free disk space.`
+
+## In the terminal interface
+
+[`/storage`](/reference/slash-commands/storage/) shows the same, and
+`/storage sessions` can trim or keep one of the largest sessions.
+[`/sessions keep`](/reference/slash-commands/sessions/) keeps the one on screen.
+
+## Exit status
+
+| Code | When |
+|---|---|
+| `0` | It showed or removed what you asked for, or there was nothing to remove. |
+| `1` | You answered no, the session named is open or kept, another cleanup is running, or a session could not be trimmed. |
+| `2` | A usage error, an unknown kind or session, or nobody to ask without `--yes`. |
+
+A command the model runs can use `servo storage` and cannot use
+`servo storage trim`.
+
+## Related
+
+- [`session.storage` settings](/reference/configuration/config-json/#session)
+- [servo session](/reference/commands/session/)
+- [Session Files](/reference/session-files/)
+- [Checkpoints](/docs/use/checkpoints/)
