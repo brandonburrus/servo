@@ -412,6 +412,12 @@ pub async fn notice_settings() -> Answer<()> {
     open(&["x-apple.systempreferences:com.apple.Notifications-Settings.extension"])
 }
 
+/// Open the place where macOS keeps which apps may use the microphone.
+#[tauri::command]
+pub async fn microphone_settings() -> Answer<()> {
+    open(&["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
+}
+
 #[tauri::command]
 pub async fn quit(app: AppHandle) {
     // Taking them away needs a moment, which the app would not have after this.

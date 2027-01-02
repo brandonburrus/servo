@@ -2925,6 +2925,24 @@
           "type": "object"
         },
         {
+          "description": "What one commit changed, compared with its first parent. A source offers it in no list.",
+          "properties": {
+            "id": {
+              "description": "Its hash, or as much of it as names no other.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "commit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "What an agent did in the worktree it has of its own.",
           "properties": {
             "id": {

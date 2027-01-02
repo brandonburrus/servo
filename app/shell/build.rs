@@ -35,6 +35,7 @@ fn main() {
             "notify",
             "withdraw",
             "notice_settings",
+            "microphone_settings",
             "pass_on",
             "menu_bar",
             "quick_open",

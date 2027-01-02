@@ -88,6 +88,7 @@
       "agent",
       "branch",
       "command",
+      "commit",
       "one_turn",
       "session",
       "turn",

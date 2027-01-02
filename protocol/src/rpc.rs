@@ -41,6 +41,7 @@ mod inspecting;
 mod library;
 mod mcp;
 mod memories;
+mod named;
 mod packages;
 mod pulls;
 mod reflection;
@@ -98,6 +99,7 @@ pub use mcp::{
 pub use memories::{
     ChangeMemory, ListMemories, MemoryAuthor, MemoryTo, OwnMemories, OwnMemory, WaitingMemory,
 };
+pub use named::{FindNamed, FoundNamed, Named, NamedBranch, NamedChange, NamedCommit, NamedThing};
 pub use packages::{
     ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
@@ -122,7 +124,8 @@ pub use settings::{
 };
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
-    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
+    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceReady, VoiceState, VoiceText,
+    VoiceWarned,
 };
 pub use widgets::{
     ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,
@@ -256,6 +259,7 @@ methods! {
         ListPulls => "workspaces.pulls" -> BranchPulls,
         ListBranches => "workspaces.branches" -> Branches,
         SwitchBranch => "workspaces.switch" -> Branches,
+        FindNamed => "workspaces.named" -> FoundNamed,
         ReadUncommitted => "workspaces.changes" -> ChangeSet,
         ReadUncommittedFile => "workspaces.file_changes" -> FileDiff,
         ListOpenPulls => "pulls.list" -> OpenPulls,

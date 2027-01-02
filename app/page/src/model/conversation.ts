@@ -35,6 +35,7 @@ import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { CHATS, rootOf } from "./sidebar";
 import { Slash } from "./slash";
+import { Spoken } from "./spoken";
 import { Store } from "./store";
 import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
@@ -117,6 +118,8 @@ export class Conversation extends Store {
   stage: Stage = { is: "new" };
   /** Something the owner should know, above the field until they close it. */
   notice: Problem | null = null;
+  /** Opens what the notice is about, where the app can. */
+  noticeSettings: (() => void) | null = null;
 
   readonly transcript = new Transcript();
   isLoaded = false;
@@ -202,6 +205,8 @@ export class Conversation extends Store {
     if (!this.isChat && !this.inside && this.session) this.commandEdits.look(callsIn(blocks));
   }
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
+  /** What its replies name. */
+  readonly spoken = new Spoken(() => this.server, () => (this.isChat ? null : this.cwd));
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. */
   browser: Browser | null = null;
@@ -577,8 +582,10 @@ export class Conversation extends Store {
     this.desk.keepDraft(this.desk.draftKey(this), kept.attachments.forDisk(kept.draft));
   }
 
-  say(notice: Problem | null) {
+  /** Say what the owner should know, until they close it. With `settings`, a button opens the place that can change it. */
+  say(notice: Problem | null, settings?: () => void) {
     this.notice = notice;
+    this.noticeSettings = settings ?? null;
     this.changed();
   }
 
@@ -1116,7 +1123,7 @@ export class Conversation extends Store {
       ? new Problem(ended.problem.message, ended.problem.hint || undefined)
       : null;
     if (ended.how === "crashed") return this.stands({ is: "crashed", problem });
-    if (problem) this.notice = problem;
+    if (problem) [this.notice, this.noticeSettings] = [problem, null];
     this.stands({ is: "stored" });
   }
 
@@ -1155,6 +1162,7 @@ export class Conversation extends Store {
   private hasMoved() {
     void this.branches.read();
     this.files.touch();
+    this.spoken.forget();
     if (this.isNew) this.changes.starts();
     else this.changes.touch();
     this.changed();
@@ -1329,6 +1337,7 @@ export class Conversation extends Store {
         this.seeksWork();
         void this.branches.read();
         this.files.touch();
+        this.spoken.touch();
       }
     }
     if (state.agents) {
@@ -1471,6 +1480,11 @@ export class Conversation extends Store {
     if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
+  /** Put commands at the prompt of a terminal, which comes to the front. They wait there for the owner. */
+  putsInTerminal(commands: string) {
+    this.terminals?.puts(commands);
+    this.showPanel(true, "Terminal");
+  }
   /** Show a file in the panel, among all that the session changed. */
   showChanged(path: string) {
     this.changes.seek(path);
@@ -1530,6 +1544,7 @@ export class Conversation extends Store {
     if (this.isChat) return;
     this.changes.touch();
     this.files.touch();
+    this.spoken.touch();
     this.seeksWork();
     // Somebody who closed the panel needs to know nothing, and who looks at the files in it is told by them.
     const isSeen = this.isPanelOpen && this.changes.view.kind === "session" && (this.panelTab === "Files" || this.panelTab === "Changes");
@@ -1660,6 +1675,8 @@ export class Conversation extends Store {
   putsNames: ((names: string) => void) | null = null;
   /** Go on in the field, for as long as there is one. What was attached is mostly followed by words about it. */
   toField: (() => void) | null = null;
+  /** Turns the microphone in the field on or off. */
+  dictates: (() => void) | null = null;
   private looking: ReturnType<typeof setTimeout> | undefined;
 
   private noneYet() {
@@ -1738,6 +1755,12 @@ export class Conversation extends Store {
     if (held) home.files.hold(name, held.id, held.read);
     else if (path !== null) home.files.goTo(isElsewhere(path) ? path : plainPath(`${this.cwd}/${path}`), lines, isFolder);
     home.showPanel(true, "Files");
+  }
+  /** Show in the panel what the commit changed. */
+  showsCommit(id: string) {
+    const home = this.inside?.of ?? this;
+    home.changes.look({ kind: "commit", id });
+    home.showPanel(true, "Changes");
   }
   /** What the draft names, to draw it. */
   namedIn = (text: string): Said[] => {
@@ -2575,6 +2598,7 @@ export class Conversation extends Store {
     this.base = null;
     void this.branches.read();
     this.files.touch();
+    this.spoken.forget();
     this.changes.starts();
     this.usualMode = null;
     this.hasUsual = false;

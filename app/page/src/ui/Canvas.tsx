@@ -163,7 +163,7 @@ function Row({ it, isOpen, press }: { it: Failed; isOpen: boolean; press: () => 
       {isOpen && (
         <div className="paper cvm">
           <pre>{spelled(it.more || it.title)}</pre>
-          <button type="button" className="ib" aria-label={isCopied ? "Copied" : "Copy"} title="Copy" onClick={copy}><Icon of={isCopied ? "CHECK" : "COPY"} /></button>
+          <button type="button" className="ib sm" aria-label={isCopied ? "Copied" : "Copy"} title="Copy" onClick={copy}><Icon of={isCopied ? "CHECK" : "COPY"} /></button>
         </div>
       )}
     </div>

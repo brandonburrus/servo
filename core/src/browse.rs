@@ -235,6 +235,13 @@ impl Browse {
         Ok((page, more))
     }
 
+    /// What is at `path`, unless nothing is, or a link, or what is kept from being read.
+    #[must_use]
+    pub fn kind(&self, path: &str) -> Option<EntryKind> {
+        let opened = self.open(&self.full(path).ok()?).ok()?;
+        Some(kind_of(&opened.stat))
+    }
+
     /// What is in the file at `path`, if an app can show it.
     pub fn read(&self, path: &str) -> Result<FileContent> {
         let full = self.full(path)?;

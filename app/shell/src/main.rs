@@ -79,6 +79,7 @@ fn main() {
             commands::show,
             commands::drawn,
             commands::notice_settings,
+            commands::microphone_settings,
             notices::notifying,
             notices::allow_notices,
             notices::notify,

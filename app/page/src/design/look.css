@@ -9,6 +9,7 @@
 .sv.light{--card:#f8f2e4}.sv.light .setw{--card:#f8f2e4}
 .sv :is(.nfind,.me,.cap,.agents,.segs:not(.tabs),.well:not(.segs,.pvw)){background:var(--up);box-shadow:none}
 .sv header :is(.cap,.br,.pbn).glass{background:var(--up);box-shadow:none}
+.sv .toend{background:var(--up)}.sv .toend:hover{background:var(--on1)}
 .sv :is(.wsh.sel,.row[aria-current=true],.side .pill.glide,.nd.on,.pg.on,.at-nav.on){background:var(--on1)}
 .sv:not(.light) .setw:not(.whole) .card2 .well:not(.segs),.sv:not(.light) .sheet .card2 .well:not(.segs){background:var(--on1)}
 .setw.whole>nav{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
@@ -86,6 +87,8 @@
 
 /* Code in a message: an outline and no ground, with the language in its top line, as in the terminal app. */
 .cb{position:relative;min-width:0;margin:0;padding:0;overflow:visible;background:none;border:1px solid color-mix(in srgb,var(--dim) 40%,transparent)}
-.cb:has(>legend){margin-top:4px}.cb>legend{margin-left:8px;padding:0 6px;font-size:12px;line-height:16px;color:var(--dim)}.cb pre{padding:8px 14px 13px}.cb>legend~pre{padding-top:5px}
-.cbc{position:absolute;top:5px;right:5px;opacity:0;background:var(--up)!important}.cb:hover>.cbc,.cbc:focus-visible,.cbc.on{opacity:1}
-.cbh{justify-content:flex-end;height:24px;padding:0 5px}
+.cb:has(>legend){margin-top:4px}.cb>legend{margin-left:8px;padding:0 6px;font-size:12px;line-height:16px;color:var(--dim)}.cb pre{padding:11px 14px}.cb>legend~pre,.cb>legend~.cbb>pre{padding:5px 14px 13px}
+.cbb{position:relative}
+/* As far from the edge above as from the one beside it, and level with the first line. */
+.cbc{position:absolute;z-index:1;top:8.5px;right:8.5px;opacity:0;background:var(--up)!important}.cb>legend~.cbb>.cbc{top:2.5px;right:10px}.cb:hover .cbc,.cbc:focus-visible,.cbc.on{opacity:1}
+.cbh{justify-content:flex-end;height:24px;padding:0 7px}
