@@ -1061,6 +1061,11 @@ export interface BlockShell extends CommandBlock {
   kind: "shell";
 }
 
+/** Pictures that the model showed the owner. */
+export interface BlockPictures extends PicturesBlock {
+  kind: "pictures";
+}
+
 /** What an agent answered. */
 export interface BlockAgent extends AgentBlock {
   kind: "agent";
@@ -1144,6 +1149,7 @@ export type Block = BlockCommon & (
   | BlockThought
   | BlockCommand
   | BlockShell
+  | BlockPictures
   | BlockAgent
   | BlockHook
   | BlockQuestion
@@ -4031,6 +4037,14 @@ export interface EventToolFinished {
   timed_out: boolean;
 }
 
+export interface EventPicturesShown {
+  type: "pictures.shown";
+  call_id: CallId;
+  /** They are a before and an after with the same proportions, to lay over each other. */
+  compare?: boolean;
+  pictures: UserPicture[];
+}
+
 export interface EventToolVetoed {
   type: "tool.vetoed";
   call_id: CallId;
@@ -4708,6 +4722,7 @@ export type Event = EventCommon & (
   | EventModelError
   | EventToolStarted
   | EventToolFinished
+  | EventPicturesShown
   | EventToolVetoed
   | EventShellStarted
   | EventShellFinished
@@ -8530,6 +8545,16 @@ export interface PickParams {
 export interface PickResult {
   /** The row chosen, counted from zero; absent when the person backed out. */
   index?: number | null;
+}
+
+/**
+ * The pictures of a `BlockKind::Pictures`, which stand side by side. `Block::text` has
+ * their names.
+ */
+export interface PicturesBlock {
+  /** They are a before and an after with the same proportions, to lay over each other. */
+  compare?: boolean;
+  pictures: UserPicture[];
 }
 
 /**
@@ -13179,6 +13204,20 @@ export interface UserBlock {
   skills?: string[];
   /** Whether a turn that was running already read it. */
   steered?: boolean;
+}
+
+/** A picture that the model showed the user, kept as the file it was made from. */
+export interface UserPicture {
+  /** Where the bytes of the file are kept. */
+  blob: BlobRef;
+  /** What the model says that it shows. */
+  caption?: string | null;
+  height: number;
+  media_type: string;
+  /** What the file is called. */
+  name: string;
+  /** Its width in pixels, the right way up. */
+  width: number;
 }
 
 /** This block is new, or takes the place of the one with its ID. */

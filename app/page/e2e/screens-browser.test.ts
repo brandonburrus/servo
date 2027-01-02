@@ -88,6 +88,28 @@ test.skipIf(!HAS_BROWSER)("the model's first page, its pictures, and a file that
   await click(".shots button");
   await isLevel("a picture as large as the window", true);
 
+  await open("scene=shown");
+  await isLevel("pictures that the model shows");
+  const slider = () => page.run(() => document.querySelector(".shws")?.getAttribute("aria-valuenow"));
+  expect(await slider()).toBe("50");
+  await page.run(() => document.querySelector<HTMLElement>(".shws")!.focus());
+  await page.press("Left");
+  expect(await slider()).toBe("45");
+  await page.press("End");
+  expect(await slider()).toBe("100");
+  await page.move(await page.run(() => {
+    const slider = document.querySelector(".shws")!;
+    slider.scrollIntoView({ block: "center" });
+    const { left, top, width, height } = slider.getBoundingClientRect();
+    return { x: left + width / 4, y: top + height / 2 };
+  }));
+  await wait(300);
+  await click('button[aria-label="Side by side"]');
+  await isLevel("before and after beside each other");
+  expect(await slider()).toBeNull();
+  await click('button[aria-label="Larger"]');
+  await isLevel("before and after as large as the window", true);
+
   await open("scene=gives");
   await isLevel("a file to allow");
 });

@@ -11,6 +11,7 @@ use servo_agent_plugin_sdk::protocol::TransientPayload;
 use servo_agent_plugin_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
 
 use super::*;
+use crate::app::ShownPicture;
 
 static NO_WAITS: LazyLock<servo_agent_plugin_sdk::SessionWaits> = LazyLock::new(Default::default);
 use crate::keymap::{ALT, Key};
@@ -10215,4 +10216,76 @@ fn what_another_session_asked_is_a_quiet_row_with_its_time_at_the_edge() {
     assert!(frame.row(y + 1).contains("they?"), "{}", frame.row(y + 1));
     let failed = drawn_at(&view(&asked(false), &Status::Idle), 60, 12);
     assert!(failed.contains("✗ 6.2s"), "{failed}");
+}
+
+fn shown_picture(
+    name: &str,
+    caption: Option<&str>,
+    kept: Option<std::path::PathBuf>,
+) -> ShownPicture {
+    ShownPicture {
+        name: name.to_owned(),
+        caption: caption.map(str::to_owned),
+        kept,
+    }
+}
+
+/// A terminal that draws no pictures names each on a row, with what it shows beside it, or
+/// under it where there is little room.
+#[test]
+fn pictures_that_are_shown_are_named_with_what_they_show() {
+    let block = Block::Pictures(vec![
+        shown_picture("before.png", Some("The third plan is cut off"), None),
+        shown_picture("phone.png", None, None),
+        shown_picture("after-the-fix.png", Some("All three share the width"), None),
+    ]);
+    assert_eq!(
+        rows_of(&block, 70),
+        [
+            "   Image · before.png         The third plan is cut off",
+            "   Image · phone.png",
+            "   Image · after-the-fix.png  All three share the width",
+        ]
+    );
+    assert_eq!(
+        rows_of(&block, 34),
+        [
+            "   Image · before.png",
+            "   The third plan is cut off",
+            "   Image · phone.png",
+            "   Image · after-the-fix.png",
+            "   All three share the width",
+        ]
+    );
+}
+
+/// Two pictures stand side by side where there is room for both, and one under the other
+/// where there is not.
+#[test]
+fn pictures_that_are_shown_stand_side_by_side_where_the_terminal_draws_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let kept = |name: &str| {
+        let path = folder.path().join(name);
+        image::RgbImage::new(200, 40).save(&path).expect("an image");
+        Some(path)
+    };
+    let blocks = [Block::Pictures(vec![
+        shown_picture("before.png", Some("Cut off"), kept("before.png")),
+        shown_picture("after.png", None, kept("after.png")),
+    ])];
+    let mut view = view(&blocks, &Status::Idle);
+    view.pictures = Some(crate::pictures::Cell {
+        width: 10,
+        height: 20,
+    });
+    let on_one_row = |screen: &str| {
+        let named = |line: &str| line.contains("before.png") && line.contains("after.png");
+        screen.lines().any(named)
+    };
+    let wide = drawn(&view, 24);
+    assert!(on_one_row(&wide), "{wide}");
+    assert!(wide.contains('\u{10eeee}'), "{wide}");
+    let narrow = drawn_at(&view, 50, 24);
+    assert!(!on_one_row(&narrow), "{narrow}");
+    assert!(narrow.contains('\u{10eeee}'), "{narrow}");
 }

@@ -23,7 +23,7 @@ usage: browser open <address> [--new]
        browser press <key>
        browser scroll <ref>|up|down
        browser wait --text T | --gone T | --address A | --idle [--timeout S]
-       browser picture [<ref>] [--full]
+       browser picture [<ref>] [--full] [--show [-c <caption>]]
        browser console [--errors]
        browser network [<id>] [--failed]
        browser size <width>x<height>|full
@@ -135,14 +135,18 @@ It gives up after 10 seconds, or after S, which is at most 120.
 
 const PICTURE: &str = concat!(
     "\
-usage: browser picture [<ref>] [--full]
+usage: browser picture [<ref>] [--full] [--show [-c <caption>]]
 
 Take a picture of what the tab shows, of one thing on the page, or with --full of the whole page,
 and see it with the output of this call. Use it for how a page looks. `browser read` is cheaper
 for what it says. Fields for passwords, cards, and codes are covered, and so is a site in the
 page that is not allowed. One call returns at most 4 pictures. ",
     refs!(),
-    "\n\n",
+    "
+
+--show puts the picture in the conversation for the user too.
+
+",
     exit_codes!()
 );
 

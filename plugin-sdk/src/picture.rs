@@ -1,4 +1,4 @@
-//! A picture that a command shows the model, and what became of it.
+//! A picture that a command shows the model or the user, and what became of it.
 
 /// A part of a picture, in the pixels of its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,5 +100,62 @@ impl ShownPicture {
     pub const fn with_region(mut self, region: Option<PictureRegion>) -> Self {
         self.region = region;
         self
+    }
+}
+
+/// A picture for the user, as the bytes of its file.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PictureToShow {
+    /// What it is called in the conversation.
+    pub name: String,
+    /// A PNG, JPEG, GIF, or WebP file, which is kept as it is.
+    pub bytes: Vec<u8>,
+    /// What it shows, in a few words on one line.
+    pub caption: Option<String>,
+}
+
+/// Prints the size and never the bytes.
+impl std::fmt::Debug for PictureToShow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PictureToShow")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .field("caption", &self.caption)
+            .finish()
+    }
+}
+
+impl PictureToShow {
+    #[must_use]
+    pub fn new(name: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self {
+            name: name.into(),
+            bytes,
+            caption: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_caption(mut self, caption: Option<String>) -> Self {
+        self.caption = caption;
+        self
+    }
+}
+
+/// What became of the pictures that a command showed the user.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct PicturesForUser {
+    /// For each, the width and height of its picture the right way up, or why it is not shown.
+    pub pictures: Vec<crate::Result<(u32, u32)>>,
+    /// Whether they can be laid over each other, when that was asked for.
+    pub compared: bool,
+}
+
+impl PicturesForUser {
+    #[must_use]
+    pub const fn new(pictures: Vec<crate::Result<(u32, u32)>>, compared: bool) -> Self {
+        Self { pictures, compared }
     }
 }

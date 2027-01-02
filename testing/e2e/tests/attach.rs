@@ -329,9 +329,9 @@ fn a_commands_picture_reaches_the_model_and_survives_a_resume_an_inspect_and_a_f
 fn the_model_looks_at_a_picture_file() {
     let scratch = scratch();
     let mock = Mock::start(vec![
-        runs("view-image shot.png spec.pdf; echo exit=$?"),
-        runs("view-image --region 0,0,1,1 shot.png | cat; sh -c 'view-image shot.png'"),
-        runs("job start --name look -- view-image shot.png; sleep 1; job logs 1"),
+        runs("image view shot.png spec.pdf; echo exit=$?"),
+        runs("image view --region 0,0,1,1 shot.png | cat; sh -c 'image view shot.png'"),
+        runs("job start --name look -- image view shot.png; sleep 1; job logs 1"),
         reply("one pixel"),
     ]);
     let output = servo(scratch.path(), &mock, &["run", "look at it"]);
@@ -373,10 +373,59 @@ fn the_model_looks_at_a_picture_file() {
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 
-/// The prompt says nothing of `view-image`. The model hears of it once a picture file is
+/// What the model shows the owner is kept as it was, also when the file is gone, and the
+/// model is sent nothing of it.
+#[test]
+fn the_model_shows_the_owner_a_picture_file() {
+    let scratch = scratch();
+    let original = std::fs::read(scratch.path().join("shot.png")).expect("a picture");
+    let mock = Mock::start(vec![
+        runs("image show --compare shot.png -c Before shot.png; image show spec.pdf; rm shot.png"),
+        runs("job start --name show -- image show shot.png; sleep 1; job logs 1"),
+        reply("there it is"),
+        reply("again"),
+    ]);
+    let output = servo(scratch.path(), &mock, &["run", "show me"]);
+    assert!(succeeded(&output).contains("there it is"), "{output:?}");
+
+    let requests = mock.requests();
+    let sent = requests[2]["messages"].as_array().expect("messages");
+    let results: Vec<&str> = sent
+        .iter()
+        .filter(|it| it["role"] == "tool")
+        .map(|it| it["content"].as_str().expect("text"))
+        .collect();
+    assert!(
+        results[0].contains(
+            "shot.png: shown to the user, 1 x 1\nshot.png: shown to the user, 1 x 1\n\
+             spec.pdf: not shown: it is a PDF"
+        ),
+        "{}",
+        results[0]
+    );
+    assert!(results[1].contains("not in a job"), "{}", results[1]);
+    assert!(!requests[2].to_string().contains("image_url"), "{sent:?}");
+
+    let [session] = sessions(scratch.path()).try_into().expect("one session");
+    let log = events(&session);
+    let [shown] = of_type(&log, "pictures.shown")[..] else {
+        panic!("one event holds both: {log:?}")
+    };
+    assert_eq!(shown["compare"], true, "{shown}");
+    assert_eq!(shown["pictures"][0]["caption"], "Before", "{shown}");
+    let blob = shown["pictures"][1]["blob"].as_str().expect("a blob");
+    let blob = blob.strip_prefix("sha256:").expect("a hash");
+    let kept = std::fs::read(session.join("blobs").join(blob)).expect("it is kept");
+    assert_eq!(kept, original, "the file as it was");
+
+    succeeded(&servo(scratch.path(), &mock, &["run", "-r", "and now?"]));
+    assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
+/// The prompt says nothing of `image view`. The model hears of it once a picture file is
 /// named, and once only, also when the session goes on later.
 #[test]
-fn the_model_hears_of_view_image_once_there_is_a_picture() {
+fn the_model_hears_of_image_once_there_is_a_picture() {
     let scratch = scratch();
     let mock = Mock::start(vec![
         runs("echo nothing yet"),
@@ -401,7 +450,7 @@ fn the_model_hears_of_view_image_once_there_is_a_picture() {
             let text = |it: &Value| {
                 it["content"]
                     .to_string()
-                    .matches("view-image <path>")
+                    .matches("image view <path>")
                     .count()
             };
             texts.map(text).sum()
@@ -428,7 +477,7 @@ fn a_picture_that_was_dropped_is_not_told_of_after_a_resume() {
     let last = mock.requests().last().expect("a request").to_string();
     assert!(last.contains("dropped"), "{last}");
     assert!(!last.contains("shot.png"), "{last}");
-    assert!(!last.contains("view-image <path>"), "{last}");
+    assert!(!last.contains("image view <path>"), "{last}");
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 

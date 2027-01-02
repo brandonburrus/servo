@@ -1545,6 +1545,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/PicturesBlock",
+          "description": "Pictures that the model showed the owner.",
+          "properties": {
+            "kind": {
+              "const": "pictures",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/AgentBlock",
           "description": "What an agent answered.",
           "properties": {
@@ -5792,7 +5806,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 18,
+              "default": 19,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
               "format": "uint32",
               "minimum": 0,
@@ -7427,6 +7441,33 @@
             "output_lines",
             "binary",
             "shell_reset"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "call_id": {
+              "$ref": "#/$defs/CallId"
+            },
+            "compare": {
+              "description": "They are a before and an after with the same proportions, to lay over each other.",
+              "type": "boolean"
+            },
+            "pictures": {
+              "items": {
+                "$ref": "#/$defs/UserPicture"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "pictures.shown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call_id",
+            "pictures"
           ],
           "type": "object"
         },
@@ -15935,6 +15976,25 @@
       ],
       "type": "string"
     },
+    "PicturesBlock": {
+      "description": "The pictures of a [`BlockKind::Pictures`], which stand side by side. [`Block::text`] has\ntheir names.",
+      "properties": {
+        "compare": {
+          "description": "They are a before and an after with the same proportions, to lay over each other.",
+          "type": "boolean"
+        },
+        "pictures": {
+          "items": {
+            "$ref": "#/$defs/UserPicture"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pictures"
+      ],
+      "type": "object"
+    },
     "Piece": {
       "description": "A part of one message that is too long for a line.\n\nThe parts of a message share an `id` and arrive in order, with other messages\nbetween them. Joined, `data` is the message's JSON.",
       "properties": {
@@ -22911,6 +22971,48 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "UserPicture": {
+      "description": "A picture that the model showed the user, kept as the file it was made from.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef",
+          "description": "Where the bytes of the file are kept."
+        },
+        "caption": {
+          "description": "What the model says that it shows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What the file is called.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Its width in pixels, the right way up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "media_type",
+        "blob",
+        "name",
+        "width",
+        "height"
       ],
       "type": "object"
     },

@@ -6481,6 +6481,128 @@ fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
     ])
 }
 
+/// The cells between two pictures that stand side by side.
+const BETWEEN_PICTURES: usize = 2;
+
+/// The fewest cells that a picture gets beside another. With less they stand one under the
+/// other.
+const BESIDE_PICTURE: usize = 28;
+
+/// The pictures that the model showed: side by side in a terminal that draws them, each
+/// under its name and what it shows. Everywhere else a row names each, and a click opens it.
+fn shown_lines(
+    out: &mut Vec<Line<'static>>,
+    shown: &[crate::app::ShownPicture],
+    width: usize,
+    ink: Ink,
+) {
+    const LEAD: &str = "Image · ";
+    let room = width.saturating_sub(MARK);
+    let name = |place: usize, room: usize| {
+        let it = &shown[place];
+        let named = clip(&plain(&it.name), room.saturating_sub(cells(LEAD)));
+        let style = match it.kept {
+            Some(_) => {
+                let style = ink.prose.add_modifier(Modifier::UNDERLINED);
+                crate::markdown::picture_tagged(style, place)
+            }
+            None => ink.prose,
+        };
+        [Span::styled(LEAD, ink.dim), Span::styled(named, style)]
+    };
+    let caption = |place: usize| shown[place].caption.as_deref().map(plain);
+    let drawn = |place: usize, columns: usize| -> Vec<Span<'static>> {
+        let (Some(path), Some(room)) = (&shown[place].kept, ink.pictures) else {
+            return Vec::new();
+        };
+        pictures::rows(path, columns, room)
+    };
+    let indent = || Span::raw(" ".repeat(MARK));
+
+    let count = shown.len().max(1);
+    let each = (room.saturating_sub(BETWEEN_PICTURES * (count - 1)) / count).min(pictures::WIDEST);
+    let beside = count > 1 && each >= BESIDE_PICTURE;
+    let columns = if beside { each } else { room };
+    let all: Vec<_> = (0..shown.len()).map(|at| drawn(at, columns)).collect();
+    if all.iter().any(Vec::is_empty) {
+        // One that cannot be drawn would leave a hole, so all are named.
+        let widest = shown.iter().map(|it| cells(&plain(&it.name))).max();
+        for place in 0..shown.len() {
+            let mut spans = vec![indent()];
+            spans.extend(name(place, room));
+            let used = spans.iter().map(Span::width).sum::<usize>();
+            let column = MARK + cells(LEAD) + widest.unwrap_or(0) + 2;
+            // Words that have little room beside the name go under it.
+            let words = caption(place).unwrap_or_default();
+            if words.is_empty() {
+                out.push(Line::from(spans));
+                continue;
+            }
+            let (from, left) = match column + cells(&words).min(20) <= width {
+                true => (column, width - column),
+                false => (MARK, room.max(1)),
+            };
+            let mut rows = wrap(&words, left).into_iter();
+            if from == column {
+                spans.push(Span::raw(" ".repeat(column.saturating_sub(used))));
+                spans.push(Span::styled(rows.next().unwrap_or_default(), ink.dim));
+            }
+            out.push(Line::from(spans));
+            for row in rows {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(from)),
+                    Span::styled(row, ink.dim),
+                ]));
+            }
+        }
+        return;
+    }
+    // Each picture as a column of rows: its name, what it shows, and itself.
+    let has_caption = (0..shown.len()).any(|at| caption(at).is_some());
+    let column = |place: usize, rows: Vec<Span<'static>>| {
+        let mut own = vec![name(place, columns).to_vec()];
+        let words = caption(place);
+        if words.is_some() || (beside && has_caption) {
+            let words = clip(&words.unwrap_or_default(), columns);
+            own.push(vec![Span::styled(words, ink.dim)]);
+        }
+        own.extend(rows.into_iter().map(|row| {
+            let style = crate::markdown::picture_tagged(row.style, place);
+            vec![row.style(style)]
+        }));
+        own
+    };
+    let all: Vec<_> = all
+        .into_iter()
+        .enumerate()
+        .map(|(place, rows)| column(place, rows))
+        .collect();
+    if !beside {
+        for (at, rows) in all.into_iter().enumerate() {
+            if at > 0 {
+                out.push(Line::default());
+            }
+            for row in rows {
+                out.push(Line::from([vec![indent()], row].concat()));
+            }
+        }
+        return;
+    }
+    for at in 0..all.iter().map(Vec::len).max().unwrap_or(0) {
+        let mut spans = vec![indent()];
+        for (place, rows) in all.iter().enumerate() {
+            let row = rows.get(at).cloned().unwrap_or_default();
+            let used: usize = row.iter().map(Span::width).sum();
+            spans.extend(row);
+            if place + 1 < all.len() {
+                let pad = (columns + BETWEEN_PICTURES).saturating_sub(used);
+                spans.push(Span::raw(" ".repeat(pad)));
+            }
+        }
+        out.push(Line::from(spans));
+    }
+}
+
 /// The head of a thought: what the model is doing, and how long it has been doing
 /// it.
 ///
@@ -7076,6 +7198,7 @@ fn block_rows(
             let marks = [(0..lead.len(), ink.dim)];
             user_lines(out, (&text, true, &marks), &[], &[], width, ink);
         }
+        Block::Pictures(shown) => shown_lines(out, shown, width, ink),
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),

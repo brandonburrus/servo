@@ -574,6 +574,7 @@ How these pages work:
 - **Only pictures stand over the field**, each as nothing but its preview. A click opens it in `Files`, and `×` shows on hover. Removing the preview removes the mention, and the reverse.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
+- **Pictures that Servo shows** stand in the conversation, and two can be compared with [a line that is dragged](pictures.md#in-the-mac-app).
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
   a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The message field has the focus after that, with the caret at the end. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.

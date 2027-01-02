@@ -778,6 +778,12 @@ impl Conversation {
                 Self::safe(output_inline);
                 Self::safe_option(output_path);
             }
+            EventPayload::PicturesShown { pictures, .. } => {
+                for picture in pictures {
+                    Self::safe(&mut picture.name);
+                    Self::safe_option(&mut picture.caption);
+                }
+            }
             EventPayload::ToolVetoed {
                 plugin,
                 reason,
@@ -1264,6 +1270,17 @@ impl Conversation {
                 reason,
                 session_id,
             } => self.command_reaped(pid, outcome, reason, session_id),
+            EventPayload::PicturesShown { pictures, .. } => {
+                let folder = self.folder.as_deref();
+                let shown = pictures.into_iter().map(|picture| ShownPicture {
+                    kept: folder.and_then(|folder| crate::pictures::kept(folder, &picture.blob)),
+                    name: picture.name,
+                    caption: picture.caption,
+                });
+                let shown = shown.collect();
+                self.push_block(Block::Pictures(shown));
+                true
+            }
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,

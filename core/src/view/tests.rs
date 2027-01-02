@@ -1087,6 +1087,41 @@ fn what_is_set_is_a_note_once_the_conversation_has_begun() {
 }
 
 #[test]
+fn pictures_that_were_shown_are_a_block_of_their_own() {
+    let mut script = Script::new();
+    script.says("Show me");
+    let picture = |name: &str, caption: Value| {
+        json!({
+            "media_type": "image/png", "blob": format!("sha256:{}", "a".repeat(64)),
+            "name": name, "caption": caption, "width": 1280, "height": 800,
+        })
+    };
+    script.log(json!({
+        "type": "pictures.shown", "call_id": "call_1", "compare": true,
+        "pictures": [
+            picture("before\u{202e}.png", json!("Cut\u{202e} off")),
+            picture("after.png", Value::Null),
+        ],
+    }));
+    let blocks = script.blocks();
+    let [_, block] = &blocks[..] else {
+        panic!("{blocks:?}")
+    };
+    let BlockKind::Pictures(shown) = &block.kind else {
+        panic!("{block:?}")
+    };
+    assert!(shown.compare);
+    let [before, after] = &shown.pictures[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!((before.width, before.height), (1280, 800));
+    assert!(!before.name.contains('\u{202e}'), "{}", before.name);
+    let caption = before.caption.as_deref().expect("a caption");
+    assert!(!caption.contains('\u{202e}'), "{caption}");
+    assert_eq!((after.name.as_str(), &after.caption), ("after.png", &None));
+}
+
+#[test]
 fn a_canvas_that_was_shown_is_a_note_with_its_name() {
     let mut script = Script::new();
     script.says("Go");
@@ -1870,6 +1905,10 @@ fn read_of(block: &Block) -> Vec<String> {
             let ended = serde_json::to_value(it.reason).expect("JSON");
             let ended = line("turn", ended.as_str().expect("a word"));
             stopped.into_iter().chain([ended]).collect()
+        }
+        BlockKind::Pictures(it) => {
+            let shown = it.pictures.iter();
+            shown.map(|it| line("picture", &it.name)).collect()
         }
         // Answered in a box of the terminal's, which leaves no line of the same words.
         BlockKind::Question(_)

@@ -127,6 +127,15 @@ pub(crate) enum AttachmentKind {
     Document,
 }
 
+/// A picture that the model showed the person.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct ShownPicture {
+    pub(crate) name: String,
+    pub(crate) caption: Option<String>,
+    /// The file that the session keeps of it.
+    pub(crate) kept: Option<PathBuf>,
+}
+
 /// A file a person's message carried, as the transcript names it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Attachment {
@@ -397,6 +406,8 @@ pub(crate) enum Block {
         is_session: bool,
         expanded: bool,
     },
+    /// Pictures that the model showed the person.
+    Pictures(Vec<ShownPicture>),
     /// Markdown a slash command printed.
     ///
     /// It is drawn the way a reply is and is not part of the conversation: a

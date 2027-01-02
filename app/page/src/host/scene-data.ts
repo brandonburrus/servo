@@ -88,6 +88,8 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
 const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
+const shown = (name: string, width: number, height: number, caption?: string): Servo.UserPicture =>
+  ({ blob: `shown-${name}`, media_type: "image/svg+xml", name: `${name}.png`, width, height, ...(caption ? { caption } : {}) });
 const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
@@ -469,6 +471,29 @@ export const SCENES: Record<string, Scene> = {
       block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 6, jobs: 1 }, text: "Ran 6 commands" }),
       reply("It’s open beside us. What is due comes first now, then every invoice in one table. I clicked through it and found no errors."),
       end(101_000),
+    ],
+  },
+  /** Pictures that Servo shows: one alone, a before and an after, and two of different proportions. */
+  shown: {
+    session: "deps", cost: 0.31e12, full: 12,
+    blocks: [
+      user("How busy was the API yesterday? Show me a chart."),
+      thought(1900, "The access log has it."),
+      command("Count the requests of each hour", "python3 count.py logs/access.log"),
+      command("Draw the chart", "python3 plot.py > chart.png"),
+      block("pictures", { pictures: [shown("chart", 960, 528, "Requests each hour, from the access log")] }),
+      reply("It was busiest at 16:00, with **970 requests**. Nights stay under 250, so that is the time for the import."),
+      end(24_000),
+      user("The pricing page looks broken. Fix it and show me before and after."),
+      command("Let the cards share the width", "servo edit src/pricing.css"),
+      block("pictures", { compare: true, pictures: [shown("before", 960, 528, "Before: the third plan is cut off"), shown("after", 960, 528, "After: all three share the width")] }),
+      reply("The cards had a fixed width, so the third one left the page. They share the width now."),
+      end(58_000),
+      user("And on a phone?"),
+      command("Take pictures on a phone and a laptop", "npx playwright screenshot localhost:5173/pricing"),
+      block("pictures", { pictures: [shown("phone", 480, 960), shown("laptop", 960, 528, "On a laptop")] }),
+      reply("The cards stand one under the other on a phone."),
+      end(12_000),
     ],
   },
   /** Commands of the browser that gave pictures and a file. */

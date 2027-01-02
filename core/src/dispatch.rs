@@ -65,7 +65,7 @@ use callers::Callers;
 pub(crate) use callers::{Caller, Interrupt, Origin, Pass};
 pub(crate) use lineage::Root;
 use pictures::Pictures;
-pub(crate) use pictures::{LARGEST as LARGEST_PICTURE, MOST as MOST_PICTURES};
+pub(crate) use pictures::{LARGEST as LARGEST_PICTURE, MOST as MOST_PICTURES, OneToUser, ToUser};
 pub(crate) use reading::Confinement;
 use reading::Reader;
 

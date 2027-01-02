@@ -7,7 +7,8 @@ use std::task::{Context, Poll};
 use servo_agent_plugin_sdk::testing::FakeSession;
 use servo_agent_plugin_sdk::{
     Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, Error, HostContext,
-    Invocation, Picture, PictureHost, RunBrowser, SessionOps, ShownPicture,
+    Invocation, Picture, PictureHost, PictureToShow, PicturesForUser, RunBrowser, SessionOps,
+    ShownPicture,
 };
 use tokio::io::AsyncWrite;
 
@@ -110,10 +111,20 @@ async fn a_line_goes_to_the_app_as_it_is_and_so_does_what_it_says() {
 }
 
 /// A model that sees, or one that does not.
-struct Eyes(bool, Mutex<Vec<Picture>>);
+struct Eyes(bool, Mutex<Vec<Picture>>, Mutex<Vec<PictureToShow>>);
 
 #[async_trait::async_trait]
 impl PictureHost for Eyes {
+    fn refusal(&self) -> Option<String> {
+        (!self.0).then(|| "model m takes no image input".to_owned())
+    }
+
+    async fn show(&self, pictures: Vec<PictureToShow>, _: bool) -> PicturesForUser {
+        let told = pictures.iter().map(|_| Ok((800, 600))).collect();
+        self.2.lock().unwrap().extend(pictures);
+        PicturesForUser::new(told, false)
+    }
+
     async fn pictures(&self, pictures: Vec<Picture>) -> Vec<Result<ShownPicture>> {
         let take = |picture: Picture| {
             if !self.0 {
@@ -131,7 +142,7 @@ async fn a_picture_goes_to_the_model_or_the_model_reads_why_not() {
     let link = BrowserLink::default();
     let _attached = link.attach(Arc::new(App));
     for sees in [true, false] {
-        let eyes = Arc::new(Eyes(sees, Mutex::default()));
+        let eyes = Arc::new(Eyes(sees, Mutex::default(), Mutex::default()));
         let mut invocation = Invocation::new(vec!["picture".to_owned()], PathBuf::from("/work"));
         invocation.session = session();
         let (out, err) = (Capture::default(), Capture::default());
@@ -152,6 +163,53 @@ async fn a_picture_goes_to_the_model_or_the_model_reads_why_not() {
             );
             assert!(err.text().contains("`browser read`"), "{}", err.text());
         }
+    }
+}
+
+#[tokio::test]
+async fn a_picture_can_be_for_the_user_too() {
+    let link = BrowserLink::default();
+    let _attached = link.attach(Arc::new(App));
+    for sees in [true, false] {
+        let eyes = Arc::new(Eyes(sees, Mutex::default(), Mutex::default()));
+        let words = ["picture", "--show", "-c", "The new\n page"];
+        let words = words.map(str::to_owned).to_vec();
+        let mut invocation = Invocation::new(words, PathBuf::from("/work"));
+        invocation.session = session();
+        let (out, err) = (Capture::default(), Capture::default());
+        let io = CommandIo::new(out.clone(), err.clone()).with_picture_host(eyes.clone());
+        let exit = BrowserCommand(link.clone()).invoke(invocation, io).await;
+        assert_eq!(exit.unwrap(), 2, "what the app says: {}", err.text());
+        assert!(
+            out.text()
+                .ends_with("page.jpg: shown to the user, 800 x 600\n"),
+            "{}",
+            out.text()
+        );
+        assert!(out.text().starts_with("picture in "), "{}", out.text());
+        let shown = eyes.2.lock().unwrap();
+        assert_eq!(shown[0].bytes, b"\xff\xd8\xff\x00\x00\x00");
+        assert_eq!(shown[0].caption.as_deref(), Some("The new page"));
+        assert_eq!(eyes.1.lock().unwrap().len(), usize::from(sees));
+    }
+}
+
+#[tokio::test]
+async fn a_caption_is_only_for_a_picture_that_the_user_sees() {
+    let link = BrowserLink::default();
+    let _attached = link.attach(Arc::new(App));
+    for (words, problem) in [
+        (&["picture", "-c", "x"][..], "-c goes with --show"),
+        (&["picture", "--show", "-c"], "-c needs a text"),
+    ] {
+        let words = words.iter().map(|word| (*word).to_owned()).collect();
+        let mut invocation = Invocation::new(words, PathBuf::from("/work"));
+        invocation.session = session();
+        let (out, err) = (Capture::default(), Capture::default());
+        let io = CommandIo::new(out, err.clone());
+        let exit = BrowserCommand(link.clone()).invoke(invocation, io).await;
+        assert_eq!(exit.unwrap(), 2);
+        assert!(err.text().contains(problem), "{}", err.text());
     }
 }
 

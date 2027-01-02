@@ -10,7 +10,7 @@ use tokio::io::AsyncWrite;
 
 use crate::CancellationToken;
 use crate::Result;
-use crate::picture::{Picture, ShownPicture};
+use crate::picture::{Picture, PictureToShow, PicturesForUser, ShownPicture};
 use crate::protocol::{Asked, CallId, QuestionId, QuestionOutcome, QuestionRequest};
 use crate::session::SessionOps;
 
@@ -636,11 +636,12 @@ pub trait QuestionHost: Send + Sync {
 }
 
 const NO_PICTURES: &str = "no model can see a picture from this command";
+const NONE_TO_SHOW: &str = "the user can be shown no picture from this command";
 
-/// The host service that hands a command's pictures to the model.
+/// The host service that hands a command's pictures to the model and to the user.
 ///
 /// The dispatcher supplies one for a model bash call. Command authors reach it through
-/// [`CommandIo::pictures`], not by building this trait themselves.
+/// [`CommandIo::pictures`] and [`CommandIo::show`], not by building this trait themselves.
 #[async_trait]
 pub trait PictureHost: Send + Sync {
     /// Why no picture is taken at all, when none is.
@@ -650,6 +651,21 @@ pub trait PictureHost: Send + Sync {
 
     /// Make each picture fit and take it, in this order, or say why not.
     async fn pictures(&self, pictures: Vec<Picture>) -> Vec<Result<ShownPicture>>;
+
+    /// Why the user can be shown no picture at all, when none is.
+    fn show_refusal(&self) -> Option<String> {
+        Some(NONE_TO_SHOW.to_owned())
+    }
+
+    /// Show the user these pictures side by side, or laid over each other to `compare` two.
+    async fn show(&self, pictures: Vec<PictureToShow>, _compare: bool) -> PicturesForUser {
+        shown_none(&pictures)
+    }
+}
+
+fn shown_none(pictures: &[PictureToShow]) -> PicturesForUser {
+    let refused = |_| Err(crate::Error::Invalid(NONE_TO_SHOW.to_owned()));
+    PicturesForUser::new(pictures.iter().map(refused).collect(), false)
 }
 
 /// The host service that reads a file as a program of the call would.
@@ -686,7 +702,7 @@ impl CommandIo {
         }
     }
 
-    /// Supply the host service that hands pictures to the model.
+    /// Supply the host service that hands pictures to the model and to the user.
     #[must_use]
     pub fn with_picture_host(mut self, host: Arc<dyn PictureHost>) -> Self {
         self.picture_host = Some(host);
@@ -724,6 +740,39 @@ impl CommandIo {
                     .iter()
                     .map(|_| Err(crate::Error::Invalid(NO_PICTURES.to_owned())))
                     .collect(),
+            }
+        }
+    }
+
+    /// Why the user can be shown no picture from here, when they cannot.
+    ///
+    /// The reason can be shown to the model: the session is an agent's, or the command is in
+    /// a job.
+    #[must_use]
+    pub fn show_refusal(&self) -> Option<String> {
+        match &self.picture_host {
+            Some(host) => host.show_refusal(),
+            None => Some(NONE_TO_SHOW.to_owned()),
+        }
+    }
+
+    /// Show the user pictures in the conversation, side by side in this order. The model does
+    /// not see them.
+    ///
+    /// Each is a PNG, JPEG, GIF, or WebP file, told by its first bytes, and the session keeps a
+    /// copy of it. With `compare`, two pictures of the same proportions are laid over each other
+    /// with a slider, where the user's screen can do that. One bash call can show four. They
+    /// stand in the conversation once the bash call is over.
+    pub fn show(
+        &self,
+        pictures: Vec<PictureToShow>,
+        compare: bool,
+    ) -> impl std::future::Future<Output = PicturesForUser> + Send + use<> {
+        let host = self.picture_host.clone();
+        async move {
+            match host {
+                Some(host) => host.show(pictures, compare).await,
+                None => shown_none(&pictures),
             }
         }
     }

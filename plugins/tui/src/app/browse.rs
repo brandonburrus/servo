@@ -73,6 +73,12 @@ fn texts(block: &Block) -> (Vec<&str>, Vec<&str>) {
         Block::Skill { name } => (vec![name], vec![]),
         Block::Report { title, words, .. } => (vec![title], vec![words]),
         Block::Answer { name, answer } => (vec![name, answer], vec![]),
+        Block::Pictures(shown) => {
+            let said = shown
+                .iter()
+                .flat_map(|it| [Some(&it.name), it.caption.as_ref()]);
+            (said.flatten().map(String::as_str).collect(), vec![])
+        }
         Block::Models(note) => (vec![&note.said], vec![]),
         // Its line is put together, so the search asks for that itself.
         Block::Workflow(_) => (vec![], vec![]),
@@ -127,7 +133,7 @@ fn copied(block: &Block) -> Option<(String, &'static str)> {
         Block::Models(note) => (&note.said, "the text"),
         Block::Warning { message, .. } => (message, "the warning"),
         Block::Failure { problem, .. } => (problem, "the error"),
-        Block::Skill { .. } | Block::Turn(_) => return None,
+        Block::Skill { .. } | Block::Turn(_) | Block::Pictures(_) => return None,
     };
     (!text.trim().is_empty()).then(|| (text.clone(), what))
 }

@@ -23,6 +23,7 @@ import { CanvasCard } from "./Canvas";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { PullOffer } from "./PullOffer";
+import { ShownPictures } from "./Shown";
 import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { Counts } from "./Changes";
@@ -518,6 +519,7 @@ export const RowView = memo(
           </section>
         );
       case "warning": return <Note text={block.text} hint={block.hint} order={block.order} isWarning />;
+      case "pictures": return <ShownPictures block={block} pictures={at.pictures} />;
       case "shell": return <Ran it={block} at={at} order={block.order} isLive={isLive} since={block.at} />;
       case "thought":
       case "command":

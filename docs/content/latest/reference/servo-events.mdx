@@ -29,7 +29,7 @@ In the field tables, `?` after a name means that the field can be absent.
 | [Turns and runs](#turns-and-runs) | [`turn.started`](#turnstarted), [`turn.finished`](#turnfinished), [`run.started`](#runstarted), [`run.result`](#runresult), [`run.ended`](#runended) |
 | [Model choice](#model-choice) | [`model.changed`](#modelchanged), [`model.backup_skipped`](#modelbackup_skipped), [`reasoning.changed`](#reasoningchanged), [`budget.changed`](#budgetchanged) |
 | [Model requests](#model-requests) | [`model.request`](#modelrequest), [`model.delta`](#modeldelta), [`model.response`](#modelresponse), [`model.retry`](#modelretry), [`model.error`](#modelerror), [`thinking.dropped`](#thinkingdropped), [`model.side_request`](#modelside_request), [`model.unfinished`](#modelunfinished) |
-| [Tool calls](#tool-calls) | [`tool.started`](#toolstarted), [`tool.output`](#tooloutput), [`tool.finished`](#toolfinished), [`tool.vetoed`](#toolvetoed) |
+| [Tool calls](#tool-calls) | [`tool.started`](#toolstarted), [`tool.output`](#tooloutput), [`tool.finished`](#toolfinished), [`pictures.shown`](#picturesshown), [`tool.vetoed`](#toolvetoed) |
 | [Commands a person ran](#commands-a-person-ran) | [`shell.started`](#shellstarted), [`shell.output`](#shelloutput), [`shell.finished`](#shellfinished) |
 | [Servo commands](#servo-commands) | [`command.invoked`](#commandinvoked), [`command.finished`](#commandfinished), [`command.reaped`](#commandreaped) |
 | [Approvals](#approvals) | [`approval.requested`](#approvalrequested), [`approval.resolved`](#approvalresolved) |
@@ -42,11 +42,11 @@ In the field tables, `?` after a name means that the field can be absent.
 
 ### Schema versions
 
-This build writes schema version `18`. `session.created` records it with the
+This build writes schema version `19`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 17 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 18 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -764,6 +764,18 @@ says nothing.
 | `job?` | The [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs) the command goes on as. It has no exit code or signal then. |
 | `annotations?` | What hooks [recorded about it](#tool-result-annotations). |
 | `shell_reset`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` | What became of its [named shell](#named-shells). `shell_reset` is always present. |
+
+#### `pictures.shown`
+
+A command of a call put pictures in the conversation for you, such as
+[`image show`](/reference/built-in-plugins/core/#pictures-in-the-conversation). It comes
+after the call's `tool.finished`. The model does not read it.
+
+| Field | Meaning |
+|---|---|
+| `call_id` | The call. |
+| `pictures` | A list of `{media_type, blob, name, caption?, width, height}`. `blob` names the file in the session's `blobs` folder, and the size is in pixels. |
+| `compare?` | `true` for two pictures of the same view, the one before and the one after. |
 
 #### `tool.vetoed`
 

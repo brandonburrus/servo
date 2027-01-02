@@ -26,7 +26,7 @@ use servo_agent_plugin_sdk::{
     QueueId, ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId,
     SessionInfo, SessionSource, Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall,
     ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    TurnReason, Usage, UserPicture, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_plugin_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -107,10 +107,11 @@ use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
     ResolvedModel, SessionMessages,
 };
-use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
+use crate::dispatch::{CallScope, Dispatcher, OneToUser, PreparedCommands, ToUser};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
+use crate::image_command::{self, Hears};
 use crate::keyed;
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
@@ -134,7 +135,6 @@ use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
-use crate::view_image;
 use servo_agent_plugin_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -3997,18 +3997,26 @@ impl Session {
         }
     }
 
-    /// Tell the model how it looks at a picture file, once one is named in what came since
-    /// this was last asked.
+    /// Tell the model how it looks at a picture file, and shows one to the user, once one is
+    /// named in what came since this was last asked.
     fn tell_of_pictures(&mut self) {
         // A copy asks with what the session it was cut from knows.
         let is_hosted = self.settings.dispatcher.as_ref();
-        let is_hosted = is_hosted.is_some_and(|it| it.hosted().contains_key(view_image::SPEC_NAME));
-        if self.beside.is_some() || !is_hosted || !self.settings.reasoning.accepts(Part::Image) {
+        let is_hosted =
+            is_hosted.is_some_and(|it| it.hosted().contains_key(image_command::SPEC_NAME));
+        let sees = self.settings.reasoning.accepts(Part::Image);
+        let hears = match (sees, self.refuses_to_show().is_none()) {
+            (true, true) => Hears::Both,
+            (true, false) => Hears::View,
+            (false, true) => Hears::Show,
+            (false, false) => return,
+        };
+        if self.beside.is_some() || !is_hosted {
             return;
         }
         let entries = self.transcript.entries();
         let from = std::mem::replace(&mut self.pictures_seen, entries.len());
-        let names = |entry: &TranscriptEntry| view_image::names_picture(&entry.message);
+        let names = |entry: &TranscriptEntry| image_command::names_picture(&entry.message);
         // After a resume it looks at everything, and what was compacted away names nothing.
         let is_named = entries.iter().skip(from).any(|entry| names(entry)) && {
             let removed = self.removed();
@@ -4021,8 +4029,8 @@ impl Session {
                 at >= from && !is_gone && names(entry)
             })
         };
-        if is_named && !self.reads(view_image::is_known) {
-            self.tell_once(view_image::NOTE.to_owned(), true);
+        if is_named && !self.reads(image_command::is_known) {
+            self.tell_once(hears.note().to_owned(), true);
         }
     }
 
@@ -4669,22 +4677,79 @@ impl Session {
         })
     }
 
+    /// Why the user is shown no pictures from here: this is an agent's session.
+    fn refuses_to_show(&self) -> Option<String> {
+        self.place.agent.is_some().then(|| {
+            "only the session that the user talks to can show pictures. Name the file in your \
+             answer instead"
+                .to_owned()
+        })
+    }
+
     /// Store what a call's commands handed over, and say which parts its result holds. When
     /// one cannot be kept, all of them are left out, and the user is told: the command itself
     /// is done. The note tells the model, whose command said that the pictures are shown.
     async fn keep_pictures(&self, pictures: Vec<Attachment>) -> (Vec<ContentPart>, Option<String>) {
         match self.prepare_attachments(pictures).await {
             Ok(parts) => (parts, None),
-            Err(error) => {
-                self.emitter.commit(CommittedPayload::Warning {
-                    code: ATTACHMENTS_WARNING.to_owned(),
-                    message: self.scrubbed(format!("a command's pictures were left out: {error}")),
-                    hint: Some("fix what it names, then ask for the pictures again".to_owned()),
-                });
-                let note = format!("[Servo: no picture of this call is shown: {error}]");
-                (Vec::new(), Some(note))
-            }
+            Err(error) => (Vec::new(), Some(self.leaves_out_pictures(&error))),
         }
+    }
+
+    /// Tell the user that the pictures of a call could not be kept, and say what the model
+    /// reads of it.
+    fn leaves_out_pictures(&self, error: &Error) -> String {
+        self.emitter.commit(CommittedPayload::Warning {
+            code: ATTACHMENTS_WARNING.to_owned(),
+            message: self.scrubbed(format!("a command's pictures were left out: {error}")),
+            hint: Some("fix what it names, then ask for the pictures again".to_owned()),
+        });
+        format!("[Servo: no picture of this call is shown: {error}]")
+    }
+
+    /// Store the files that a call's commands showed the user, and say what the log has to
+    /// hold of them, in order.
+    async fn keep_shown(
+        &self,
+        call_id: &CallId,
+        shown: Vec<ToUser>,
+    ) -> Result<Vec<CommittedPayload>> {
+        if shown.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(store) = self.settings.blobs.clone() else {
+            return Err(Error::Invalid(
+                "this session has no blob store, so it cannot keep a picture".to_owned(),
+            ));
+        };
+        let kept = blocking(move || {
+            let keep = |one: OneToUser| {
+                let name = one.picture.name;
+                let blob = store.write(&one.picture.bytes).map_err(|error| {
+                    Error::Other(format!("picture {name} could not be stored: {error}"))
+                })?;
+                Ok(UserPicture::new(one.media_type, blob, name, one.size)
+                    .with_caption(one.picture.caption))
+            };
+            let all = shown.into_iter().map(|one| {
+                let pictures = one.pictures.into_iter().map(keep);
+                Ok((pictures.collect::<Result<Vec<_>>>()?, one.compare))
+            });
+            all.collect::<Result<Vec<_>>>()
+        })
+        .await?;
+        let payloads = kept.into_iter().map(|(mut pictures, compare)| {
+            for picture in &mut pictures {
+                picture.name = self.scrubbed(std::mem::take(&mut picture.name));
+                picture.caption = picture.caption.take().map(|it| self.scrubbed(it));
+            }
+            CommittedPayload::PicturesShown {
+                call_id: call_id.clone(),
+                pictures,
+                compare,
+            }
+        });
+        Ok(payloads.collect())
     }
 
     /// Hold no attachment longer than the turn whose requests cite it, where it can be read
@@ -5848,7 +5913,9 @@ impl Session {
             )
         });
         if let Some(scope) = &scope {
-            scope.pictures().open(self.refuses_pictures());
+            scope
+                .pictures()
+                .open(self.refuses_pictures(), self.refuses_to_show());
         }
         let mut env = permission::command_env(
             &self.permissions,
@@ -5902,16 +5969,21 @@ impl Session {
             .await;
         tap.finish();
 
-        let pictures = scope
+        let (pictures, shown) = scope
             .as_ref()
             .map(|scope| scope.pictures().finish())
             .unwrap_or_default();
 
+        let (shown, unshown) = match self.keep_shown(&call_id, shown).await {
+            Ok(shown) => (shown, None),
+            Err(error) => (Vec::new(), Some(self.leaves_out_pictures(&error))),
+        };
         let payload = match outcome {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
                 let (kept, unkept) = self.keep_pictures(pictures).await;
+                let unkept = unkept.or(unshown);
                 let notes: Vec<_> = note.into_iter().chain(unkept).collect();
                 let note = (!notes.is_empty()).then(|| notes.join("\n"));
                 let mut payload = self
@@ -5925,6 +5997,9 @@ impl Session {
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
+        for shown in shown {
+            self.emitter.commit(shown);
+        }
         // A command inside the call can be the one nobody could answer for.
         self.permissions.unanswered().map(stopped_for)
     }

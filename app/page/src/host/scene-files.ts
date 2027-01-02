@@ -50,7 +50,11 @@ export function files(method: string, params: Record<string, unknown>): object |
       const content: Servo.FileContent = path.endsWith(".png") ? picture : { bytes: CODE.length, kind: "text", text: CODE };
       return { name: path.split("/").at(-1)!, path, content } satisfies Servo.FileToAttach;
     }
-    case "sessions.blob": return { data_b64: btoa(CHART), bytes: CHART.length } satisfies Servo.BlobPart;
+    case "sessions.blob": {
+      // The one after is another color, so that a line between the two can be seen.
+      const svg = params.blob === "shown-after" ? CHART.replace('fill="#f4f7fa"', 'fill="#dbeefb"') : CHART;
+      return { data_b64: btoa(svg), bytes: svg.length } satisfies Servo.BlobPart;
+    }
     case "files.find": return { paths: PATHS.filter((it) => it.toLowerCase().includes(typed)) } satisfies Servo.FoundFiles;
     case "workspaces.references":
     case "session.complete":

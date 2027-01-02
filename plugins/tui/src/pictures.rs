@@ -1,4 +1,4 @@
-//! The images of sent messages, drawn in the transcript where the terminal can.
+//! The images of sent messages, and those that the model shows, drawn in the transcript where the terminal can.
 //!
 //! kitty and Ghostty show an image in place of cells of ordinary text: U+10EEEE, with
 //! marks that say which row and column of the image the cell is, in a foreground colour
@@ -44,7 +44,7 @@ pub(crate) mod spinner;
 
 /// The most cells a picture takes: enough to tell what a screenshot is of, and little
 /// enough that the reply to it is on the same screen.
-const WIDEST: usize = 60;
+pub(crate) const WIDEST: usize = 60;
 const TALLEST: usize = 16;
 
 /// A picture is not drawn in less than this, where it would be a smear.
