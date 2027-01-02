@@ -104,7 +104,7 @@ pub(crate) enum Came {
         page: Result<HistoryPage>,
     },
     /// What came of copying an answer that is not in the conversation.
-    Copied(String),
+    Copied(String, &'static str),
     /// What `widget` said to its button.
     Widget {
         widget: String,

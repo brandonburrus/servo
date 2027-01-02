@@ -159,6 +159,7 @@ async fn a_prompt_sent_while_a_command_works_goes_once_it_is_done() {
 async fn leaving_waits_for_the_previous_session_to_close() {
     let desk = Desk::stuck_on(Call::Close).await;
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
     desk.settles().await;
     assert!(!desk.has_ended());
 
