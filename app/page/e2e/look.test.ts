@@ -131,6 +131,8 @@ test("a command that changed files says by how many lines, and opens to the diff
   expect(box).toBeGreaterThan(100);
   expect(box).toBeLessThanOrEqual(420);
   await click("button.in1", "Edit the router");
+  // The next line moves up while the diff closes, and a click that it leaves halfway is none.
+  await until("the diff is closed", () => document.querySelector(".grow:has(.dfb):not(.on)")?.getBoundingClientRect().height === 0);
   await click("button.in1", "Rename it");
   await until("each file has a row", () => document.querySelectorAll(".eds .fr").length === 3);
   await click(".eds button.in1", "tests/limits.rs");
