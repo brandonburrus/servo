@@ -67,7 +67,14 @@ test("the skills and agents of a project are offered before its first message, a
   const about = (name: string) => `---\nname: ${name}\ndescription: About ${name}.\n---\nDo the ${name}.`;
   const files = { ".servo/skills/sync-main/SKILL.md": about("sync-main"), ".servo/agents/reviewer.md": about("reviewer"), "src/reviewed.ts": "1" };
   return inApp({ files, replies: [{ text: "Hello." }, { text: "Again." }] }, async (app) => {
+    // The app still waits for what it asked before the project was trusted.
+    app.shell.slow = 1000;
+    await app.again();
     execFileSync(SERVO!, ["trust", "grant"], { cwd: app.world.project, env: app.world.env });
+    await app.page.type("/sync");
+    await app.until("the skill is offered", () => document.querySelector(".lst.open .lrow.on .lnm")?.textContent === "sync-main");
+    for (let n = 0; n < 5; n += 1) await app.page.press("Backspace");
+    app.shell.slow = 0;
     const drawn = () => app.page.run(() => [...document.querySelectorAll(".cm-content .stk .sycn")].map((it) => (it as HTMLElement).dataset.says));
     for (const answer of ["Hello.", "Again."]) {
       await app.page.type("/sync");

@@ -17,6 +17,8 @@ const TYPED = /^[a-z][a-z0-9-]{0,31}$/;
 export class Listed {
   private all = new Map<string, Offering>();
   private reading = new Map<string, Promise<void>>();
+  /** The one look after that, however many asked for it. */
+  private next = new Map<string, Promise<void>>();
 
   constructor(private readonly server: Server, private readonly changed: () => void) {}
 
@@ -27,7 +29,15 @@ export class Listed {
   read(folder: string | null): Promise<void> {
     const at = folder ?? "";
     const under = this.reading.get(at);
-    if (under) return under;
+    if (under) {
+      // What is being read may be from before a file came, or before the folder was trusted.
+      const next = this.next.get(at) ?? under.then(() => {
+        this.next.delete(at);
+        return this.read(folder);
+      });
+      this.next.set(at, next);
+      return next;
+    }
     const reading = this.find(folder).finally(() => this.reading.delete(at));
     this.reading.set(at, reading);
     return reading;
