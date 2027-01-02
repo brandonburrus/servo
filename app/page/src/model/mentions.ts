@@ -91,6 +91,12 @@ const PULLS: Record<string, [path: string, color: string]> = {
 };
 const ISSUES: Record<string, string> = { open: "var(--ok)", completed: "var(--c3)" };
 
+/** The icon of a pull request or an issue, by how it stands. */
+export function drawingOf(isPull: boolean, state?: string | null, isUnknown = false): { path: string; color: string } {
+  const [path, color] = isPull ? (PULLS[state ?? ""] ?? PULLS.open!) : [ISSUE, ISSUES[state ?? ""] ?? "var(--dim)"];
+  return { path, color: isUnknown ? "var(--dim)" : color };
+}
+
 /** The list after a `#`. Servo finds numbers, and the words of a title are looked for here. */
 export function numbersSource(numbers: () => Promise<Servo.Completions>, onPage: (typed: string) => Promise<Mark[]> = async () => []): Source {
   let last = 0;
@@ -118,8 +124,7 @@ export function numbersSource(numbers: () => Promise<Servo.Completions>, onPage:
         const all = (found.rows ?? []).map((it) => {
           const isPull = !!it.detail?.endsWith("PR");
           const title = (it.label ?? "").replace(/^#\d+: /, "");
-          const [path, color] = isPull ? (PULLS[it.state ?? ""] ?? PULLS.open!) : [ISSUE, ISSUES[it.state ?? ""] ?? "var(--dim)"];
-          return { number: it.value, isPull, title: title || capital(it.detail ?? ""), drawing: { path, color } };
+          return { number: it.value, isPull, title: title || capital(it.detail ?? ""), drawing: drawingOf(isPull, it.state) };
         });
         const fits = /^\d+$/.test(typed)
           ? all.filter((it) => it.number.startsWith(typed) || it.title.includes(typed))

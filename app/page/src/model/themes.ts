@@ -64,6 +64,7 @@ export function colorsOf(theme: Servo.ThemeColors): Colors {
     own.button_text ??= wantsWhite(button) ? "#ffffff" : "#000000";
     all["--btnh"] = mix(button, 90, text);
   }
+  if (theme.roles?.session) all["--session"] = theme.roles.session;
   for (const [role, at] of Object.entries(AGENTS)) if (theme.roles?.[role]) all[at] = theme.roles[role];
   for (const [name, color] of Object.entries(own)) for (const at of APP[name] ?? []) all[at] = color;
   for (const [name, at, or] of [["added", "--add", own.good], ["removed", "--del", own.bad]] as const)

@@ -80,8 +80,8 @@ describe("a hook", () => {
 describe("the colors of a theme", () => {
   const file = (app: Record<string, string>, more: object = {}) => colorsOf({ name: "mine", app, ...more } as never);
   test("without any of the app's own follow from the page and the text of the terminal", () => {
-    const colors = file({}, { page: "#101a15", roles: { prose: "#dfe8df", accent: "#8fc26a" } });
-    expect(colors).toMatchObject({ "--base": "#101a15", "--ink": "#dfe8df", "--accent": "#8fc26a", "--btn": "#8fc26a", "--on": "#000000" });
+    const colors = file({}, { page: "#101a15", roles: { prose: "#dfe8df", accent: "#8fc26a", session: "#ff99cc" } });
+    expect(colors).toMatchObject({ "--base": "#101a15", "--ink": "#dfe8df", "--accent": "#8fc26a", "--session": "#ff99cc", "--btn": "#8fc26a", "--on": "#000000" });
     for (const at of ["--pane", "--up", "--msg", "--hair", "--sb-side", "--pn-side"]) expect(colors[at]).toBeTruthy();
   });
   test("give agents the color that they have in the terminal", () => {
