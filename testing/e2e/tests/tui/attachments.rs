@@ -1128,13 +1128,13 @@ fn the_spinner_is_an_image_in_a_terminal_that_shows_them() {
     surface.settle(Duration::from_secs(1));
 
     let sent = surface.raw.clone();
-    // Two cells, the first frame's number, and every frame once.
+    // Three cells, the first frame's number, and every frame once.
     assert!(
-        sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=6160384,c=2,r=1,"),
+        sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=6160384,c=3,r=1,"),
         "no frame"
     );
-    assert_eq!(sent.matches(",c=2,r=1,").count(), 21);
-    assert!(sent.contains("\u{10eeee}\u{305}\u{30d}"), "its second cell");
+    assert_eq!(sent.matches(",c=3,r=1,").count(), 33);
+    assert!(sent.contains("\u{10eeee}\u{305}\u{30e}"), "its third cell");
     assert!(
         !sent.contains('\u{f5ee0}'),
         "the stand-in never reaches the terminal"

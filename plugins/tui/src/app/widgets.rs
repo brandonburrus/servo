@@ -3,7 +3,7 @@
 use servo_agent_plugin_sdk::protocol::{ShownWidget, WidgetAnswer, WidgetPiece, WidgetPress};
 
 use super::{Action, App};
-use crate::view::WEDGE;
+use crate::view::PULSE;
 
 impl App {
     /// Take in what the widgets show now. Says whether that is something new.
@@ -19,7 +19,7 @@ impl App {
             .widgets
             .iter()
             .flat_map(|widget| widget.line.iter().chain([&widget.entry]));
-        self.adornment_ticks.is_multiple_of(WEDGE)
+        self.adornment_ticks.is_multiple_of(PULSE)
             && rows
                 .flatten()
                 .any(|piece| matches!(piece, WidgetPiece::Spinner { .. }))

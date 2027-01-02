@@ -789,6 +789,8 @@ impl Shared {
         terminal
             .draw(|frame| {
                 app.bring_agents_forward();
+                #[cfg(not(test))]
+                crate::pictures::spinner::colored(app.palette.ground().is_some());
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
@@ -804,7 +806,8 @@ impl Shared {
                 if !pictures.is_empty() {
                     screen.tell(&pictures);
                 }
-                let (frames, images) = crate::pictures::spinner::turn(frame.buffer_mut());
+                let (frames, images) =
+                    crate::pictures::spinner::turn(frame.buffer_mut(), app.palette.ground());
                 turning = images;
                 if !frames.is_empty() {
                     screen.tell(&frames);
@@ -825,7 +828,7 @@ impl Shared {
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
         app.settle(settled);
-        app.turning_images = turning;
+        app.turning_marks = turning;
         Ok(())
     }
 

@@ -413,7 +413,7 @@ impl Pager {
         if !self.acting
             && let Some(browser) = self.browser_mut()
         {
-            browser.turn(None);
+            browser.turn(false);
         }
         if self.question.as_ref().is_some_and(Question::is_answered) {
             self.question = None;
@@ -528,17 +528,17 @@ impl Pager {
         self.since = self.since.checked_sub(by).expect("a clock that ran");
     }
 
-    /// Turn the marks of a page whose command takes a while to `phase`, and let go of a
+    /// Turn the marks of a page whose command takes a while and let go of a
     /// question that is answered, for the page behind it. Says whether anything turns.
-    pub(crate) fn spin(&mut self, phase: u8) -> bool {
+    pub(crate) fn spin(&mut self) -> bool {
         let works = self.working().is_some();
         if works {
             self.question = None;
         }
         if let Some(browser) = self.browser_mut() {
-            browser.turn(works.then_some(phase));
+            browser.turn(works);
         }
-        works | self.question.as_mut().is_some_and(|up| up.turn(phase))
+        works | self.question.as_mut().is_some_and(|up| up.turn())
     }
 
     /// Take a click at a cell of the screen.

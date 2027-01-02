@@ -853,16 +853,16 @@ fn a_page_says_what_an_action_does_in_the_words_of_its_label() {
 #[test]
 fn a_page_says_what_it_waits_for_once_that_takes_a_while() {
     let mut pager = reading(3);
-    assert!(!pager.spin(0));
+    assert!(!pager.spin());
     assert!(matches!(
         pager.begin(PageAct::new("save", Vec::new())),
         Control::Act(_)
     ));
     assert_eq!(pager.working(), None);
-    assert!(!pager.spin(0));
+    assert!(!pager.spin());
     pager.waited(NOTICE);
     assert_eq!(pager.working(), Some(WORKING));
-    assert!(pager.spin(0));
+    assert!(pager.spin());
 
     // A question is the person's, until it is answered and the wait for the command begins.
     let (to, mut answer) = tokio::sync::oneshot::channel();
@@ -870,12 +870,12 @@ fn a_page_says_what_it_waits_for_once_that_takes_a_while() {
     pager.ask(PageQuestion::new("Remove?").with_choices(choices), to);
     pager.question_mut().expect("it is up").standing.stand();
     assert_eq!(pager.working(), None);
-    assert!(!pager.spin(0));
+    assert!(!pager.spin());
     press(&mut pager, KeyCode::Enter);
     assert_eq!(answer.try_recv(), Ok(PageAnswer::Chosen(0)));
-    assert!(!pager.spin(0), "the wait begins anew");
+    assert!(!pager.spin(), "the wait begins anew");
     assert!(pager.question.is_some());
     pager.waited(NOTICE);
-    assert!(pager.spin(0));
+    assert!(pager.spin());
     assert!(pager.question.is_none(), "the page behind it can be used");
 }

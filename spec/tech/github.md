@@ -212,9 +212,9 @@ reference in the middle of a line or a second one opens the list for its own wor
   rows before closed ones whatever their recency. The digits typed filter by number prefix;
   a number that is typed whole comes first, and a prefix with no match leaves the list's one row saying no issue or PR matches.
 - **A number typed whole stays in the list**, so `Enter` takes it and the next `Enter` sends the line. Until it is known whether there is such a one,
-  it is a row as typed that says `Fetching from GitHub...` with a turning wedge.
+  it is a row as typed that says `Fetching from GitHub...` with the spinner.
 - **Taking a row** replaces the token with `#123` and a space, unless whitespace follows it already, and closes the list, as taking a file does.
-- **While the first read runs** the list's one row reads `Fetching from GitHub...` with a turning wedge, and the
+- **While the first read runs** the list's one row reads `Fetching from GitHub...` with the spinner, and the
   field keeps taking keys. A failed read puts its reason on that row — one of the fixed
   lines under [Resolving when the turn starts](#resolving-when-the-turn-starts) — and `Enter` still sends the line as
   typed.
