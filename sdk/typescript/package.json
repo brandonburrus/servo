@@ -1,6 +1,6 @@
 {
   "name": "servo-agent-sdk",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Build AI agents in code that run on the Servo agent harness",
   "keywords": ["servo", "agent", "sdk", "llm", "ai"],
   "homepage": "https://getservo.dev/reference/programmatic-agents-typescript/",
