@@ -39,6 +39,8 @@ const TO_REST: Duration = Duration::from_secs(10);
 
 /// How long until it is tried again.
 const NEXT_TRY: Duration = Duration::from_millis(50);
+/// How long the hook at the end of a run may take, which is as long as Servo waits for the others.
+const TO_HOOK: Duration = Duration::from_secs(60);
 
 /// What a session said that somebody here does something about.
 #[derive(Debug)]
@@ -837,8 +839,9 @@ impl Serving {
         };
         let (hooks, context) = (self.with.hooks.clone(), self.with.context.clone());
         let at = RunEnd::new(output, usage, context);
-        // One that panics is over too.
-        let _ = outcome(async move { hooks.ended(at).await }).await;
+        // One that panics is over too, and one that takes longer than Servo waits for the others.
+        let ended = outcome(async move { hooks.ended(at).await });
+        let _ = tokio::time::timeout(TO_HOOK, ended).await;
         let _ = self.tell.send(Said::Over(how.map(|result| Finished {
             text,
             result,

@@ -45,13 +45,29 @@ Both are recorded as [`model.side_request`](protocols.md), with the purpose `btw
 has the purpose `ask`. It is recorded in the session that asks and stops at that one's limits.
 
 - **A side question is recorded in the session it was asked in**, one record for each request that its in-memory copy sends.
-  The question and the answer stay out of the log, as does a title's prompt.
+  The question and the answer stay out of the log, as does a title's prompt, and are [kept beside it](#what-they-said).
 - **It counts toward the limits of that session and those above it**, but a limit does not stop it, since the owner asks it.
   The next request of the session is what the limit stops.
 - **`/cost` puts it with the owner's latest message**, and a title with the first one.
 - **The in-memory copy gets a link to its session**, through which its counts reach that log and account. It
   carries counts only, and does not keep the session open.
 - **A session that ends** cancels a side question or a title that is still out, and records it before its log is closed.
+
+### What they said
+
+`/inspect` shows what a request beside the conversation was sent and what came back ([ADR-0192](../adr/0192-what-servo-asks-for-itself-is-kept.md)). The
+session's folder keeps it as `requests/<req_id>.json`, for each `model.side_request`, and for each `model.unfinished` with a purpose, which has no `answer`:
+
+| Field | What it holds |
+|---|---|
+| `instructions?` | The system prompt. Absent for a request that carries the conversation, a `/btw` question or a handoff |
+| `input` | The messages. Of one that carries the conversation, only those after its last reply, since the log has the rest |
+| `answer?` | The whole text of the answer |
+
+- **After redaction, and for the owner only**: the folder is `0700` and each file `0600`.
+- **Written before the record that names it.** One that cannot be written gives the warning `request_kept`, and the answer stands. A session that was deleted meanwhile is not made again.
+- **A review keeps its own file**, [`reviews/<req_id>.json`](auto-permissions.md#records), when it was answered. An `ask` keeps none: its question and answer are with the command that asked.
+- **A fork takes along** the files of the requests that its log has, and a missing one is no reason to refuse it.
 
 `model.side_request` also has `cache_ttl?`, for [the price of a cache write](#one-hour-cache-writes).
 

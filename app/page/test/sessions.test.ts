@@ -303,9 +303,12 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
         await until("it asks", () => it.asks[0]?.question !== undefined);
         const question = it.asks[0]!.question!;
         expect([question.choices, question.takesWords]).toEqual([["The same", "No limit"], true]);
-        it.replyWith(question, "Ten times more");
+        it.write("Then add");
+        it.writesOwn(it.asks[0]!, "Ten times more");
+        it.replyWith(it.asks[0]!);
         await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
-        expect([it.notice, it.draft]).toEqual([null, ""]);
+        expect([it.notice, it.draft]).toEqual([null, "Then add"]);
+        expect(world.requests().at(-1)).toContain("Ten times more");
       },
     ));
 
@@ -317,47 +320,68 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
         await until("it asks", () => !!it.asks[0]?.steps);
         const ask = it.asks[0]!;
         expect(ask.steps!.map((one) => [one.title, one.recommended])).toEqual([["Limit", 0], ["Name", null], ["Day", null]]);
+        it.writesOwn(ask, "because of one");
         it.choose(it.questionIn(ask)!, ["No limit"]);
-        expect(it.answering?.choices).toEqual([]);
-        it.write("Speed");
-        it.replyWith(it.answering!, "Speed");
-        // Its words are there to change, and what is in the field answers the one that is left.
+        // Other words leave the choice.
+        it.goes(ask, 0);
+        it.writesOwn(ask, "because of two");
+        it.replyWith(ask);
+        it.writesOwn(ask, "Speed");
+        it.replyWith(ask);
+        // Its words are there to change, and what is typed answers the one that is left.
         it.goes(ask, 1);
-        expect(it.draft).toBe("Speed");
-        it.write("Speed limit");
+        expect(it.ownFor(ask)).toBe("Speed");
+        it.writesOwn(ask, "Speed limit");
         it.goes(ask, 2);
-        expect(it.draft).toBe("");
+        expect(it.ownFor(ask)).toBe("");
         it.goes(ask, 3);
-        expect([it.answering, it.questionIn(ask)]).toEqual([null, null]);
+        expect(it.questionIn(ask)).toBeNull();
         it.sends(ask);
         await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
         expect([it.notice, it.draft]).toEqual([null, ""]);
         const told = world.requests().at(-1)!;
-        for (const one of ["No limit", "Speed limit", "(not answered)"]) expect(told).toContain(one);
+        for (const one of ["No limit", "because of two", "Speed limit", "(not answered)"]) expect(told).toContain(one);
       },
     ));
 
-  test("a message that is being written when questions come is not taken for an answer", () =>
+  test("a card that comes while the owner writes is one line, and the message stays", () =>
     inWorld(
-      [{ run: ["sleep 1; ask-user -t Limit -r 'The same' -c 'No limit' 'Which limit?' --and -t Name 'What is it called?'"] }, { text: "Good." }],
+      [{ run: ["ask-user -c A -c B -- Which one?"] }, { run: ["ask-user -c A -c B -- And then?"] }, { text: "Good." }],
       async (world) => {
         const { it } = await begin(world, "Begin");
-        expect(it.asks).toEqual([]);
+        let isWriting = true;
+        it.isWriting = () => isWriting;
         it.write("Then add");
-        await until("it asks", () => !!it.asks[0]?.steps);
-        const ask = it.asks[0]!;
-        it.goes(ask, 1);
-        it.goes(ask, 2);
-        expect([it.draft, it.wordsFor(ask), it.stepsOf(ask).replies]).toEqual(["Then add", "", [null, null]]);
-        it.write("Speed");
-        it.goes(ask, 1);
-        expect(it.stepsOf(ask).replies).toEqual([null, null]);
-        it.write("Speed");
-        it.goes(ask, 2);
-        expect([it.draft, it.stepsOf(ask).replies[1]]).toEqual(["", { answered: "Speed" }]);
-        it.sends(ask);
+        await until("it asks", () => it.asks.length > 0);
+        const first = it.asks[0]!;
+        expect(it.isInPlace(first.order)).toBe(false);
+        it.folds(null);
+        expect(it.isInPlace(first.order)).toBe(true);
+        isWriting = false;
+        // What was typed beside a choice goes along with it.
+        it.writesOwn(first, "for now");
+        it.choose(first.question!, ["A"]);
+        await until("it asks again", () => !!it.asks[0] && it.asks[0].order !== first.order);
+        expect(world.requests().at(-1)).toContain("for now");
+        expect([it.isInPlace(it.asks[0]!.order), it.ownFor(it.asks[0]!), it.draft]).toEqual([true, "", "Then add"]);
+        it.decline(it.asks[0]!.question!);
         await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
       },
+    ));
+
+  test("a refusal says what to do instead", () =>
+    inWorld(
+      [{ run: ["touch made.txt"] }, { text: "Fine." }],
+      async (world) => {
+        const { it } = await begin(world, "Make a file");
+        await until("it asks", () => it.asks.length > 0);
+        it.writesOwn(it.asks[0]!, "Call it other.txt");
+        it.refuses(it.asks[0]!);
+        await ends(it);
+        expect(world.requests().at(-1)).toContain("Call it other.txt");
+        expect(existsSync(`${world.project}/made.txt`)).toBe(false);
+      },
+      "manual",
     ));
 
   test("the model goes on without an answer that can wait, which starts a turn later", () =>
@@ -366,17 +390,18 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       async (world) => {
         const { it } = await begin(world, "Begin");
         await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
-        expect([it.asks.length, it.waitsLater.length, it.answering]).toEqual([0, 1, null]);
-        // What was being written is kept while the question is open, and so is an answer that was begun.
+        expect([it.asks.length, it.waitsLater.length]).toEqual([0, 1]);
+        // An answer that was begun is kept, and so is the message in the field.
         it.write("Then add");
         it.opensLater(it.waitsLater[0]!);
-        expect([it.asks.length, it.waitsLater.length, it.draft, it.answering !== null]).toEqual([1, 0, "", true]);
-        it.write("Sp");
+        expect([it.asks.length, it.waitsLater.length]).toEqual([1, 0]);
+        it.writesOwn(it.asks[0]!, "Sp");
         it.closesLater(it.asks[0]!);
-        expect([it.asks.length, it.draft]).toEqual([0, "Then add"]);
+        expect(it.asks.length).toBe(0);
         it.opensLater(it.waitsLater[0]!);
-        expect(it.draft).toBe("Sp");
-        it.replyWith(it.answering!, "Speed");
+        expect(it.ownFor(it.asks[0]!)).toBe("Sp");
+        it.writesOwn(it.asks[0]!, "Speed");
+        it.replyWith(it.asks[0]!);
         await until("the model answers", () => linesOf(it).includes("reply: Speed it is."));
         expect([it.asks.length, it.waitsLater.length, it.draft, it.notice]).toEqual([0, 0, "Then add", null]);
       },

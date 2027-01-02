@@ -22,6 +22,7 @@ import { PullIcon } from "./PullParts";
 import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
 import { PagesMenu, pageNamed } from "./PagesMenu";
+import { Coded } from "./Told";
 import { ViewMenu } from "./ViewMenu";
 import { SHOW_FILE } from "../model/system";
 
@@ -144,6 +145,17 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
 
+/** The sessions as they stand in the list, from top to bottom. */
+const inOrder = ({ cards, rows }: Pick<ReturnType<typeof layOut>, "cards" | "rows">) => [...cards, ...rows.filter((it) => !it.isOff)].sort((a, b) => a.y - b.y).map((it) => it.item);
+/** Open the session that is `by` below the one in view, also while the sidebar is hidden. */
+export function stepSession(place: Place, by: 1 | -1) {
+  const all = inOrder(layOut(place.desk, 1, new Map()));
+  const now = all.findIndex((it) => it.id === place.conversation?.session);
+  // From one that is not in the list, such as a new one, it begins at an end.
+  const next = now < 0 ? all.at(by > 0 ? 0 : -1) : all[now + by];
+  if (next) place.open(next.id);
+}
+
 export function Sidebar({ desk, place, hide, search }: {
   desk: Desk; place: Place; hide: () => void; search: () => void;
 }) {
@@ -199,13 +211,27 @@ export function Sidebar({ desk, place, hide, search }: {
 
   const move = (event: React.KeyboardEvent) => {
     if ((event.target as Element).matches("input")) return;
+    const own = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id;
+    // Return opens a row that is not in view, as a click does, and renames the one that is.
+    const does = event.key === "Enter" && own ? () => {
+        if (own === now?.session) return handles(desk.item(own)!).beginName();
+        hover.hide();
+        place.open(own);
+        requestAnimationFrame(() => place.toField());
+      }
+      : event.key === "Backspace" && (event.metaKey || event.ctrlKey) && own ? () => { hover.hide(); place.archives(own); }
+      : null;
+    if (does) {
+      event.preventDefault();
+      return does();
+    }
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    const seen = [...cards, ...rows.filter((it) => !it.isOff)].sort((a, b) => a.y - b.y);
+    const seen = inOrder({ cards, rows });
     if (!by || !seen.length) return;
     event.preventDefault();
-    const next = seen[Math.min(Math.max(seen.findIndex((it) => it.item.id === now?.session) + by, 0), seen.length - 1)]!;
-    place.open(next.item.id);
-    list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.item.id)}"]`)?.focus();
+    const next = seen[Math.min(Math.max(seen.findIndex((it) => it.id === now?.session) + by, 0), seen.length - 1)]!;
+    place.open(next.id);
+    list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.id)}"]`)?.focus();
   };
 
   const handles = ({ id }: Item): Handles => ({
@@ -308,7 +334,7 @@ export function Sidebar({ desk, place, hide, search }: {
             <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} place={place} isChosen={it.item.id === now?.session} grew={grew} />
           ))}
           {[...rows].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
-            <Session key={it.item.id} {...it} {...handles(it.item)} isChosen={it === chosen} showsTime={view.time} />
+            <Session key={it.item.id} desk={desk} {...it} {...handles(it.item)} isChosen={it === chosen} showsTime={view.time} />
           ))}
           {desk.problem && (
             <div className="notice" style={{ position: "absolute", top: height + 8, left: 0, right: 0 }}>
@@ -320,7 +346,7 @@ export function Sidebar({ desk, place, hide, search }: {
       <div className="at-foot">
         {manage.toast && (
           <div key={manage.toast.text} className="toast in" role="status">
-            <span className="cut" style={{ flex: 1 }} title={manage.toast.text}>{manage.toast.text}</span>
+            <span className="cut" style={{ flex: 1 }} title={manage.toast.text}><Coded text={manage.toast.text} /></span>
             {manage.toast.act && <button type="button" className="tx tink" onClick={manage.toast.act.does}>{manage.toast.act.name}</button>}
           </div>
         )}
@@ -372,6 +398,8 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
   const { root, name, isMissing, waiting } = group;
   const toggle = () => desk.toggleOpen(root);
   const [renames, setRenames] = useState(false);
+  /** Whether the click before this one opened its page, which a double click is not for. */
+  const opened = useRef(false);
   return (
     <div
       className={`glide wsh ${isOff ? "off" : ""} ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
@@ -395,7 +423,15 @@ function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, creat
       ) : (
         <button
           type="button" className="wsn" aria-current={isChosen ? "page" : undefined} title="Open its sessions. Double-click to rename"
-          onClick={() => place.openAll(root)} onDoubleClick={() => setRenames(true)}
+          onClick={({ detail }) => {
+            if (detail > 1) return;
+            opened.current = place.hall?.root !== root;
+            place.openAll(root);
+          }}
+          onDoubleClick={() => {
+            if (opened.current && place.hall?.root === root) place.move(-1);
+            setRenames(true);
+          }}
         >
           <span className="cut">{name}</span>
           {waiting > 0 && <span className="wnote">{waiting} {waiting === 1 ? "needs" : "need"} you</span>}
@@ -551,13 +587,15 @@ function Waiting({ item, group, y, where, desk, place, isChosen, grew, open, ope
   );
 }
 
-function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: Handles & {
-  item: Item; group: Group | undefined; y: number; h: number; where: string; isApart: boolean; isOff: boolean; isChosen: boolean; showsTime: boolean;
+function Session({ desk, item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: Handles & {
+  item: Item; group: Group | undefined; y: number; h: number; where: string; desk: Desk; isApart: boolean; isOff: boolean; isChosen: boolean; showsTime: boolean;
 }) {
   const title = useRef<HTMLSpanElement>(null);
+  // The one in view has its message in the field.
+  const hasDraft = !isChosen && !!desk.draftOf(item.id).trim();
   useLayoutEffect(() => {
     if (title.current) measure(title.current);
-  }, [item.name, item.mark, showsTime]);
+  }, [item.name, item.mark, showsTime, hasDraft]);
   // The time comes in and leaves less room for the name.
   const glide = () => {
     if (title.current) measure(title.current);
@@ -592,7 +630,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
           event.preventDefault();
           openMenu(event.clientX, event.clientY);
         }}
-        aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
+        aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], hasDraft && "Unsent message", item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
           width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 10, padding: "calc((var(--row) - 18px) / 2) 9px 0 32px",
           display: "flex", gap: 8, alignItems: "flex-start",
@@ -605,6 +643,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
           {where && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{where}</span>}
         </span>
         <span className={`tm ${showsTime ? "on" : ""}`}>{ago(item.used)}</span>
+        {hasDraft && <span className="st" title="Has a message that was not sent"><Ui of="pencil" size={13} stroke={1.5} color="var(--dim)" /></span>}
         {item.pull && <span className="st"><PullIcon of={item.pull} isMerging={item.pull.isMerging} /></span>}
         {item.mark && <span className="st">{MARKS[item.mark][0]}</span>}
       </button>

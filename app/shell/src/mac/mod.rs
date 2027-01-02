@@ -8,7 +8,7 @@ mod keys;
 mod menu;
 pub mod notices;
 pub mod quick;
-mod window;
+pub mod window;
 
 pub use files::{copied_files, edit_file, fonts, open_link, own_servo, show_file};
 pub use window::{appears, dressed, reveal, settings_made};

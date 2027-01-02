@@ -1,9 +1,10 @@
 //! What a step is called, and how it came out.
 
 use servo_agent_plugin_sdk::{
-    AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
-    InspectedStep, ModelNames, PermissionDecision, PromptPart, ReqId, ReviewResult, StepKind,
-    Withdrawal, asked_line, display_safe, format_usd,
+    ASK_PURPOSE, AgentState, ApprovalBy, ApprovalDecision, BTW_PURPOSE, BrowserCell,
+    COMPACTION_PURPOSE, ContextOp, EventPayload, HANDOFF_PURPOSE, HookPoint, InspectedStep,
+    ModelNames, PermissionDecision, PromptPart, REVIEW_PURPOSE, ReqId, ReviewResult, StepKind,
+    TITLE_PURPOSE, Withdrawal, asked_line, display_safe, format_usd,
 };
 use servo_agent_plugin_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -218,6 +219,20 @@ fn asked(step: &InspectedStep) -> Option<String> {
     found
 }
 
+/// What Servo did with a request of its own that was made for `purpose`.
+pub(super) fn aside_name(purpose: &str) -> String {
+    match purpose {
+        TITLE_PURPOSE => "Named the session".to_owned(),
+        BTW_PURPOSE => "Answered a side question".to_owned(),
+        HANDOFF_PURPOSE => "Wrote a handoff message".to_owned(),
+        ASK_PURPOSE => "Asked another session".to_owned(),
+        COMPACTION_PURPOSE => "Summarized earlier messages".to_owned(),
+        REVIEW_PURPOSE => "Reviewed a command".to_owned(),
+        "goal" => "Checked the goal".to_owned(),
+        other => format!("Servo's own request: {other}"),
+    }
+}
+
 /// The first line of `text` with something on it, as one row says it.
 pub(super) fn first(text: &str) -> String {
     let line = text
@@ -241,7 +256,7 @@ impl Told {
     fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            mark: BrowserCell::new("·", Role::Dim),
+            mark: BrowserCell::new("✦", Role::Dim),
             problem: false,
             permission: false,
         }
@@ -372,11 +387,9 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
         EventPayload::ModelError { message, .. } => {
             Told::new(format!("Request failed: {}", first(message))).problem(Role::Alert)
         }
-        EventPayload::ModelSideRequest { purpose, .. } => {
-            Told::new(format!("Servo's own request: {purpose}"))
-        }
+        EventPayload::ModelSideRequest { purpose, .. } => Told::new(aside_name(purpose)),
         EventPayload::ModelUnfinished { purpose, .. } => Told::new(match purpose {
-            Some(purpose) => format!("Servo's own request, cut off: {purpose}"),
+            Some(purpose) => format!("{}, cut off", aside_name(purpose)),
             None => "A request was cut off".to_owned(),
         }),
         EventPayload::PluginError {

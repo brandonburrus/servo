@@ -8,6 +8,7 @@ use servo_agent_plugin_sdk::{
     prompt_shares, protocol::ExecOutcome,
 };
 
+use super::aside;
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
 use super::book::{AGENT, Book, Log, leads, ran as made_by};
 use super::compaction::{self, Unsent};
@@ -46,6 +47,7 @@ impl Book {
             }
             StepKind::Compaction => {
                 let mut parts = self.compaction_details(row, step);
+                parts.extend(aside::summarizers(log, step));
                 self.costs(&mut parts, row, log, step);
                 parts
             }
@@ -68,7 +70,14 @@ impl Book {
                 if let Some(unsent) = Unsent::of(step) {
                     return self.unsent_details(row, log, step, &unsent);
                 }
-                let mut parts = vec![PagePart::text(told(step, &self.names).text)];
+                let asides = aside::details(log, step);
+                if !asides.is_empty() {
+                    let mut parts = asides;
+                    self.costs(&mut parts, row, log, step);
+                    return parts;
+                }
+                // What it is called stands over it.
+                let mut parts = Vec::new();
                 let reviews = step.events.iter();
                 parts.extend(reviews.flat_map(|event| reviewed(&event.payload, true)));
                 parts.extend(own_records(step));

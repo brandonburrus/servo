@@ -1,5 +1,6 @@
 import { Conversation } from "./conversation";
 import type { Desk } from "./desk";
+import type { Looks } from "./look";
 import type { Place } from "./place";
 import { type CallKind, callIn } from "./calls";
 import { short } from "./seen";
@@ -80,8 +81,8 @@ export interface PanelHost {
   /** Say something to the page of the other window. */
   tell(said: Asked | Told | Forgets | Forgot): void | Promise<void>;
   told(heard: (said: unknown) => void): void;
-  /** What the item in the menu bar shows. */
-  bar(needs: number, isWorking: boolean): void;
+  /** What the item in the menu bar shows, and the icon in the Dock, which has the number only with `hasBadge`. */
+  bar(needs: number, isWorking: boolean, hasBadge: boolean): void;
   /** Hear that the panel opened, with what it shows, or that it is to close. It hears that once this has settled. */
   opens(heard: (what: Shows | null) => void): Promise<void>;
   /** Hear that something was brought from another app, which `brought` then gives once. */
@@ -113,12 +114,13 @@ export class Quick {
   /** Counts what was brought, since only the last of it counts. */
   private brought = 0;
 
-  constructor(private readonly desk: Desk, private readonly place: Place, private readonly panel: PanelHost) {}
+  constructor(private readonly desk: Desk, private readonly place: Place, private readonly panel: PanelHost, private readonly looks: Looks) {}
 
   start() {
     this.panel.told((it) => this.hears(it as Asked));
     const soon = () => void (this.timer ??= setTimeout(() => this.look(), GATHERS));
     this.desk.subscribe(soon);
+    this.looks.subscribe(soon);
     // What a session asks is read after the list says that it does.
     this.desk.manage.subscribe(soon);
     this.panel.brings(() => void this.takes());
@@ -165,8 +167,9 @@ export class Quick {
   private look() {
     this.timer = null;
     const known = knownOf(this.desk);
-    const bar = `${known.needs.length} ${known.works.length > 0}`;
-    if (bar !== this.bar) this.panel.bar(known.needs.length, known.works.length > 0);
+    const hasBadge = this.looks.now.badge !== false;
+    const bar = `${known.needs.length} ${known.works.length > 0} ${hasBadge}`;
+    if (bar !== this.bar) this.panel.bar(known.needs.length, known.works.length > 0, hasBadge);
     this.bar = bar;
     const said = JSON.stringify(known);
     if (said !== this.known) this.panel.tell({ is: "known", known });

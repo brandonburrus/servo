@@ -484,3 +484,28 @@ async fn a_title_is_redacted_like_any_other_reply() {
 
     assert!(!title.contains("made"), "{title}");
 }
+
+/// A key that was typed into the first message goes to no model and into no file.
+#[tokio::test]
+async fn what_it_was_asked_is_kept_without_secrets() {
+    let provider = Scripted::saying("Rotate sk-secret");
+    let session = tempfile::tempdir().expect("a folder");
+    let meter = meter().keeping_in(Some(session.path()));
+    let hides = std::sync::Arc::new(crate::side_request::tests::Hides);
+    let redaction = RedactionBoundary::new(Some(hides), None);
+    generate(&host(&provider), &redaction, &meter, "rotate sk-secret")
+        .await
+        .expect("a title");
+
+    let sent = &provider.asked()[0].messages[0];
+    assert!(!sent.text().contains("sk-secret"), "{sent:?}");
+    let files = std::fs::read_dir(session.path().join("requests")).expect("the folder");
+    let kept: Vec<String> = files
+        .map(|file| std::fs::read_to_string(file.expect("a file").path()).expect("its text"))
+        .collect();
+    let [kept] = &kept[..] else {
+        panic!("one file: {kept:?}");
+    };
+    assert!(!kept.contains("sk-secret"), "{kept}");
+    assert!(kept.contains("rotate [redacted]") && kept.contains("Rotate [redacted]"));
+}

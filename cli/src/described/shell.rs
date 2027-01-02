@@ -37,7 +37,7 @@ fn sandbox() -> Option<&'static str> {
 
 /// What a program can do whose agent has a shell that no sandbox can hold.
 pub(crate) const WITHOUT_SANDBOX: &str = "make the sandbox run. In a container of its own, which holds this program instead, give the \
-                                          agent the shell Shell::scratch().unsandboxed()";
+                                          agent an unsandboxed scratch shell";
 
 /// Whether `shell` can be opened.
 pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {

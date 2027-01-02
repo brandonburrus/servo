@@ -3,18 +3,21 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import { type Colored, colored } from "../model/colors";
 import type { Said } from "../model/mention";
 import { type Typed, partsOf } from "../model/typed";
-import { mentionNode } from "./Mention";
+import { AGENT_CLASSES, calledClass, mentionNode } from "./Mention";
 
 /** What is named has to be looked at again. */
 export const renamed = StateEffect.define<null>();
 const released = StateEffect.define<null>();
 
+/** What the spelling of words is not looked for in: code, and the names of files and commands. */
+const UNSPELLED = { attributes: { spellcheck: "false" } };
+const PROSE = ["mb", "mi", "ms", "mlk"];
 const SPANS: Partial<Record<Typed["kind"], Decoration>> = Object.fromEntries(Object.entries({
   strong: "mb", emphasized: "mi", struck: "ms", code: "mc", link: "mlk", command: "cmd2", bang: "bang", shell: "mcode",
-}).map(([kind, name]) => [kind, Decoration.mark({ class: name })]));
+}).map(([kind, name]) => [kind, Decoration.mark({ class: name, ...(PROSE.includes(name) ? {} : UNSPELLED) })]));
 const MARK = Decoration.mark({ class: "mk2" });
-const [NAME, PAGE] = ["at", "at onpage"].map((it) => Decoration.mark({ class: it })) as [Decoration, Decoration];
-const CALLED = { skill: Decoration.mark({ class: "cmd2" }), agent: Decoration.mark({ class: "agt" }) };
+const [NAME, PAGE] = ["at", "at onpage"].map((it) => Decoration.mark({ class: it, ...UNSPELLED })) as [Decoration, Decoration];
+const CALLED = Object.fromEntries(["cmd2", ...Object.values(AGENT_CLASSES)].map((it) => [it, Decoration.mark({ class: it, ...UNSPELLED })]));
 const inks = new Map<string, Decoration>();
 const ink = (color: string) => {
   let it = inks.get(color);
@@ -147,7 +150,7 @@ export class Markdown {
     const whole: Range<Decoration>[] = [];
     const isNear = (from: number, to: number) => this.near >= from && this.near <= to;
     const isNamed = (from: number, to: number) => this.names.some((it) => it.mention && it.from < to && it.to > from);
-    const lineClass = (from: number, name: string, style = "") => all.push(Decoration.line({ attributes: { class: name, ...(style ? { style } : {}) } }).range(from));
+    const lineClass = (from: number, name: string, style = "") => all.push(Decoration.line({ attributes: { class: name, ...(style ? { style } : {}), ...(/^cl /.test(name) ? { spellcheck: "false" } : {}) } }).range(from));
     for (const [n, it] of this.parts.entries()) {
       const { from, to, kind, level = 0 } = it;
       const said = text.slice(from, to);
@@ -216,7 +219,7 @@ export class Markdown {
     this.colors = colors;
     for (const it of this.names) {
       if (!it.mention) {
-        all.push((it.isMark ? PAGE : it.called ? CALLED[it.called.is] : NAME).range(it.from, it.to));
+        all.push((it.isMark ? PAGE : it.called ? CALLED[calledClass(it.called)]! : NAME).range(it.from, it.to));
         continue;
       }
       const one = Decoration.replace({ widget: new Named(text.slice(it.from, it.to), it) }).range(it.from, it.to);

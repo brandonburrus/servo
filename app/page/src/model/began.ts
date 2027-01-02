@@ -99,7 +99,7 @@ const ownName = (name: string) => titled(name.split(":").at(-1)!);
 /** The skills that `text` names, of a message that Servo has when `skills` says what it loaded. */
 export const skillsSaid = (text: string, commands: Servo.SlashState[] | null, skills?: string[]): Said[] => skillsOf(text)
   .filter(({ name }) => (skills ? skills.includes(name) || skills.includes(commandOf(commands, name)?.name ?? "") : ofKind(commands, name) === "Skill"))
-  .map(({ from, to, name }) => ({ from, to, path: name, called: { is: "skill", name: ownName(name) } }));
+  .map(({ from, to, name }) => ({ from, to, path: name, called: { is: "skill", name: ownName(name), of: name } }));
 
 /** What `command` began with the line `typed`, or `null` for a message like any other. */
 export function beganBy(typed: string, command?: Servo.CommandFacts | null): Began | null {

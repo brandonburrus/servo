@@ -61,7 +61,9 @@ export function PickedBar({ at, of, name = of?.name, canAttach, clear, hint = "W
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && note.trim() && !event.nativeEvent.isComposing) attach(note.trim());
-              if (event.key === "Escape") setNote(null);
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              setNote(null);
             }}
           />
           <button type="button" className="ch go" disabled={!note.trim()} onClick={() => attach(note.trim())}>Add</button>

@@ -142,6 +142,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
+- **The keyboard goes through the list**: `↑` and `↓` open the session above and below, and the list keeps the keyboard. `Return` renames the one in view, and `⌘Delete` archives it, which `Undo` takes back. From anywhere, `⌥⌘↓` and `⌥⌘↑` go to the
+  next and the previous one.
+- **A session with a message that was not sent has a small pencil**, while another one is in view.
 - **Sessions that call the owner are first**, whatever their workspace and however the rest is grouped, and without a heading. Those that wait for an
   answer come before those that stopped, and among each the one that is there longest. The session is only there meanwhile, and goes back to its place once it
   is answered or seen. A filter does not hide it. The workspace says at its name how many of its sessions wait for an answer.
@@ -174,7 +177,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [its pull request](#pull-requests). Under the headings nothing stands before a title. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session is its name alone.
-- **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
+- **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place, with the conversation still in view: `Return`
   keeps the new one, and `Esc` the old. The heading `Projects` opens those of every workspace, and so does `Sessions`, which it is called without groups.
   The icon of `Projects` folds all of them, and stays a chevron while they are folded.
 - **Under the pointer a workspace has two buttons**: [its settings](#settings), and a `+` for a new session.
@@ -383,6 +386,9 @@ owner, in the order of their cards and with what each is about, its project, and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
 `Return` choose, and `Esc` closes it.
 
+The words of a name can come in any order. A file is also found by letters of its name with others between them, after all that have what was typed as it is, and so it is for `@`. Every action of the menus that can be used now is among the
+commands, with its shortcut.
+
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26, but without Liquid Glass.
@@ -410,6 +416,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   Its lines and what its rows begin with are 16 from its edge, and a small button in a row has the same room above, below, and beside it. A test measures that in every menu.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
+- **A menu goes to what is typed**, to the entry whose name begins with it, and with `Home` and `End` to its ends, as the system's do.
 - **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
 - **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
@@ -537,14 +544,17 @@ How these pages work:
   The words change with a turn and never while the owner looks at them.
 - **The button that sends is quiet while the field is empty**, and has its color once there is something to send. While a turn runs
   and the field is empty, it stops the turn.
+- **Each message and the end of each turn say when that was**, while the pointer is there: `9:38 AM` beside the buttons of a message, and `Completed in 3m 34s at 9:42 AM`. Above the first message of another day stands `Today`, `Yesterday`, or its date. A
+  conversation that is all of today has no such line.
+- **What a warning or an error has between backticks is drawn as code.**
 - **A turn that failed says so where it ended**, [with what helps](#when-a-turn-fails).
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
   inserts mentions, skills, and commands. `Return` sends, `⇧Return` starts a new line, and
   `⌘Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
-  dictation are the system's own. A draft is kept for each session, also through an update or a
+  dictation are the system's own, and code is not checked for spelling. What is typed after a click in the conversation goes there too. A draft is kept for each session, also through an update or a
   crash.
 - **`Esc` does one thing at a time**, the first that applies: ends what an input method is
-  composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
+  composing, closes a list, the search, or a sheet, [refuses on a card](#being-asked), then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
@@ -552,7 +562,7 @@ How these pages work:
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
   Before its first session is open, a folder offers what its files and the owner's have: skills, workflows, and agents, with Claude Code and Codex. MCP prompts and what Agent Plugins add come
   with the session. Agents stand above files. The field marks an agent and a skill with their icon and a name for reading, as the sent message does, an agent in the
-  purple that it has in the terminal.
+  color that it has in the terminal.
 - **Every slash command works**, one at a time in a session. One that asks the model something or starts work is [in the message](#commands-in-the-conversation). What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
@@ -808,9 +818,13 @@ recognized, a level, and the time. Nothing is sent by it: `Return` and the send 
 
 ## Being asked
 
-A question, a permission, or a sandbox rerun is a card. **It has a fixed place**, between the
-conversation and the field, so nothing that is written above can move its buttons. One card is
-shown, the oldest first, with `1 of 3` when more wait.
+A question, a permission, or a sandbox rerun is a card. **It stands in the place of the message
+field**, so nothing that is written above can move its buttons. One card is shown, the oldest first,
+with `1 of 3` when more wait. The row under the field, with the model and the mode, stays.
+
+- **The draft is kept** behind the card, and is in the field again once the card is answered.
+- **`Write a message` brings the field back.** The card is one line above it then, with what it asks, its command, and `Answer`, which opens it again, as `⌘J` does.
+- **A card that comes while the owner writes is that one line from the start**, so no letter lands on it. It is one when they typed in the last four seconds and the field has something in it.
 
 - **What was allowed leaves no line of its own.** Its command is there, and the answer goes into the fold with it.
 - **A card can be answered at once**, by owner decision, however long its command is. Only the second press of a double click is left
@@ -830,8 +844,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A request that is newer than the app** offers only `No`.
 - **A workflow that wants to start** shows its steps as a small diagram, with its inputs and its limits. `Cancel` is at the left, `Always allow <name>` and `Start` at the right.
 - **A question with a [page](automations.md#making-one)** shows its sections where a command would stand, with the last choice at the left and the others at the right. With a page that is newer than the app, the last choice is the only one, which changes nothing.
-- **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
-  go on from it. VoiceOver announces a new card. No choice answers to `Return`.
+- **The card has the keyboard**, as the field had it, but no button of it does, so neither `Return` nor `Space` answers by itself. `⌘J` goes to its first choice, and `Tab` and `Space` go on from there. VoiceOver announces a new card.
+- **The owner's own words are a line in the card.** What is typed goes there. On a permission it says `No, and tell it what to do instead`, and `Return` refuses with that as the reason.
+- **`Esc` refuses or skips**, and the next one stops the turn. With words in the line, the first leaves them and goes back to the card.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address
   `localhost:4321`, and who can open it: programs on this Mac, and nothing outside it. The choices are `No`, `Always in this project`, `This session`, and `Once`.
 - **A [question of the model](#a-question-of-the-model)** has its choices on the card.
@@ -849,9 +864,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
 - **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
-- **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
-  the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.
-- **`Skip`**, at the top right of the card, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
+- **The line for the owner's own words** is the answer when nothing is chosen, [also without a choice](rpc.md#what-the-session-connection-gains), and goes along with a choice when there is one.
+- **`Skip`**, at the top of the card, declines, as `Esc` does, and the model hears that.
 - **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered, except for a question that waited, whose answer is a message.
 
 ## The panel
@@ -1131,6 +1145,8 @@ have nothing for a single one.
 
 ### Shortcuts
 
+- **`⌘W` closes what is in use**: a file, a web page, or a terminal in the side panel, then the tab of the panel, and from the conversation the window. `⇧⌘W` always closes the window. `⌃Tab` and `⌃⇧Tab` go through the tabs of the panel, or through those inside
+  the one that has the keyboard.
 - **Every item of the menus that only the app has** can have another shortcut, or none. Those that open a page or a menu and have none by themselves are in the list too.
 - **A click on the keys listens for new ones**, `Delete` takes them off, and `Esc` leaves them. While a window listens, the menus do nothing, except for quitting and for opening the settings.
 - **A shortcut has one owner.** One that something else in the app has can be moved, which the page asks first, and that one then has none. What every app has, such as `⌘C` and `⌘W`, is refused with its name, and so is a key that
@@ -1258,6 +1274,8 @@ The page decides all of this from [`sessions.watch`](rpc.md), and tells Servo wi
 hosts need not say it too. It does so only while macOS lets the app show notifications. A session that a
 terminal has open is that terminal's to tell. Which events are told is `tui.notifications.on`, so the
 switches in the settings hold for the terminal as well. Whether the text is shown is a choice of the app alone.
+
+**The app's icon in the Dock has a number**, that of the sessions that call the owner, as [the menu bar](#the-menu-bar-and-the-quick-window) has. A switch on the page `Notifications` takes it away.
 
 | Notification | What can be done from it |
 |---|---|

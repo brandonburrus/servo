@@ -28,8 +28,8 @@ export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark"> {
   /** Up to the next space, where the text is still typed. */
   end?: number;
   mention?: Mention | undefined;
-  /** A skill or an agent, by a name that can be read. */
-  called?: { is: "skill" | "agent"; name: string };
+  /** A skill or an agent, by a name that can be read and the one that it has. */
+  called?: { is: "skill" | "agent"; name: string; of: string };
 }
 
 const baseOf = (path: string) => path.slice(path.replace(/\/$/, "").lastIndexOf("/") + 1).replace(/\/$/, "");
@@ -59,10 +59,11 @@ const shownBy = (name: string, id: object | string, text: string): Mention =>
   ({ isFolder: false, isTerminal: true, path: null, lines: null, name, tip: "From a terminal", held: { id, read: async () => ({ is: "words", text }) } });
 
 /** A skill or an agent that is called `name`, where the message field names it. */
-export const calledAs = (is: "skill" | "agent", { from, to, end }: { from: number; to: number; end?: number }, name: string): Said => ({
-  from, to, path: `${is} ${name}`, ...(end === undefined ? {} : { end }), called: { is, name: titled(name) },
-  mention: { isFolder: false, path: null, lines: null, name: titled(name), tip: "", called: is },
-});
+export function calledAs(is: "skill" | "agent", { from, to, end }: { from: number; to: number; end?: number }, of: string): Said {
+  // Without the Agent Plugin that it is from.
+  const name = titled(of.split(":").at(-1)!);
+  return { from, to, path: `${is} ${of}`, ...(end === undefined ? {} : { end }), called: { is, name, of }, mention: { isFolder: false, path: null, lines: null, name, tip: "", called: is } };
+}
 
 /** What Servo keeps of a message. */
 type Kept = Pick<Servo.UserBlock, "agents" | "files" | "attachments"> & {
@@ -100,7 +101,7 @@ export function saidIn(text: string, files: Attached[], kept?: Kept, pictures?: 
     const own = files.find((one) => one.tag === text.slice(it.from, it.end) || one.tag === text.slice(it.from, it.to));
     const mention = own ? mentionOf(own) : kept && sentMention(it, kept, pictures, used);
     const isKnown = it.sign === "#" ? kept?.files?.some((one) => one.path === `#${it.path}`) : kept?.agents?.includes(it.path);
-    return mention || isKnown ? [{ ...it, mention, ...(!mention && it.sign === "@" ? { called: { is: "agent", name: titled(it.path) } as const } : {}) }] : [];
+    return mention || isKnown ? [{ ...it, mention, ...(!mention && it.sign === "@" ? { called: { is: "agent", name: titled(it.path), of: it.path } as const } : {}) }] : [];
   });
 }
 

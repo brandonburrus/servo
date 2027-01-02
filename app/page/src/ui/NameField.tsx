@@ -3,6 +3,9 @@ import { useEffect, useRef } from "react";
 /** Whether a name is being typed, and not only just left by a click elsewhere. */
 export const isNaming = () => document.activeElement?.classList.contains("renm") ?? false;
 
+/** Whether the arrow keys go through the sessions of the sidebar, which keeps the keyboard then. A click there doesn't. */
+export const isInList = () => document.activeElement?.matches(".side1 [data-id]:focus-visible") ?? false;
+
 /** Changes a name in its place. Return and a click elsewhere keep it, and Escape gives `null`, as an empty name does unless there may be none. */
 export function NameField({ name, label, allowsNone = false, done }: {
   name: string; label: string; allowsNone?: boolean; done: (name: string | null) => void;

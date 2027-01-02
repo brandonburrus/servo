@@ -293,9 +293,12 @@ export class Desk extends Store implements Listener {
 
   keepDraft(key: string, text: string) {
     if (this.draftOf(key) === text) return;
+    // The sidebar marks a session that has one.
+    const isNews = !this.draftOf(key).trim() !== !text.trim();
     if (text) this.drafts[key] = text;
     else delete this.drafts[key];
     this.keep("drafts");
+    if (isNews) this.changed();
   }
 
   /** Another tab of the same browser changed what is kept for all of them. */

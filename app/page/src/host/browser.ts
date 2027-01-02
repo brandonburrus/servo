@@ -10,13 +10,13 @@ export function nameOfBrowser(agent: string) {
 /** The menus of the Mac app have these keys. A browser keeps some for itself, such as the one for a new window. */
 const KEYS: Record<string, string> = {
   "k": "search", ",": "settings", "f": "find", "g": "find-next", "shift g": "find-previous", "j": "card", ".": "stop",
-  "shift a": "sessions", "alt b": "panel", "alt ArrowDown": "end", "[": "back", "]": "forward",
+  "shift a": "sessions", "alt b": "panel", "alt ArrowDown": "next-session", "alt ArrowUp": "previous-session", "alt End": "end", "[": "back", "]": "forward",
 };
 
 /** The app has no menus on Linux, and no browser takes keys from it there. */
 export const APP_KEYS: typeof KEYS = {
   ...KEYS,
-  "n": "new", "shift n": "project", "o": "folder", "q": "quit", "w": "close", "1": "changes", "2": "files", "5": "pulls", "`": "terminal",
+  "n": "new", "shift n": "project", "o": "folder", "q": "quit", "w": "close-tab", "shift w": "close-window", "Tab": "next-tab", "shift Tab": "previous-tab", "1": "changes", "2": "files", "5": "pulls", "`": "terminal",
   "alt s": "sidebar", "alt i": "inspector", "0": "zoom-none", "-": "zoom-out", "+": "zoom-in", "shift +": "zoom-in",
 };
 

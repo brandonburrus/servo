@@ -1,11 +1,11 @@
 import { Bar, Coming } from "./Coming";
 import { McpDock, McpLink, SitesCard } from "./McpView";
-import { isNaming } from "./NameField";
+import { isInList, isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, skillsSource, drawingOf, valuesSource } from "../model/commands";
-import { type Conversation, otherWay } from "../model/conversation";
+import { type CardKey, type Conversation, otherWay } from "../model/conversation";
 import { withHint } from "../model/keys";
 import type { Desk } from "../model/desk";
 import { type Said, saidIn } from "../model/mention";
@@ -24,7 +24,7 @@ import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
 import { AttentionLine } from "./Attention";
-import { AskCard, LaterCard, NeedCard } from "./Cards";
+import { AskCard, FoldedCard, LaterCard, NeedCard, leaves, needTitle } from "./Cards";
 import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
@@ -92,6 +92,27 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
   // What a view asks for comes after what the session does.
   const hasSites = !!useStore(home.mcpViews).asks && !need && !ask;
   const isQuiet = !!(need || ask || hasSites);
+  // What waits for an answer stands in the place of the message field, unless the owner has something to write first.
+  const card: { key: CardKey; title: string; code?: string | undefined } | null =
+    need ? { key: "need", title: needTitle(need) }
+    : ask ? { key: ask.order, title: ask.title, code: ask.command ?? ask.page }
+    : hasSites ? { key: "sites", title: home.mcpViews.asks!.title } : null;
+  const site = hasSites ? home.mcpViews.asks!.title : null;
+  useLayoutEffect(() => {
+    if (site !== null) home.stacks("sites");
+  }, [home, site]);
+  const isInPlace = !!card && home.isInPlace(card.key);
+  const fold = () => card && home.folds(card.key);
+  const isCovered = isRead || !!place.inspector;
+  const cards = useRef<HTMLDivElement>(null);
+  const { toField } = useKeyboard({
+    at, home, place, cards, isCovered, card: isInPlace ? card.key : null, fold,
+    leave: () => {
+      if (need) home.dismissNeed();
+      else if (ask) leaves(home, ask);
+      else if (hasSites) home.mcpViews.answers(false);
+    },
+  });
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
@@ -126,12 +147,15 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           </button>
           <div className="pills">{!at.isBlank && line}<PlanButton at={home} /><FlowButton at={home} place={place} /><AgentsButton at={home} place={place} /></div>
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
-            {need ? <NeedCard at={home} need={need} />
-            : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
-            : hasSites ? <SitesCard views={home.mcpViews} />
-            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
-          </Grow>
+          <div ref={cards} style={{ display: "contents" }}>
+            <Grow show={isQuiet || home.waitsLater.length > 0} className={`card ${isInPlace ? "whole" : ""}`}>
+              {card && !isInPlace ? <FoldedCard title={card.title} code={card.code} open={() => place.toCard()} />
+              : need ? <NeedCard at={home} need={need} />
+              : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} write={fold} />
+              : hasSites ? <SitesCard views={home.mcpViews} write={fold} />
+              : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
+            </Grow>
+          </div>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
@@ -153,7 +177,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           )}
           {!at.inside && !at.isBlank && <McpDock at={at} isAsking={isQuiet} />}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} isCovered={isRead || !!place.inspector} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} isCovered={isCovered} isAway={isInPlace} toField={toField} fold={fold} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} isReading={!offers && !hasAsked} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
@@ -289,6 +313,19 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
   const near = useMemo(() => ({ at, desk }), [at, desk]);
+  // A day begins with what the owner says on it, and the first one is only said when it is over. What comes before the
+  // loaded part can be of the same day.
+  const now = new Date().toISOString();
+  const days = new Map<number, string>();
+  let day: string | null = transcript.hasOlder ? null : now;
+  all.forEach((it, n) => {
+    const block = blockOf(it);
+    if (block?.kind !== "user" || !block.at) return;
+    if (day !== null && !Words.isSameDay(day, block.at)) days.set(n, Words.dayLine(block.at));
+    day = block.at;
+  });
+  // What was just sent has its line already, so that nothing moves when Servo has it.
+  const beginsDay = begins.length > 0 && day !== null && !Words.isSameDay(day, now);
   return (
     <PullsNear.Provider value={near}>
       <LinkCard />
@@ -318,12 +355,14 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
               />
             );
             return [
+              days.has(n) && <div key={`day${row.order}`} className="day" role="separator"><span>{days.get(n)}</span></div>,
               n === firstNew && <div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>,
               view,
               ...handoffs.filter((_, h) => handedAt[h] === n).map((one) => <HandoffCard key={one.id} it={one} at={at} />),
               n === began && <FirstPage key="first" at={at} />,
             ];
           })}
+          {beginsDay && <div className="day" role="separator"><span>Today</span></div>}
           {begins.map((it) => {
             const request = at.requestOf(it.id);
             return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} at={at} known={commands} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
@@ -388,9 +427,102 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
-  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean; isCovered: boolean;
+/** Since the last key, how long a card that comes waits behind the message that is being written, in milliseconds. */
+const WRITES = 4000;
+/** What takes letters itself. */
+const TAKES = "input,textarea,select,[contenteditable=true],.tscr,iframe,[role=application]";
+
+/**
+ * Who has the keyboard: the card that stands in the place of the message field, or the field. What the owner types after a click in the
+ * conversation goes there too. `leave` is what Escape does to the card.
+ */
+function useKeyboard(it: {
+  at: Conversation; home: Conversation; place: Place; cards: React.RefObject<HTMLDivElement | null>; isCovered: boolean; card: CardKey | null; fold: () => void; leave: () => void;
 }) {
+  const now = useRef(it);
+  now.current = it;
+  const { at, home, place, card } = it;
+  const toField = useRef<() => void>(null);
+  const toCard = () => now.current.cards.current?.querySelector<HTMLElement>(".ask")?.focus({ preventScroll: true });
+  // A card that is new can't be focused before it began to grow.
+  const toNewCard = () => requestAnimationFrame(() => isFree() && now.current.card !== null && !document.activeElement?.closest(".ask:not([inert] *)") && toCard());
+  const isFree = () => {
+    const { activeElement: on } = document;
+    return !on || on === document.body || !on.isConnected || (!!on.closest(".dock") && (!on.matches(TAKES) || !on.getClientRects().length || !!on.closest("[inert]")));
+  };
+  const was = useRef(card);
+  useEffect(() => {
+    const before = was.current;
+    was.current = card;
+    if (isNaming() || isInList() || now.current.isCovered || !isFree()) return;
+    if (card !== null) toNewCard();
+    else if (before !== null) toField.current?.();
+  }, [card]);
+  useEffect(() => {
+    if (card !== null && !isNaming() && !isInList()) requestAnimationFrame(() => !isInList() && toCard());
+  }, [at, place.fieldCalls]);
+  // The shortcut opens what is one line too. The card gives the keyboard to its first button.
+  const calls = useRef(place.cardCalls);
+  useEffect(() => {
+    if (calls.current === place.cardCalls) return;
+    calls.current = place.cardCalls;
+    home.folds(null);
+    if (!home.asks.length && home.waitsLater[0]) home.opensLater(home.waitsLater[0]);
+    // One that was there gives it to the button itself.
+    requestAnimationFrame(() => now.current.cards.current?.querySelector<HTMLElement>(".ask :is(button.ch, button.choice)")?.focus());
+  }, [place.cardCalls]);
+  // Something else than the keyboard wrote a message, which has to be seen.
+  const draft = useRef({ at, text: at.draft });
+  useEffect(() => {
+    const last = draft.current;
+    draft.current = { at, text: at.draft };
+    if (card !== null && last.at === at && at.draft && last.text !== at.draft) now.current.fold();
+  }, [at, at.draft]);
+  useEffect(() => {
+    let isBeside = false;
+    const press = (event: Event) => { isBeside = event.target instanceof Element && !!event.target.closest(".slot.panel"); };
+    const key = (event: KeyboardEvent) => {
+      const { card, cards, isCovered, leave } = now.current;
+      if (event.defaultPrevented || isCovered || document.querySelector("dialog[open],.veil,.pal")) return;
+      // Another handler can have closed what had the keyboard, which the key was for.
+      const on = event.target instanceof Element ? event.target : null;
+      const isOnCard = !!on && !!cards.current?.contains(on);
+      const isLoose = !on || on === document.body;
+      if (event.key === "Escape") {
+        if (card === null || event.isComposing || !(isOnCard || (isLoose && !isBeside))) return;
+        event.preventDefault();
+        // Words that were begun are not thrown away by the first press.
+        if (on?.matches("textarea,input") && (on as HTMLInputElement).value) return toCard();
+        return event.repeat ? undefined : leave();
+      }
+      if (event.metaKey || event.ctrlKey || event.key.length !== 1 || event.key === " " || on?.matches(TAKES)) return;
+      if (!isLoose && !on!.closest("main")) return;
+      if (isLoose && isBeside) return;
+      // The letter itself goes where the keyboard is by then.
+      if (card === null) toField.current?.();
+      else cards.current?.querySelector<HTMLElement>(".qcom")?.focus();
+    };
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  return { toField };
+}
+
+function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, toField, fold }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean; isCovered: boolean;
+  /** A card has its place. */
+  isAway: boolean;
+  /** Gives the keyboard to the field. */
+  toField: React.RefObject<(() => void) | null>;
+  fold: () => void;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const folds = useRef(fold);
+  folds.current = fold;
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
@@ -399,11 +531,10 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
   const dictation = useStore(desk.dictation);
-  const { press: dictate, isSaying } = useDictation(at, dictation, field, isCovered);
+  const { press: dictate, isSaying } = useDictation(at, dictation, field, isCovered || isAway);
   const home = at.inside?.of ?? at;
   const isBang = isShell(draft) && !at.inside;
-  const answers = home.answering;
-  const isEmpty = !draft.trim() ? !!answers || !at.marks.length : draft.trim() === "!";
+  const isEmpty = !draft.trim() ? !at.marks.length : draft.trim() === "!";
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty, offers });
@@ -432,7 +563,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
 
   useEffect(() => {
     // The second press of a double click may already have begun a new name.
-    if (!isNaming()) field.current?.focus();
+    if (!isNaming() && !isInList()) field.current?.focus();
   }, [at, place.fieldCalls]);
   // The terminal can have sent more meanwhile.
   useEffect(() => {
@@ -443,12 +574,19 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   }, [at]);
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
-    at.toField = () => field.current?.focus();
+    at.toField = () => {
+      // What comes next is for a message.
+      folds.current();
+      requestAnimationFrame(() => field.current?.focus());
+      field.current?.focus();
+    };
+    home.isWriting = () => dictation.isOn || (!!at.draft.trim() && performance.now() - typedAt.current < WRITES && !!own.current?.contains(document.activeElement));
     at.dictates = dictate;
     const stop = desk.host.drops((files) => at.attach(files), setOver);
     return () => {
       at.putsNames = null;
       at.toField = null;
+      home.isWriting = null;
       at.dictates = null;
       setOver(false);
       stop();
@@ -473,14 +611,25 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   useEffect(() => lamp.current?.kick(), [mode, isEmpty]);
   // The owner is asked something else than what they were saying.
   useEffect(() => {
-    if (isAsking) dictation.stop();
-  }, [isAsking]);
+    if (isAway) dictation.stop();
+  }, [isAway]);
+  useLayoutEffect(() => {
+    toField.current = () => field.current?.focus();
+    const eye = new ResizeObserver(() => {
+      const { offsetHeight: height, parentElement: dock } = own.current!;
+      if (height) dock!.style.setProperty("--fh", `${height}px`);
+    });
+    eye.observe(own.current!);
+    return () => eye.disconnect();
+  }, []);
+  // It was there from the start, or comes back from behind a card.
+  const wasAway = useRef(isAway);
+  if (isAway) wasAway.current = true;
 
   const hour = new Date();
   const hint =
     dictation.phase === "settles" ? "Finishing the last words"
     : dictation.isOn ? (dictation.isLoading ? "Loading the model, keep talking" : "Listening")
-    : answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
     : hasPlan ? "Ask about the plan"
     : at.isBlank && at.isChat ? Words.curious(pick)
@@ -491,23 +640,19 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
     // The last words can be read first.
     if (dictation.isOn) return dictation.stop();
     if (isEmpty) return;
-    if (answers) {
-      home.replyWith(answers, draft);
-      if (home !== at) at.write("");
-      return;
-    }
     at.send(way);
   };
   const isHeld = useCommandKey();
   /** What the message does while a turn runs, which the button shows by its color. */
-  const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
+  const way = !isWorking || isEmpty || isBang || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
   const help = keyed(
     stops ? withHint(at.inside ? "Stop this agent" : "Stop", "stop")
     : isBang ? "Run  ⏎"
-    : !isWorking || answers || at.inside ? "Send  ⏎"
+    : !isWorking || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎");
   return (
+    <div ref={own} className={`fplace ${wasAway.current && !isAway ? "back" : ""}`} hidden={isAway}>
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
       <span className="glass drophere" role="status" {...(isOver && at.takesFiles ? { "data-on": "" } : {})}>
@@ -550,8 +695,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
                 return true;
               }
               const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as -1 | 1 | undefined;
-              // An answer is not a prompt.
-              if (by && !answers && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
+              if (by && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
                 return field.current!.isOnEdge(by, at.isRecalled) && at.recalls(by);
               if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
               send(isCommand(event) ? otherWay(at.usualWay) : undefined);
@@ -567,6 +711,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
           </button>
         </div>
       </div>
+    </div>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type icons from "../design/ui.json";
 import { useBelow } from "./below";
 import { Icon, Ui } from "./icons";
 import { STATES as PULLS } from "../model/pulls";
+import { goesThrough } from "./menu-keys";
 import { useMenuKeys } from "./RowMenu";
 
 interface Pick {
@@ -133,11 +134,8 @@ export function ViewMenu({ desk, isOpen, button, close }: { desk: Desk; isOpen: 
       <div
         ref={side} className={`glass pop tl2 ${isOpen && now ? "on" : ""}`} role="group" aria-label={shown?.name} inert={!isOpen || !now}
         onKeyDown={(event) => {
-          const all = [...event.currentTarget.querySelectorAll("button")];
-          const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-          if (by) all[(all.indexOf(document.activeElement as HTMLButtonElement) + by + all.length) % all.length]?.focus();
-          else if (event.key === "ArrowLeft") keys.ref.current?.querySelector<HTMLElement>(`[data-sub="${open}"]`)?.focus();
-          else return;
+          if (goesThrough(event, [...event.currentTarget.querySelectorAll("button")]) || event.key !== "ArrowLeft") return;
+          keys.ref.current?.querySelector<HTMLElement>(`[data-sub="${open}"]`)?.focus();
           event.preventDefault();
           event.stopPropagation();
         }}
