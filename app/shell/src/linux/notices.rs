@@ -5,7 +5,7 @@ use crate::look::MAIN;
 use gtk::{gio, glib, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 use tauri::{AppHandle, Emitter, async_runtime::spawn_blocking};
@@ -43,6 +43,12 @@ struct Acted {
 
 /// Those that are shown: the service's number, and the page's name.
 static SHOWN: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+/// The page's names of those that are on their way to the service, which may have to be started first.
+static COMING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn coming() -> MutexGuard<'static, BTreeSet<String>> {
+    COMING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct Shown(MutexGuard<'static, Option<HashMap<u32, String>>>);
 
@@ -103,6 +109,7 @@ fn plain(text: &str, has_marks: bool) -> String {
 
 #[tauri::command]
 pub async fn notify(notice: Notice) -> Result<(), String> {
+    coming().insert(notice.id.clone());
     spawn_blocking(move || show(notice))
         .await
         .map_err(|error| error.to_string())?
@@ -136,6 +143,10 @@ fn show(notice: Notice) -> Result<(), String> {
     );
     // Held until the number is known, since an answer can come at once.
     let mut shown = Shown::all();
+    if !coming().remove(&notice.id) {
+        // It was withdrawn meanwhile.
+        return Ok(());
+    }
     let number = call("Notify", Some(&given.to_variant())).map_err(|error| error.to_string())?;
     let (number,) = number.get::<(u32,)>().ok_or("the answer has no number")?;
     shown.map().insert(number, notice.id);
@@ -145,6 +156,7 @@ fn show(notice: Notice) -> Result<(), String> {
 #[tauri::command]
 pub async fn withdraw(id: String) {
     let _ = spawn_blocking(move || {
+        coming().remove(&id);
         let number = Shown::all().number(&id);
         if let Some(number) = number {
             close(number);

@@ -99,6 +99,11 @@ impl Versions {
     }
 }
 
+/// Whether the servo that runs is the one in the package of the Linux app.
+pub(crate) fn is_of_the_app() -> bool {
+    Installed::read().is_ok_and(|it| it.by == By::Package)
+}
+
 /// Refuse what is not this command's to replace.
 fn refuse(by: &By, version: Option<Version>) -> Result<(), Fail> {
     match by {
@@ -111,7 +116,7 @@ fn refuse(by: &By, version: Option<Version>) -> Result<(), Fail> {
             ))
         }
         By::Package => Err(Fail::new(
-            "This servo is part of the Servo app, and is updated with it",
+            "This servo belongs to the Servo app, and is updated with it",
             format!(
                 "update both with: {}",
                 by.update_command(None).unwrap_or_default()
@@ -345,7 +350,7 @@ mod tests {
         assert_eq!(fail.code(), 2);
         assert!(fail.problem().ends_with("--locked --version 0.21.0"));
         let app = refuse(&By::Package, None).expect_err("the app's");
-        assert!(app.problem().contains("part of the Servo app"));
+        assert!(app.problem().contains("belongs to the Servo app"));
         assert_eq!(refuse(&By::Source, None).expect_err("a build").code(), 2);
     }
 }

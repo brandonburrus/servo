@@ -114,15 +114,27 @@ fn install() -> Result<bool, String> {
         Some(0) => Ok(true),
         // The owner closed the window that asks.
         Some(126) => Ok(false),
-        Some(127) => Err(by_hand()),
+        Some(127) => {
+            // It ends alike where nothing can ask, and where the password was wrong.
+            let is_refused = String::from_utf8_lossy(&said.stderr).contains("Not authorized");
+            Err(if is_refused {
+                "The password was not accepted".into()
+            } else {
+                by_hand()
+            })
+        }
         _ => Err(reason(&String::from_utf8_lossy(&said.stderr))),
     }
 }
 
-/// The updater says last why it stopped, after what `apt` said.
+/// The updater says last why it stopped, and `apt` says before that what was wrong.
 fn reason(said: &str) -> String {
     let last = said.lines().rev().find(|it| !it.trim().is_empty());
-    last.unwrap_or("The update was not installed").to_owned()
+    let last = last.unwrap_or("The update was not installed");
+    match said.lines().find_map(|it| it.strip_prefix("E: ")) {
+        Some(cause) => format!("{last}: {cause}"),
+        None => last.to_owned(),
+    }
 }
 
 static AGAIN: AtomicBool = AtomicBool::new(false);
@@ -197,8 +209,8 @@ mod tests {
     #[test]
     fn the_reason_is_the_last_that_was_said() {
         assert_eq!(
-            reason("E: busy\napt did not install it\n\n"),
-            "apt did not install it"
+            reason("E: busy\nE: more\napt did not install it\n\n"),
+            "apt did not install it: busy"
         );
         assert_eq!(reason(""), "The update was not installed");
     }

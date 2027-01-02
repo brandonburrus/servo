@@ -93,7 +93,7 @@ impl By {
         match self {
             Self::Release => "release",
             Self::Cargo { .. } => "cargo",
-            Self::Package => "package",
+            Self::Package => "app",
             Self::Source => "source",
         }
     }

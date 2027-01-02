@@ -159,7 +159,7 @@ can place such a view inside the window on Wayland has to be tried.
 - **It installs only this package, for this processor, and newer than the one that is there.** Nothing
   comes from the owner's side. A program that ran as the owner could otherwise swap the file or name
   another one, and become `root`.
-- **`servo` itself is never what runs as `root`** here, and refuses to be started that way. The
+- **`servo` itself is never what runs as `root`** here. The
   password is asked for each time, and only in a session at this computer.
 - **It keeps the rules of [`servo update`](distribution.md#servo-update)** for where a download may
   come from, with a limit of 200 MiB and 10 minutes.
@@ -212,7 +212,9 @@ the page sees Linux.
 | Notifications | Against a stand-in for the desktop's service: each event; `No` in time, too late, and for a question that is not a permission; a desktop without buttons; a title with marks, line breaks, and direction characters | CI |
 | Packages | Installed, used, and purged on Ubuntu 24.04 and 26.04. On 24.04 it is checked first that no program gets a sandbox without a rule | CI |
 | Packages | The same on Debian 13 and on ARM | By hand, before the first public release |
-| Updating | From the version before, and from a candidate to its release; a wrong checksum; an older version and another package in the release; the program started with an argument; `servo` started through `pkexec`; a refused password; no `pkexec`; sessions that work go on | CI |
+| Updating | The updater as `root` against a stand-in for the releases: from a candidate to its release; a wrong checksum; an older version and another package in the release; another site; an argument; variables that it must not read | CI |
+| Updating | `Install` and `Restart` in the real app, with a stand-in for `pkexec`; a closed window for the password | CI |
+| Updating | The real window for the password; a refused one; no `pkexec`; from one release to the next | By hand, before the first public release |
 | Real desktops | GNOME and KDE on Wayland and X11, an NVIDIA card, two screens with different scales, Chinese and Japanese input, a screen reader (Orca) | By hand, before the first public release |
 
 ## Decisions

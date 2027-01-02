@@ -35,7 +35,7 @@ allowed() {
 
 ask() {
   curl --disable --silent --show-error --user-agent servo --proto "=$PROTOCOL" --connect-timeout 30 "$@" ||
-    fail "GitHub could not be asked. Check the network connection, and try again"
+    fail "GitHub could not be asked. Behind a proxy, download the package from $REPOSITORY/releases"
 }
 
 # Download an address into a file that is no larger than a limit. Each redirect is looked at before it is followed.

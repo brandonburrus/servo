@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 
 LIMIT = 20
+# Where the button of the line for an update is: thousandths of the window's width, and points over its end.
+BUTTON = (701, 67)
 
 
 def until(what, holds, limit=LIMIT):
@@ -241,9 +243,48 @@ def with_a_session(app, home):
             one.kill()
 
 
+def updates(app, home):
+    """Install an update with the line in the window, and start the app again. Only `pkexec` is a stand-in."""
+    version = subprocess.run([Path(app).with_name("servo"), "--version"], capture_output=True, text=True).stdout.strip()
+    kept = Path(home, ".local/share/dev.getservo.app/update.json")
+    kept.write_text(json.dumps({"at": int(time.time()), "by": version, "found": "99.0.0"}))
+    kept.with_name("workspaces.json").write_text(json.dumps({"roots": [str(Path(home, "project"))], "sessions": [], "closed": []}))
+    stand_in, told = Path(home, "stand-in"), Path(home, "told")
+    stand_in.mkdir()
+    # The first time the owner closes the window that asks for the password.
+    (stand_in / "pkexec").write_text(f'#!/bin/sh\necho "$@" >> {told}\n[ "$(wc -l < {told})" -gt 1 ] || exit 126\n')
+    (stand_in / "pkexec").chmod(0o700)
+    env = {"PATH": f"{stand_in}:{os.environ['PATH']}", "SERVO_MODEL": "mock/scenario", "SERVO_BASE_URL": "http://127.0.0.1:1/v1",
+           "SERVO_API_KEY_ENV": "MOCK_API_KEY", "MOCK_API_KEY": "scenario-key", "SERVO_MODELS_DEV_URL": ""}
+    one = subprocess.Popen([app, str(Path(home, "project"))], env={**os.environ, **env})
+
+    def clicks(holds):
+        """Click where the line's button is, over the tip of a new session, until that has done something."""
+        def once():
+            if in_front() == "Servo":
+                where = xdotool("getactivewindow", "getwindowgeometry", "--shell").split()
+                x, y, width, height = (int(it.split("=")[1]) for it in where[1:5])
+                xdotool("mousemove", str(x + BUTTON[0] * width // 1000), str(y + height - BUTTON[1]), "click", "1")
+            time.sleep(0.7)
+            return holds()
+        return once
+
+    try:
+        before = until("it has its `servo rpc`", lambda: named(one.pid, "rpc"))
+        until("the line installs the update", clicks(lambda: told.exists() and len(told.read_text().splitlines()) >= 2))
+        assert set(told.read_text().splitlines()) == {"--disable-internal-agent /usr/lib/servo-agent-app/update"}
+        # The same process is the new version's now.
+        after = until("the app starts again", clicks(lambda: set(named(one.pid, "rpc")) - set(before)))
+        assert one.poll() is None and after
+        until("its window is there", lambda: in_front() == "Servo")
+        print("the line in the window installs an update, and starts the app again")
+    finally:
+        one.kill()
+
+
 def ends(servo, env):
     """End the sessions that the app left at work, which go on without it."""
-    listed = subprocess.run([servo, "session", "ls", "--json"], env=env, capture_output=True, text=True).stdout
+    listed = subprocess.run([servo, "session", "ls", "--all", "--json"], env=env, capture_output=True, text=True).stdout
     for line in listed.splitlines():
         subprocess.run([servo, "session", "stop", json.loads(line)["id"]], env=env, capture_output=True)
 
@@ -256,6 +297,8 @@ def main():
         try:
             until("there is a window manager", lambda: xdotool("get_desktop"))
             on_screen(app, os.environ["HOME"])
+            if Path("/usr/lib/servo-agent-app/update").exists():
+                updates(app, os.environ["HOME"])
             with_a_session(app, os.environ["HOME"])
         finally:
             wm.kill()
