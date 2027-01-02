@@ -2,32 +2,56 @@ import type { List, ListItem, Nodes, Paragraph, PhrasingContent, RootContent, Ta
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Colored, colored, inked } from "../model/colors";
 import { isClosed } from "../model/diagram";
+import { apart as foldersOf } from "../model/files";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { type PullLink, apart, joined, pullOf, spansOf } from "../model/pull-links";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
+import { LINES_MOST, type Sort, askedFor, colorOf, commitAt, csvOf, fenceOf, isLong, nextSort, orderOf, piecesOf, placeIn, tableSource } from "../model/spoken";
 import { capital, language } from "../model/words";
 import { Diagram } from "./Diagram";
-import { Icon } from "./icons";
+import { FileIcon } from "./FileIcon";
+import { Icon, Ui } from "./icons";
 import { Beside } from "./PickedBar";
 import { PullBox, PullRef, PullsNear } from "./PullLinks";
-import { useCopy } from "./Parts";
+import { useCopy, useSought } from "./Parts";
+import { MenuItem, useMenuKeys } from "./RowMenu";
+import { SpokenRef, Twins, opens, useSpoken } from "./SpokenLinks";
 
 /** Where the parts that just came begin in the source, for text that is still written. */
 const Fresh = createContext<number[]>([]);
 export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
+const NO_TWINS: ReadonlyMap<string, string> = new Map();
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
 const InLink = createContext(false);
 /** What a link inside of what is shown does, such as one to another part of a plan. */
 export const Inward = createContext<(link: string) => (() => void) | null>(() => null);
 /** Whether a fence can still be open: that of the last part of a text that is still written. */
 const Unended = createContext(false);
+/** The text that the parts are read from. */
+const Source = createContext<{ readonly current: string }>({ current: "" });
 /** Where the pictures of a file of the project come from. A reply has none. */
 export const Pictures = createContext<{ isLight: boolean; of: (link: string) => Promise<string | null> } | null>(null);
 /** A part fades in for 250 ms. After that it is text like the rest. */
 const FADE = 400;
+
+/** Files with one name in what is said, by their paths, with as much of their folders as tells them apart. */
+function twinsIn(root: Nodes): ReadonlyMap<string, string> {
+  const paths = new Set<string>();
+  const see = (it: Nodes) => {
+    if (it.type === "inlineCode") {
+      const name = askedFor(it.value);
+      if (name) paths.add(name);
+    } else if (it.type === "text") for (const { name } of piecesOf(it.value)) name && paths.add(name);
+    else if ("children" in it) it.children.forEach(see);
+  };
+  see(root);
+  const all = [...paths];
+  const folders = foldersOf(all);
+  return new Map(all.flatMap((it, n) => (folders[n] && it.includes("/") ? [[it, folders[n]!]] : [])));
+}
 
 /** Markdown as elements. The tags that GitHub knows become elements too, and other HTML shows as the text that it is. */
 export const Rich = memo(function Rich({ text: all, isLive = false, order }: { text: string; isLive?: boolean; order?: number }) {
@@ -36,12 +60,15 @@ export const Rich = memo(function Rich({ text: all, isLive = false, order }: { t
   const [growing] = useState(() => new Growing());
   // Even lines would move words that are read already. What came that way stays as it is.
   const [hasGrown] = useState(isLive);
-  const { root, names, said } = useMemo(() => {
+  const source = useRef(text);
+  source.current = text;
+  const isNear = useContext(PullsNear) !== null;
+  const { root, names, said, twins } = useMemo(() => {
     const root = growing.read(text);
     const names = { ...namedIn(root), id };
     // A name that comes later changes what was said before it.
-    return { root, names, said: [...names.links.keys(), ...names.notes.map((it) => it.identifier)].join() };
-  }, [text, id]);
+    return { root, names, said: [...names.links.keys(), ...names.notes.map((it) => it.identifier)].join(), twins: isNear ? twinsIn(root) : NO_TWINS };
+  }, [text, id, isNear]);
   const came = useRef<{ from: number; at: number }[]>([]);
   const length = useRef(isLive ? 0 : text.length);
   if (isLive && text.length > length.current) {
@@ -51,7 +78,7 @@ export const Rich = memo(function Rich({ text: all, isLive = false, order }: { t
   length.current = text.length;
   const fresh = came.current.map((it) => it.from);
   return (
-    <Names.Provider value={names}><div className={hasGrown ? "md grown" : "md"} data-b={order}>
+    <Source.Provider value={source}><Twins.Provider value={twins}><Names.Provider value={names}><div className={hasGrown ? "md grown" : "md"} data-b={order}>
       {root.children.map((it, at) => {
         const end = it.position?.end.offset ?? 0;
         const isFresh = fresh.length > 0 && end > fresh[0]!;
@@ -64,7 +91,7 @@ export const Rich = memo(function Rich({ text: all, isLive = false, order }: { t
         );
       })}
       {names.notes.length > 0 && <Notes />}
-    </div></Names.Provider>
+    </div></Names.Provider></Twins.Provider></Source.Provider>
   );
 });
 
@@ -244,7 +271,7 @@ const Block = memo(
         const { start, end } = it.position ?? {};
         // A fence has a line of its own before the code.
         const isFenced = !!start && end!.line - start.line > it.value.split("\n").length - 1;
-        return <Code code={it.value} name={it.lang} first={start && start.line + (isFenced ? 1 : 0)} />;
+        return <Code code={it.value} {...fenceOf(it)} first={start && start.line + (isFenced ? 1 : 0)} />;
       }
       case "thematicBreak":
         return <hr style={{ width: "100%", height: 1, border: 0, marginBottom: 0, background: "var(--hair)" }} />;
@@ -346,54 +373,150 @@ function Items({ list }: { list: List }) {
   );
 }
 
+/** A table. In a conversation, a press on a title sorts by it, and the whole can be copied. */
 function Grid({ table }: { table: Table }) {
   const [head, ...rows] = table.children;
+  const isNear = useContext(PullsNear) !== null;
+  const source = useContext(Source);
+  const [sort, setSort] = useState<Sort>(null);
   const side = (at: number) => {
     const it = table.align?.[at];
     return it === "right" || it === "center" ? it : undefined;
   };
-  return (
+  const order = useMemo(
+    () => (sort ? orderOf(rows.map((it) => (it.children[sort.column] ? plain(it.children[sort.column]!) : "")), sort.isDown) : rows.map((_, n) => n)),
+    [table, sort],
+  );
+  const canSort = isNear && rows.length > 1;
+  const drawn = (
     <div className="tb">
       <table>
         <thead>
-          <tr {...(head ? written(head) : {})}>{head?.children.map((it, at) => <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>)}</tr>
+          <tr {...(head ? written(head) : {})}>{head?.children.map((it, at) => {
+            const isOn = sort?.column === at;
+            if (!canSort) return <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>;
+            const title = plain(it);
+            return (
+              <th key={at} scope="col" className={side(at)} aria-sort={isOn ? (sort.isDown ? "descending" : "ascending") : undefined}>
+                <button type="button" className={`gst ${isOn ? "on" : ""}`} title={title ? `Sort by ${spelled(title)}` : "Sort"} onClick={() => setSort(nextSort(sort, at))}>
+                  <InLink.Provider value><span><Spans of={it.children} /></span></InLink.Provider>
+                  <Ui of={isOn && sort.isDown ? "chevron-down" : "chevron-up"} size={12} />
+                </button>
+              </th>
+            );
+          })}</tr>
         </thead>
         <tbody>
-          {rows.map((row, y) => (
-            <tr key={y} {...written(row)}>{row.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
+          {order.map((y) => (
+            <tr key={y} {...written(rows[y]!)}>{rows[y]!.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+  if (!isNear || !head) return drawn;
+  return (
+    <div className="tbw">
+      {drawn}
+      <CopyTable markdown={() => tableSource(table, order, source.current)} csv={() => csvOf([head, ...order.map((y) => rows[y]!)].map((row) => row.children.map(plain)))} />
+    </div>
+  );
+}
+
+/** The button on the edge of a table, and the two forms that it copies. */
+function CopyTable({ markdown, csv }: { markdown: () => string; csv: () => string }) {
+  const [isOpen, setOpen] = useState(false);
+  const [isDone, copyMarkdown] = useCopy(markdown);
+  const [isCsvDone, copyCsv] = useCopy(csv);
+  const keys = useMenuKeys<HTMLDivElement>(isOpen);
+  const pick = (copy: () => void) => () => {
+    setOpen(false);
+    copy();
+  };
+  const hasCopied = isDone || isCsvDone;
+  return (
+    <div className={`tbc ${isOpen || hasCopied ? "on" : ""}`} onKeyDown={(event) => {
+      if (event.key !== "Escape" || !isOpen) return;
+      event.stopPropagation();
+      setOpen(false);
+    }}>
+      {isOpen && <button type="button" className="veil" aria-label="Close" onClick={() => setOpen(false)} />}
+      <button type="button" className={`ib sm ${isOpen || hasCopied ? "on" : ""}`} aria-label="Copy this table" title="Copy this table" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        <Icon of={hasCopied ? "CHECK" : "COPY"} />
+      </button>
+      <div {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="menu" aria-label="Copy this table" inert={!isOpen}>
+        <MenuItem name="Copy as Markdown" icon="file" pick={pick(copyMarkdown)} />
+        <MenuItem name="Copy as CSV" icon="table" pick={pick(copyCsv)} />
+      </div>
     </div>
   );
 }
 
 /** A line that says the same is not drawn again while more code comes. */
 const CodeLine = memo(
-  ({ line, number }: { line: Colored[]; number?: number }) => (
-    <div {...(number ? { "data-l": `${number}-${number}` } : {})} style={{ minHeight: 20 }}>
+  ({ line, number, isOut }: { line: Colored[]; number?: number; isOut: boolean }) => (
+    <div hidden={isOut} {...(number ? { "data-l": `${number}-${number}` } : {})} style={{ minHeight: 20 }}>
       {line.map((it, n) => <span key={n} style={inked(it.color)}>{it.text}</span>)}
     </div>
   ),
-  (one, other) => one.number === other.number && one.line.length === other.line.length
+  (one, other) => one.number === other.number && one.isOut === other.isOut && one.line.length === other.line.length
     && one.line.every((it, at) => it.text === other.line[at]!.text && it.color === other.line[at]!.color),
 );
 
-export function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
+/** A block of code. In a conversation, a long one shows its first lines until it is opened. */
+export function Code({ code, language: name, file = null, first }: { code: string; language: string | null; file?: string | null; first?: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
   const isOpen = useContext(Unended);
+  const isNear = useContext(PullsNear) !== null;
+  const [isWhole, setWhole] = useState(false);
+  const isMermaid = name?.toLowerCase() === "mermaid";
+  const [isSought, setSought] = useState(false);
+  const canFold = isNear && !isMermaid && isLong(lines.length, isOpen);
+  const isFolded = canFold && !isWhole && !isSought;
+  const own = useRef<HTMLFieldSetElement>(null);
+  useSought(own, setSought);
+  // A search counts the words of the lines that are folded away too.
   const written = lines.map((line, at) => (
-    <CodeLine key={at} line={line} {...(first ? { number: first + at } : {})} />
+    <CodeLine key={at} line={line} isOut={isFolded && at >= LINES_MOST} {...(first ? { number: first + at } : {})} />
   ));
-  if (name?.toLowerCase() === "mermaid") return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
+  if (isMermaid) return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
+  const more = lines.length - LINES_MOST;
   return (
-    <fieldset className="cb">
-      {name && <legend>{language(name)}</legend>}
-      <button type="button" className={`ib sm cbc ${isDone ? "on" : ""}`} aria-label="Copy the code" title="Copy the code" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
-      <pre>{written}</pre>
+    <fieldset className={`cb ${isFolded ? "cut1" : ""}`} ref={own} data-seek={canFold || undefined}>
+      {(file || name) && <legend>{file ? <FileTitle file={file} /> : language(name!)}</legend>}
+      {/* The corner of a box with a name on its edge is not at one height in every browser, so the button has a box of its own to stand in. */}
+      <div className="cbb">
+        <button type="button" className={`ib sm cbc ${isDone ? "on" : ""}`} aria-label="Copy the code" title="Copy the code" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
+        <pre>{written}</pre>
+      </div>
+      {canFold && (
+        <button type="button" className="cbm" aria-expanded={!isFolded} onClick={() => (setWhole(isFolded), setSought(false))}>
+          <Ui of={isFolded ? "chevron-down" : "chevron-up"} size={14} />{!isFolded ? "Show less" : `Show ${more.toLocaleString()} more line${more === 1 ? "" : "s"}`}
+        </button>
+      )}
     </fieldset>
   );
+}
+
+/** The file that code is of, over it. It opens when it is one of the project. */
+function FileTitle({ file }: { file: string }) {
+  const near = useContext(PullsNear);
+  const { path, lines } = placeIn(file);
+  const it = useSpoken(near ? askedFor(file) : null)?.thing;
+  const drawn = <><FileIcon path={path} size={14} /><span className="cut">{spelled(file)}</span></>;
+  if (!near || it?.is !== "file") return <span className="cbf">{drawn}</span>;
+  return <button type="button" className="cbf" title="Open this file" onClick={() => opens(near.at, it.path, lines)}>{drawn}</button>;
+}
+
+/** Code among words: a name that leads somewhere, a color with what it looks like, or only code. */
+function Inline({ value }: { value: string }) {
+  const isNear = useContext(PullsNear) !== null;
+  const isInside = useContext(InLink);
+  const color = colorOf(value);
+  const code = <span className="c">{color && <i className="swc" style={{ "--is": color } as React.CSSProperties} />}{spelled(value)}</span>;
+  const name = isNear && !isInside && !color ? askedFor(value) : null;
+  return name ? <SpokenRef text={value} name={name}>{code}</SpokenRef> : code;
 }
 
 /** One line of Markdown among other words. What would be a list or a title is only its words. */
@@ -423,11 +546,11 @@ function Span({ it }: { it: PhrasingContent }): ReactNode {
   const pull = near && !isInside ? pullOf(it) : null;
   if (pull) return <PullRef link={pull} />;
   switch (it.type) {
-    case "text": return <Text value={spelled(it.value)} at={it.position?.start.offset ?? 0} />;
+    case "text": return <Text value={it.value} at={it.position?.start.offset ?? 0} />;
     case "strong": return <span className="b"><Spans of={it.children} /></span>;
     case "emphasis": return <span className="i"><Spans of={it.children} /></span>;
     case "delete": return <span className="s"><Spans of={it.children} /></span>;
-    case "inlineCode": return <span className="c">{spelled(it.value)}</span>;
+    case "inlineCode": return <Inline value={it.value} />;
     case "break": return <br />;
     case "link": return <Link to={it.url} text={plain(it)}><Spans of={it.children} /></Link>;
     case "linkReference": {
@@ -449,15 +572,24 @@ function Span({ it }: { it: PhrasingContent }): ReactNode {
   }
 }
 
+/** The path in a link, where a space is written as `%20`. */
+function decoded(link: string): string {
+  try {
+    return decodeURIComponent(link);
+  } catch {
+    return link;
+  }
+}
+
 /** A link that a click may open. Otherwise it is only its words, as is one inside another. */
 export function Link({ to, text, children }: { to: string; text: string; children: ReactNode }) {
   const openLink = useContext(OpenLink);
   const isInside = useContext(InLink);
   const url = destination(to);
   const inward = useContext(Inward)(to);
+  const isNear = useContext(PullsNear) !== null;
   if (inward && !isInside) return <InLink.Provider value><button type="button" className="a" onClick={inward}>{children}</button></InLink.Provider>;
-  if (!url || isInside) return children;
-  return (
+  const outward = (url: string) => (
     <InLink.Provider value>
       <a
         className="a" href={url} title={text === to ? undefined : spelled(url)} rel="noreferrer"
@@ -470,6 +602,14 @@ export function Link({ to, text, children }: { to: string; text: string; childre
       </a>
     </InLink.Provider>
   );
+  if (isInside) return children;
+  const commit = url && isNear && text === to ? commitAt(url) : null;
+  const near = commit ? commit.sha : isNear && !url && !to.startsWith("#") ? askedFor(decoded(to)) : null;
+  if (near) {
+    const words = commit ? undefined : <InLink.Provider value>{children}</InLink.Provider>;
+    return <SpokenRef text={commit ? near : decoded(to)} name={near} words={words}>{url ? outward(url) : children}</SpokenRef>;
+  }
+  return url ? outward(url) : children;
 }
 
 /** A picture of the project. One from elsewhere is a link, since loading it would tell its server that somebody reads this. */
@@ -543,7 +683,7 @@ function Element({ tag }: { tag: Tag }): ReactNode {
       const level = Number(name[1]);
       return <div role="heading" aria-level={level} className={`hx h${Math.min(level, 4)}`} style={style}><Mixed of={children} /></div>;
     }
-    case "pre": return <Code code={plain(tag as Nodes).replace(/^\n/, "")} name={null} />;
+    case "pre": return <Code code={plain(tag as Nodes).replace(/^\n/, "")} language={null} />;
     case "blockquote": return <div className="qt"><Blocks of={paragraphs(children)} /></div>;
     case "table": {
       // Rows may stand in the table itself, and the page needs a body around them.
@@ -585,15 +725,31 @@ function Element({ tag }: { tag: Tag }): ReactNode {
 const Parts = ({ of }: { of: Tag["children"] }) =>
   of.map((it, at) => (it.type === "tag" ? <Element key={at} tag={it} /> : <Block key={at} it={it as RootContent} source={plain(it as Nodes)} at={at} />));
 
-/** Text whose newest parts fade in, each from where it began. */
+/** Words, and the files and commits that they name. */
 function Text({ value, at }: { value: string; at: number }) {
+  const isNear = useContext(PullsNear) !== null;
+  const isInside = useContext(InLink);
+  const isComing = useContext(Fresh).length > 0;
+  const pieces = useMemo(() => (isNear && !isInside ? piecesOf(value) : null), [value, isNear, isInside]);
+  if (!pieces?.some((it) => it.name)) return <Fading value={value} at={at} />;
+  let from = at;
+  return pieces.map(({ text, name }, n) => {
+    const own = <Fading value={text} at={from} />;
+    from += text.length;
+    // The last one can still go on.
+    return <Fragment key={n}>{name && !(isComing && n === pieces.length - 1) ? <SpokenRef text={text} name={name}>{own}</SpokenRef> : own}</Fragment>;
+  });
+}
+
+/** Text whose newest parts fade in, each from where it began. */
+function Fading({ value, at }: { value: string; at: number }) {
   const fresh = useContext(Fresh).filter((it) => it < at + value.length);
-  if (!fresh.length) return value;
+  if (!fresh.length) return spelled(value);
   const cuts = [...new Set(fresh.map((it) => Math.max(it - at, 0)))];
   return (
     <>
-      {value.slice(0, cuts[0])}
-      {cuts.map((from, n) => <Fragment key={at + from}><span className="fd">{value.slice(from, cuts[n + 1])}</span></Fragment>)}
+      {spelled(value.slice(0, cuts[0]))}
+      {cuts.map((from, n) => <Fragment key={at + from}><span className="fd">{spelled(value.slice(from, cuts[n + 1]))}</span></Fragment>)}
     </>
   );
 }

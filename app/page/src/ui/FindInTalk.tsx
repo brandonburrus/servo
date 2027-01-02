@@ -40,12 +40,12 @@ export function FindInTalk({ at, box, read, rows }: {
     };
   }, [now?.order]);
 
-  /** The diagram whose text is shown because the search is in it. */
-  const diagram = useRef<Element | null>(null);
+  /** The diagram whose text is shown, or the long code that is open, because the search is in it. */
+  const sought = useRef<Element | null>(null);
   const seek = (it: Element | null) => {
-    if (diagram.current === it) return;
-    diagram.current?.dispatchEvent(new CustomEvent("sought", { detail: false }));
-    diagram.current = it;
+    if (sought.current === it) return;
+    sought.current?.dispatchEvent(new CustomEvent("sought", { detail: false }));
+    sought.current = it;
     it?.dispatchEvent(new CustomEvent("sought", { detail: true }));
   };
 
@@ -78,7 +78,7 @@ export function FindInTalk({ at, box, read, rows }: {
       const range = ranges[Math.min(now.nth, ranges.length - 1)];
       if (range && at.transcript.isPeeked(now.order)) {
         seen.current = spot;
-        seek(range.startContainer.parentElement?.closest("[data-dia]") ?? null);
+        seek(range.startContainer.parentElement?.closest("[data-seek]") ?? null);
         const show = () => {
           reveal(range, box.current!);
           read.current?.see(range);

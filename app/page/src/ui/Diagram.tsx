@@ -3,7 +3,7 @@ import { diagrams } from "../model/diagram";
 import type { Drawing, Shape } from "../model/drawing";
 import { Dialog } from "./Dialog";
 import { Icon, Line } from "./icons";
-import { useCopy } from "./Parts";
+import { useCopy, useSought } from "./Parts";
 
 const GROW = "M9.5 2.500H13.500V6.500M13.500 2.500 9 7M6.500 13.500H2.500V9.500M2.500 13.500 7 9";
 
@@ -95,12 +95,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   const shows = !!picture && !isSource && !isSought;
 
   // A search goes to a word of the text, which is shown for as long as it is there.
-  useEffect(() => {
-    const it = own.current!;
-    const seek = (event: Event) => setSought((event as CustomEvent<boolean>).detail);
-    it.addEventListener("sought", seek);
-    return () => it.removeEventListener("sought", seek);
-  }, []);
+  useSought(own, setSought);
   useLayoutEffect(() => {
     const it = place.current;
     if (!it || !drawing) return;
@@ -115,7 +110,7 @@ export function Diagram({ code, isOpen, children }: { code: string; isOpen: bool
   }, [drawing, shows]);
 
   return (
-    <fieldset className="cb" ref={own} data-dia={shows ? "drawn" : "text"}>
+    <fieldset className="cb" ref={own} data-seek data-dia={shows ? "drawn" : "text"}>
       <legend>Diagram</legend>
       <div className="cbh">
         {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
