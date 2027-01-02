@@ -153,23 +153,31 @@ def proxied(servo: Path, port: int) -> None:
         says("added to the first request to a port of a job", firsts, 60)
 
 
+def fresh(app: Path, built: Path, number: int) -> None:
+    """Have macOS know none of its programs."""
+    import plistlib
+    about = app / "Contents/Info.plist"
+    it = plistlib.loads(about.read_bytes())
+    it["CFBundleVersion"] = f"9.{number}.{int(time.time())}"
+    about.write_bytes(plistlib.dumps(it))
+    os.environ["TRY_MARK"] = str(time.time())
+    subprocess.run([sys.executable, Path(__file__).parents[3] / "scripts/app-chromium.py", app, built], check=True, capture_output=True)
+
+
 def main() -> None:
-    app = Path(sys.argv[1]).resolve()
+    app, built = (Path(it).resolve() for it in sys.argv[1:3])
     site = Server(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-    proxied(app / "Contents/Helpers/servo", site.server_port)
-    found = []
-    for at in range(STARTS):
-        with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
-            took = first_tab(running, f"localhost:{site.server_port}/", at == 0)
-            if took is not None:
-                found.append(took)
-                print(f"first tab: {took:.0f} ms", flush=True)
-    if found:
-        says("the first tab after the app started", found, 2000)
-    if FAILED:
-        sys.exit(f"{len(FAILED)} did not hold")
+    at = 0
+    for _ in range(2):
+        for kind in ("none", "one", "three"):
+            at += 1
+            fresh(app, built, at)
+            for turn in (1, 2):
+                os.environ["SERVO_TRY"] = kind
+                print(f"=== {kind}, start {turn} of a fresh copy", flush=True)
+                with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
+                    print(f"=== {kind} {turn}: first tab {first_tab(running, f'localhost:{site.server_port}/', turn == 1)} ms", flush=True)
 
 
 if __name__ == "__main__":

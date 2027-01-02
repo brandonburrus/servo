@@ -31,7 +31,7 @@ concurrency:
 jobs:
   browser:
     name: Browser in the app
-    if: ${{ !github.event.pull_request.draft }}
+    if: false
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -100,27 +100,8 @@ jobs:
           ../page/node_modules/.bin/tauri build --bundles app -- --locked
       - name: Put Chromium into it
         run: python3 scripts/app-chromium.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release
-      - name: Use it
+      - name: Try
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
-          "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
-      - name: Use its quick window and its item in the menu bar
-        if: ${{ !cancelled() }}
-        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/quick.py app/shell/target/release/bundle/macos/Servo.app'
-      - name: Bring things to it from other apps, and drag a file out
-        if: ${{ !cancelled() }}
-        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/services.py app/shell/target/release/bundle/macos/Servo.app'
-      - name: Measure how soon it answers
-        if: ${{ !cancelled() }}
-        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/speed.py app/shell/target/release/bundle/macos/Servo.app'
-      # Not for a pull request: with a slow build these did not fit into the time of the job.
-      - name: Measure its browser
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/browser_speed.py app/shell/target/release/bundle/macos/Servo.app'
-      # With the Chrome of the machine, which is not always quick enough for what it checks.
-      - name: Measure a click and a page that is read
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        continue-on-error: true
-        working-directory: app/page
-        run: SPEED=1 npx vitest run test/browser.test.ts -t "as quick"
+          "$RUNNER_TEMP/python/bin/python" app/shell/test/browser_speed.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release

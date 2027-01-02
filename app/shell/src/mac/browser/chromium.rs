@@ -116,6 +116,13 @@ wrap_app! {
     }
 }
 
+thread_local! { static TRY: Cell<Option<std::time::Instant>> = const { Cell::new(None) }; }
+fn lap(what: &str) {
+    let at = TRY.get().get_or_insert_with(std::time::Instant::now).to_owned();
+    TRY.set(Some(at));
+    eprintln!("TRY {what} {} ms", at.elapsed().as_millis());
+}
+
 /// Load Chromium and start it. A second call only changes who hears of it.
 pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), String> {
     HEARD.set(Some(heard));
@@ -134,12 +141,14 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
     if !framework.is_dir() {
         return Err("This build of the app has no browser".into());
     }
+    lap("start");
     std::fs::create_dir_all(data).map_err(|error| error.to_string())?;
     downloads::start(data)?;
     let loader = cef::library_loader::LibraryLoader::new(&exe, false);
     if !loader.load() {
         return Err("The browser could not be loaded".into());
     }
+    lap("loaded");
     // Dropping it takes Chromium out of the process while things of it are still in use.
     std::mem::forget(loader);
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
@@ -171,6 +180,7 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
     if !is_up {
         return Err("The browser could not be started".into());
     }
+    lap("initialized");
     IS_RUNNING.set(true);
     DATA.set(data.to_owned());
     if let Some(all) = cef::preference_manager_get_global() {
@@ -204,6 +214,7 @@ wrap_request_context_handler! {
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
             let Some(context) = context else { return none_for(&self.name) };
+            lap("profile");
             prefer(context, quiet::of_profile());
             let waiting = WAITING.with_borrow_mut(|all| all.remove(&self.name));
             for (open, parent) in waiting.unwrap_or_default() {
@@ -301,6 +312,7 @@ fn make(open: &Open, parent: usize, context: &mut RequestContext) {
         browser,
     };
     TABS.with_borrow_mut(|all| all.insert(open.tab.clone(), tab));
+    lap("view");
     super::place(view, open.place);
     tell(Told::Opened {
         tab: open.tab.clone(),

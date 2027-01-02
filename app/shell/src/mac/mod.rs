@@ -47,6 +47,7 @@ pub fn after_window(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         eprintln!("There is no item in the menu bar: {error}");
     }
     brought::set_up(app);
+    browser::warms();
     Ok(())
 }
 
