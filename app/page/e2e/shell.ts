@@ -124,6 +124,7 @@ function noPages() {
   };
   Object.assign(window, {
     chromium: {
+      nears: () => {},
       start: async (_: object, hears: typeof heard) => void (heard = hears),
       open: async ({ tab }: { tab: string }) => {
         heard({ opened: { tab } });
@@ -405,7 +406,7 @@ export class Shell {
       // The panel is a window of its own, which the main one has open too.
       case "quick_open": return (this.windows.at(-1) ?? this).emit("opens", "quick");
       case "quick_key": return this.takes(args.key);
-      case "quick_records": return;
+      case "quick_records": case "browser_nears": return;
       // It goes to the main window, as a choice of the menu does.
       case "write_message": return this.windows[0]!.emit("picked", `write ${args.text}`);
       // The page is drawn, so the window can show itself.

@@ -2744,7 +2744,7 @@ impl Plugin for CorePlugin {
             }));
         }
         if described.is_none() {
-            registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
+            registry.command(std::sync::Arc::new(crate::image_command::ImageCommand));
         }
         if described.is_none_or(servo_agent_plugin_sdk::protocol::rpc::DescribedAgent::has_to_wait)
         {

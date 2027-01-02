@@ -77,7 +77,7 @@ wake <id>
 
 ## Naming a session
 
-The owner types `&` in the prompt field, and a list titled `Sessions` opens. Letters filter by title or ID. The last row, `Look in all projects`, widens it.
+The owner types `&` in the prompt field, and a list titled `Sessions` opens. Letters filter by title or ID. The last row, `Look in all projects`, widens it. The [app](mac-app.md#the-conversation) shows some of other projects at once.
 
 - **A pick writes `&"Rate limiter"`.** When two sessions have the title, or it holds a quote, the pick writes `&01K3TA`.
 - **The message goes to the session it is typed in**, with a note that tells its model which session is meant and what it can do. Servo sends nothing by itself ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)).

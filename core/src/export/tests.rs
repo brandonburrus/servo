@@ -206,6 +206,26 @@ fn what_did_not_go_to_its_end_says_so() {
 }
 
 #[test]
+fn pictures_that_were_shown_are_named_with_what_they_show() {
+    let picture = |name: &str, caption: serde_json::Value| {
+        json!({"media_type": "image/png", "blob": "sha256:ab", "name": name,
+            "caption": caption, "width": 2, "height": 1})
+    };
+    let page = Stored::new(&[
+        prompt("Show me"),
+        json!({"type": "pictures.shown", "call_id": "call_1", "compare": false, "pictures": [
+            picture("before.png", json!("Cut off")),
+            picture("after.png", serde_json::Value::Null),
+        ]}),
+    ])
+    .page();
+    assert!(
+        page.contains("*Showed `before.png` (Cut off), `after.png`*\n"),
+        "{page}"
+    );
+}
+
+#[test]
 fn what_came_with_a_message_is_named_and_not_written_out() {
     let mentioned = format!(
         "Look at @a.rs\n\n{}",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type * as Servo from "servo-protocol";
 import type { Conversation } from "../model/conversation";
@@ -17,7 +17,7 @@ export function AttachedRow({ at }: { at: Conversation }) {
   const { marks } = at;
   return (
     <Grow show={all.length + marks.length > 0}>
-      <ul aria-label="Attached" style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "3px 3px 9px", margin: 0, listStyle: "none" }}>
+      <ul aria-label="Attached" className="atts" style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: 0, listStyle: "none" }}>
         {marks.map((it, n) => (
           <li key={`#${it.tag}`} className="att in" title={spelled(it.name)}>
             <span className="wnum">{n + 1}</span>
@@ -81,7 +81,7 @@ export function Shots({ files, name, pictures }: { files: Servo.AttachedFile[]; 
 }
 
 /** Where the page finds each of `files`, once it was read. */
-function useUrls(files: Servo.AttachedFile[], pictures: Pictures) {
+export function useUrls(files: { blob: string; media_type: string }[], pictures: Pictures) {
   const [urls, setUrls] = useState(() => files.map((it) => pictures.now(it.blob)));
   const which = files.map((it) => it.blob).join();
   useEffect(() => {
@@ -94,8 +94,10 @@ function useUrls(files: Servo.AttachedFile[], pictures: Pictures) {
   return urls;
 }
 
-/** One picture. `of` says which of several it is. */
-function Large({ name, url, close, of }: { name: string; url: string; close: () => void; of?: { n: number; all: number; show: (n: number) => void } }) {
+/** One picture, or what stands in its place. `of` says which of several it is. */
+export function Large({ name, title = name, url, children, close, of }: {
+  name: string; title?: string; url?: string; children?: ReactNode; close: () => void; of?: { n: number; all: number; show: (n: number) => void };
+}) {
   const { n = 0, all = 1, show } = of ?? {};
   useEffect(() => {
     const press = (it: KeyboardEvent) => {
@@ -107,7 +109,7 @@ function Large({ name, url, close, of }: { name: string; url: string; close: () 
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
   }, [n, all, show]);
-  const width = "min(760px,calc(100% - 60px))";
+  const width = "min(1400px,calc(100% - 60px))";
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     return () => before?.focus?.();
@@ -117,10 +119,10 @@ function Large({ name, url, close, of }: { name: string; url: string; close: () 
       <button type="button" className="veil dimv" aria-label="Close the picture" tabIndex={-1} onClick={close} />
       <div
         className="glass pal in" role="dialog" aria-modal aria-label={name}
-        style={{ position: "absolute", top: "12%", left: "50%", width, marginLeft: "calc(min(760px,100% - 60px)/-2)", borderRadius: 20, padding: 8, boxSizing: "border-box", zIndex: 6 }}
+        style={{ position: "absolute", top: "8%", left: "50%", width, marginLeft: "calc(min(1400px,100% - 60px)/-2)", borderRadius: 20, padding: 8, boxSizing: "border-box", zIndex: 6 }}
       >
         <div style={{ display: "flex", alignItems: "center", padding: "0 0 6px 10px", fontSize: 13 }}>
-          <span className="cut" style={{ flex: 1 }}>{name}</span>
+          <span className="cut" style={{ flex: 1 }}>{title}</span>
           {show && (
             <>
               <button type="button" className="ib" aria-label="The picture before" disabled={n === 0} onClick={() => show(n - 1)}><Icon of="BACK" /></button>
@@ -128,11 +130,13 @@ function Large({ name, url, close, of }: { name: string; url: string; close: () 
               <button type="button" className="ib" aria-label="The next picture" disabled={n === all - 1} onClick={() => show(n + 1)}><Icon of="NEXT" /></button>
             </>
           )}
-          <button type="button" className="ib" aria-label="Close" autoFocus onClick={close}><Icon of="X" /></button>
+          <button type="button" className="ib" aria-label="Close" autoFocus={!children} onClick={close}><Icon of="X" /></button>
         </div>
-        <div style={{ borderRadius: 13, overflow: "hidden" }}>
-          <img src={url} alt={name} style={{ display: "block", width: "100%", maxHeight: "68vh", objectFit: "contain" }} />
-        </div>
+        {children ?? (
+          <div style={{ borderRadius: 13, overflow: "hidden" }}>
+            <img src={url} alt={name} style={{ display: "block", width: "100%", maxHeight: "80vh", objectFit: "contain" }} />
+          </div>
+        )}
       </div>
     </>,
     document.querySelector(".sv")!,

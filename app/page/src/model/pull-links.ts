@@ -12,7 +12,7 @@ export interface PullLink {
   url: string;
 }
 
-const ADDRESS = String.raw`https://github\.com/([\w-]+/[\w.-]+)/pull/(\d+)/?`;
+export const ADDRESS = String.raw`https://github\.com/([\w-]+/[\w.-]+)/pull/(\d+)/?`;
 const WHOLE = new RegExp(`^${ADDRESS}$`);
 /** One with more after the number leads to a part of the pull request, so it stays as it is. */
 const WITHIN = new RegExp(`${ADDRESS}(?![\\w/]|[?#&=-]\\w)`, "g");

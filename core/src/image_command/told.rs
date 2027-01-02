@@ -1,15 +1,40 @@
-//! When the model hears of `view-image`.
+//! When the model hears of `image`.
 //!
 //! The index of commands in the prompt leaves it out: most sessions have no picture. The
 //! model is told once a picture file is named in what it reads or runs.
 
 use servo_agent_plugin_sdk::{ContentPart, Message};
 
-use super::SPEC_NAME;
+/// What a model can do with a picture file, which says what it is told, once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hears {
+    /// It can look at one and show it to the user.
+    Both,
+    /// It is an agent, whom no user looks at.
+    View,
+    /// It takes no pictures.
+    Show,
+}
 
-/// What the model is told, once.
-pub(crate) const NOTE: &str = "A picture file was named above. `view-image <path>` shows you a \
-                               PNG, JPEG, GIF, or WebP file, and `view-image --help` says more.";
+impl Hears {
+    pub(crate) const fn note(self) -> &'static str {
+        match self {
+            Self::Both => {
+                "A picture file was named above. `image view <path>` shows you a PNG, JPEG, GIF, \
+                 or WebP file, `image show <path>` shows it to the user, and `image --help` says \
+                 more."
+            }
+            Self::View => {
+                "A picture file was named above. `image view <path>` shows you a PNG, JPEG, GIF, \
+                 or WebP file, and `image --help` says more."
+            }
+            Self::Show => {
+                "A picture file was named above. `image show <path>` shows a PNG, JPEG, GIF, or \
+                 WebP file to the user, and `image --help` says more."
+            }
+        }
+    }
+}
 
 const ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -34,10 +59,10 @@ pub(crate) fn names_picture(message: &Message) -> bool {
 /// Whether the model knows the command already, because it ran it.
 pub(crate) fn is_known(message: &Message) -> bool {
     matches!(message, Message::Assistant { .. })
-        && message
-            .tool_calls()
-            .iter()
-            .any(|call| call.arguments_raw.contains(SPEC_NAME))
+        && message.tool_calls().iter().any(|call| {
+            let raw = &call.arguments_raw;
+            raw.contains("image view ") || raw.contains("image show ")
+        })
 }
 
 /// Whether `text` has the name of a picture file. An address on the web and a pattern such
@@ -72,6 +97,7 @@ fn is_address(before: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use servo_agent_plugin_sdk::{AssistantBlock, CallId, ToolCall};
 
     #[test]
     fn a_picture_file_is_found_in_what_commands_print() {
@@ -103,5 +129,31 @@ mod tests {
         ] {
             assert!(!is_picture_in(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_model_that_ran_the_command_knows_it() {
+        let ran = |command: &str| {
+            let arguments = serde_json::json!({ "command": command }).to_string();
+            let call = ToolCall::new(CallId::new("call_1"), "bash".to_owned(), arguments);
+            Message::assistant_blocks(vec![AssistantBlock::ToolCall(call)])
+        };
+        for command in ["image view a.png", "cd x && image show -c 'a b' a.png"] {
+            assert!(is_known(&ran(command)), "{command}");
+        }
+        for command in ["docker image ls a.png", "image --help", "cat image.png"] {
+            assert!(!is_known(&ran(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_model_is_told_only_of_what_it_can_do() {
+        let names = |hears: Hears| {
+            let note = hears.note();
+            (note.contains("`image view "), note.contains("`image show "))
+        };
+        assert_eq!(names(Hears::Both), (true, true));
+        assert_eq!(names(Hears::View), (true, false));
+        assert_eq!(names(Hears::Show), (false, true));
     }
 }

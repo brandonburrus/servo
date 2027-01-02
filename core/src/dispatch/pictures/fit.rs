@@ -52,14 +52,29 @@ pub(super) struct Fitted {
     pub(super) shown: (u32, u32),
 }
 
-/// Make `picture` fit, away from the session's own threads.
+/// Make `picture` fit.
 pub(super) async fn fit(picture: Picture) -> Result<Fitted> {
+    alone(move || fitted(&picture)).await
+}
+
+/// The width and height of the picture in `bytes`, the right way up, once all of it could be
+/// decoded. The bytes come back with them.
+pub(super) async fn measured(bytes: Vec<u8>) -> Result<((u32, u32), Vec<u8>)> {
+    alone(move || {
+        let (_, image, _) = decoded(&bytes)?;
+        Ok(((image.width(), image.height()), bytes))
+    })
+    .await
+}
+
+/// Do `work` when no other picture is decoded, away from the session's own threads.
+async fn alone<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     let broken = || Error::Invalid("it could not be decoded".to_owned());
     let permit = Arc::clone(&DECODING).acquire_owned().await;
     tokio::task::spawn_blocking(move || {
         // Held in here, because the work goes on when nobody waits for it any more.
         let _permit = permit;
-        fitted(&picture)
+        work()
     })
     .await
     .unwrap_or_else(|_| Err(broken()))
@@ -91,16 +106,17 @@ fn too_many_pixels() -> String {
     )
 }
 
-fn fitted(picture: &Picture) -> Result<Fitted> {
-    if picture.bytes.len() > LARGEST {
+/// A file's picture the right way up, and its color profile.
+fn decoded(bytes: &[u8]) -> Result<(ImageFormat, DynamicImage, Option<Vec<u8>>)> {
+    if bytes.len() > LARGEST {
         return Err(Error::Invalid(format!(
             "it is over {} MiB",
             LARGEST / (1024 * 1024)
         )));
     }
-    let format = format_of(&picture.bytes)
+    let format = format_of(bytes)
         .ok_or_else(|| Error::Invalid("it is not a PNG, JPEG, GIF, or WebP picture".to_owned()))?;
-    let mut reader = ImageReader::with_format(Cursor::new(&picture.bytes), format);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
@@ -117,6 +133,11 @@ fn fitted(picture: &Picture) -> Result<Fitted> {
     if let Some(turn) = turn {
         image.apply_orientation(turn);
     }
+    Ok((format, image, profile))
+}
+
+fn fitted(picture: &Picture) -> Result<Fitted> {
+    let (format, mut image, profile) = decoded(&picture.bytes)?;
     let size = (image.width(), image.height());
     let region = picture
         .region

@@ -2,6 +2,7 @@
 //! already. Nothing that lets a command through is answered with one.
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use servo_agent_plugin_sdk::Rgb;
 
 use super::hovering::Under;
 use super::modal::Shown;
@@ -58,6 +59,12 @@ impl App {
         }
         if is_click(event)
             && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
+            && let Some(path) = self.picture_at(block, tag)
+        {
+            return Some(Action::OpenPicture(path.to_owned()));
+        }
+        if is_click(event)
+            && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
             && let Some(Block::Reply { text, .. }) = self.blocks.get(block)
             && let Some(text) = crate::markdown::code_tagged(text, tag)
         {
@@ -72,6 +79,14 @@ impl App {
             Clicked::Moved => Some(Action::None),
             Clicked::Key(key) => Some(self.key(key)),
         }
+    }
+
+    /// The file of the shown picture that `tag` names in `block`.
+    pub(super) fn picture_at(&self, block: usize, tag: Rgb) -> Option<&std::path::Path> {
+        let Some(Block::Pictures(shown)) = self.blocks.get(block) else {
+            return None;
+        };
+        shown.get(usize::from(tag.2))?.kept.as_deref()
     }
 
     /// What of the conversation is under a click, when nothing lies over it.

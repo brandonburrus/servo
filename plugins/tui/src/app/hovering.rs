@@ -126,6 +126,7 @@ impl App {
                 false => "Open",
             },
             Hit::Item(_) | Hit::Words(_) => return None,
+            Hit::Code { block, tag } if self.picture_at(block, tag).is_some() => "Open",
             Hit::Code { .. } => "Copy",
             Hit::Message(_) => "Go there",
             Hit::Newest => "Follow",

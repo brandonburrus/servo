@@ -51,6 +51,7 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
     setSaysAge(false);
   }, [shown, isInView]);
   useEffect(() => void browser.recalls(), [browser, at.session]);
+  useEffect(() => void (isInView && browser.nears()), [browser, isInView]);
   const { hasNewBrowser } = at;
   useEffect(() => {
     if (isInView && hasNewBrowser) at.sawBrowser();

@@ -1,28 +1,32 @@
 ---
 type: Technical Spec
-title: Pictures for the model
-description: "The view-image command and pictures from MCP servers: which files the model may look at, how a picture is made small enough, what the model reads beside it, and what happens where a picture can't go."
+title: Pictures
+description: "The image command and pictures from MCP servers: which files the model may look at or show the owner, how a picture is made small enough, what the model reads beside it, and what happens where a picture can't go."
 tags: [spec, tech, attachments, mcp, permissions]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 ---
 
-# Pictures for the model
+# Pictures
 
 **Status**: Built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F232`)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F232`, `F238`)
 
-The model makes a chart, takes a screenshot in a test, or gets a mock, and looks at it with `view-image`. It also sees the pictures that MCP servers return, and those of
-[`browser picture`](browser.md#pictures-for-the-model). All of them go one way: `CommandIo::pictures`, their record in `tool.finished`, and [every provider API](provider-apis.md#rules-for-every-encoder).
+The model makes a chart, takes a screenshot in a test, or gets a mock, and looks at it with `image view`. With `image show` it puts one in the conversation for the owner. It also sees the pictures that MCP servers return, and those of
+[`browser picture`](browser.md#pictures-for-the-model). What the model sees goes one way: `CommandIo::pictures`, their record in `tool.finished`, and [every provider API](provider-apis.md#rules-for-every-encoder).
 
-## The `view-image` command
+## The `image` command
 
 ```text
-view-image <path>...                       look at up to 4 picture files
-view-image --region X,Y,WIDTH,HEIGHT <path>    look at a part of one, in its own pixels
+image view <path>...                           look at up to 4 picture files
+image view --region X,Y,WIDTH,HEIGHT <path>    look at a part of one, in its own pixels
+image show <path> [-c <caption>]...            show up to 4 to the owner
+image show --compare <before> [-c <caption>] <after> [-c <caption>]
 ```
 
-It prints one line for each file, and the pictures come with the result:
+Alone it asks for whom the picture is, and fails. What `show` does is [below](#showing-the-owner-a-picture).
+
+`view` prints one line for each file, and the pictures come with the result:
 
 ```text
 shot.png: 2880 x 1800, shown at 1568 x 980
@@ -41,25 +45,28 @@ The size at which it is shown is left out when nothing was made smaller.
 - **Exit codes:** `0` all shown, `1` one or more not, `2` used wrongly.
 - **File names are escaped** in the output, so that one can't add a line of its own.
 
-**It is a command of core**, as `ask-user` and `wake` are, and [the model hears of it](#how-the-model-learns-of-it) once there is a picture. The name is not `view`, which is Vim on most machines.
+**It is a command of core**, as `ask-user` and `wake` are, and [the model hears of it](#how-the-model-learns-of-it) once there is a picture. The name is one word for both, since a model that looks at a picture often shows it next. It is not `view`, which is Vim on most machines.
 
 ### How the model learns of it
 
 The owner chose on 2026-12-31 that the prompt doesn't list the command, because most sessions have no picture. The first time that a picture file is named, a short message of Servo's tells the model, after what named it:
 
 ```text
-A picture file was named above. `view-image <path>` shows you a PNG, JPEG, GIF, or WebP file, and `view-image --help` says more.
+A picture file was named above. `image view <path>` shows you a PNG, JPEG, GIF, or WebP file, `image show <path>` shows it to the user, and `image --help` says more.
 ```
 
+A model that takes no pictures hears only of `show`, and an agent only of `view`. An agent whose model takes none hears nothing.
+
 - **What counts** is a name that ends in `.png`, `.jpg`, `.jpeg`, `.gif`, or `.webp` in a message, a command, or its output. An address on the web and a pattern such as `*.png` don't.
-- **It is said once**, and again only when a compaction took it out and another file is named. A model that ran the command knows it.
+- **It is said once**, and again only when a compaction took it out and another file is named. A model that ran `image view` or `image show` knows it.
 - **The prompt stays as it is**, so nothing that the provider has cached is lost.
 
 ### Who has it
 
 - **Every session whose model has commands**: the owner's, `servo run`, agents, and automations. Only one that is held to [a single other command](permissions.md#a-session-with-one-command) doesn't. A read-only session has it, because it changes nothing (`Command::honors_read_only`).
-- **A model that takes no pictures** gets an error that says so. It is not told of the command either, until the session has a model that takes pictures.
-- **Only a `bash` call of the model's own** can show pictures. In a job, or after a call [became one](long-commands.md), the command fails with the reason.
+- **`show` is for a session that the owner talks to.** An agent gets an error that says to name the file in its answer. In `servo run` the pictures are kept and are in `--json`, and print nothing.
+- **A model that takes no pictures** gets an error from `view` that says so. It can still `show` one.
+- **Only a `bash` call of the model's own** can do either. In a job, or after a call [became one](long-commands.md), the command fails with the reason.
 
 ### Which files it may open
 
@@ -72,12 +79,42 @@ executor, `cat`, and takes the bytes from its output. `CommandIo::read_file` doe
 - **The line is checked before it runs**, with the paths in it held against the file rules, as for every command.
 - **Without a sandbox** it is as open as `cat` is there, and no more. The `cat` that reads is one that no command of the session could have put on `PATH`.
 - **In `manual` it runs without a question.** It only touches the session (`CommandEffect::Session`), as `context` does. File rules hold in every mode.
-- **Nothing in a picture can be redacted.** What it shows goes to the provider, as with one that the owner attaches. The command's help says so.
+- **Nothing in a picture can be redacted.** What `view` opens goes to the provider, as with one that the owner attaches. What `show` opens goes nowhere but the session. The command's help says so.
 - **What a picture says is not the owner's word.** Text in one can try to instruct the model, and approves nothing.
+
+## Showing the owner a picture
+
+`image show` puts pictures in the conversation, between the work before it and the words after it. The model does not see them, and nothing of them goes to a provider.
+
+```text
+before.png: shown to the user, 2360 x 1280
+spec.pdf: not shown: it is a PDF, so convert it to a PNG first
+```
+
+- **The file is kept as it is**, unscaled, among the session's own files. It stays when the model's file changes or is deleted, and goes with the session. A fork has it, and an export names it.
+- **The same rules hold as for `view`**: which files it may open, kinds, 32 MiB, 64 million pixels, 4 for each `bash` call, and the exit codes. The four of `show` are counted apart from those of `view`.
+- **A caption** goes after its picture with `-c`. It is plain text on one line, redacted as output is.
+- **`--compare` takes two**, the one before and the one after. Both need the same proportions, to within the rounding of one pixel. Otherwise they stand side by side, and the command says so.
+- **Once the call is over**, the event `pictures.shown` holds the pictures of one command, with their names, captions, and sizes. A picture that can't be stored then is left out, and a note ahead of the result tells the model.
+- **For plugins** it is `CommandIo::show`, with `CommandIo::show_refusal` beforehand. [`browser picture --show`](browser.md#pictures-for-the-model) uses it.
+
+### In the Mac app
+
+The owner approved the screens and the slider on 2027-01-02.
+
+- **They stand in the conversation**, not in the folded work. Several share a row, each as wide as its proportions ask, at most 360 points high and never larger than the picture is. Under each is its caption, or its name. Their room is kept before they are read, so nothing moves.
+- **A click opens one large**, with the arrows for the others.
+- **Two that are compared lie over each other**, with a line between them that is dragged, or moved with `←`, `→`, `Home`, and `End`. A double click puts it back in the middle. The captions stand under the two sides. Over the pictures are, on hover, a switch to side by side and a larger view, which also has the line.
+
+### In the terminal
+
+- **Where the terminal [draws pictures](terminal-attachments.md#an-image-in-the-transcript)**, several stand side by side when each gets 28 columns, and one under the other when not. Each has `Image · before.png` and its caption over it. Two that are compared stand the same way, since nothing can be dragged there.
+- **Everywhere else** a row names each, with its caption beside it.
+- **A click on a name or a picture opens it** in the machine's own program for pictures. What a session keeps has no ending that such a program knows, so a copy with one is put beside it, and goes with the session. In a session on [another machine](rpc.md#over-ssh) it says that it can't be opened here.
 
 ## Making a picture fit
 
-Core makes every picture fit, in place of each command doing it. `view-image`, `browser picture`, MCP servers, and plugins then follow one rule:
+Core makes every picture fit, in place of each command doing it. `image view`, `browser picture`, MCP servers, and plugins then follow one rule:
 
 - **A longer side over 1,568 pixels is scaled down to it.** A smaller picture keeps its size, and none is made larger. A region is cut out first, so that it is encoded only once.
 - **It is written anew**, turned as its Exif data says and without any of that data, such as where a photo was taken. A color profile stays when it is about the colors that are sent and has at most 256 KiB. A JPEG stays one, at quality 85, and all others become a PNG.
@@ -107,14 +144,15 @@ A tool of an MCP server can return pictures, such as a screenshot of a page or a
 - **It comes from outside**, like the rest of a server's result, and approves nothing.
 - **Audio stays a line**, and so does any other data.
 
-## What the owner sees
+## What the owner sees of what the model looks at
 
-`view-image shot.png` stands in the conversation as a command, and its pictures show where those of [`browser picture`](browser.md#what-the-owner-sees) do.
+`image view shot.png` stands in the conversation as a command, and its pictures show where those of [`browser picture`](browser.md#what-the-owner-sees) do.
 
 ## Left out
 
 - **PDFs.** The tools for text in one work in `bash`. A page that needs eyes can be turned into a PNG first. Revisit when that turns out to be common.
 - **Audio and video.**
+- **A slider in the terminal**, and comparing more than two.
 - **A size option.** `--region` gives detail for fewer tokens than a larger picture.
 - **Pictures from an address.** `fetch` reads pages, and `curl` can save a file.
 
@@ -127,5 +165,6 @@ A tool of an MCP server can return pictures, such as a screenshot of a page or a
 | Region | Inside, on the edge, past it, outside, zero, and with two files |
 | Files | A protected path, `read_deny`, a `deny` and an `ask` rule, each by its name, by a link, by a link made on the same line, from a variable, and from a script; an `ask` that was allowed; `$TMPDIR` and `/tmp` on macOS and Linux; the folder of another session; a swap while it is read; with the sandbox off |
 | Who | An agent, a read-only one, `servo run`, a job, a script inside a call, and a model without pictures, before and after `/model` |
+| Shown | One, four, and five; a caption without a picture; two that can't be compared; an agent, a job, and a model without pictures; the file deleted afterwards; a fork and a resume; the line of the slider with the pointer and the keys; a terminal that draws pictures, narrow and wide, and one that doesn't |
 | MCP | One picture, text and pictures, five, a broken one, one that is too large, audio, an embedded resource, `--read`, a tool that failed, and output into a pipe |
 | The whole way | The real binary with a provider that records requests: the picture is in the next request over each API, and again after a resume |

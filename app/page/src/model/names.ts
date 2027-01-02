@@ -1,11 +1,13 @@
-/** Something that a message names: a file or an agent after an `@`, or an issue after a `#`. */
+/** Something that a message names: a file or an agent after an `@`, an issue after a `#`, or a session after an `&`. */
 export interface Name {
   /** Where it is in the text, without the punctuation of the sentence around it. */
   from: number;
   to: number;
   /** Where Servo is told to look: up to the next space, because a path may end in a dot. */
   end: number;
-  sign: "@" | "#";
+  sign: "@" | "#" | "&";
+  /** Whether it is in quotes, which is the title of a session and not its ID. */
+  isQuoted?: boolean;
   /** Whether it is something on the page beside the conversation. */
   isMark?: boolean;
   /** What comes after the sign, without quotes and line numbers. */
@@ -13,7 +15,7 @@ export interface Name {
   lines: [first: number, last: number] | null;
 }
 
-const NAME = /(?<!\S)(?:@"([^"\n]+)"(?::(\d+)(?:-(\d+))?)?|@([^\s"]\S*)|#(\d+)(?![\p{L}\p{N}_]))/gu;
+const NAME = /(?<!\S)(?:@"([^"\n]+)"(?::(\d+)(?:-(\d+))?)?|@([^\s"]\S*)|#(\d+)(?![\p{L}\p{N}_])|&"([^"\n]*[^"\s][^"\n]*)"|&(0[0-9A-Za-z]{3,25})(?![\p{L}\p{N}_-]))/gu;
 const AFTER = /[.,;:!?)\]}'"]+$/;
 const LINES = /:(\d+)(?:-(\d+))?$/;
 
@@ -23,8 +25,9 @@ export function namesOf(text: string): Name[] {
   return [...text.matchAll(NAME)].flatMap((found): Name[] => {
     const from = found.index;
     const end = from + found[0].length;
-    const [, quoted, first, last, word, number] = found;
+    const [, quoted, first, last, word, number, title, id] = found;
     if (number) return [{ from, to: end, end, sign: "#", path: number, lines: null }];
+    if (title || id) return [{ from, to: end, end, sign: "&", path: title ?? id!, lines: null, ...(title ? { isQuoted: true } : {}) }];
     if (quoted) return [{ from, to: end, end, sign: "@", path: quoted, lines: linesOf(first, last) }];
     const bare = word!.replace(AFTER, "");
     if (!bare) return [];

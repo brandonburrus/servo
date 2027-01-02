@@ -397,7 +397,7 @@ commands, with its shortcut.
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26, but without Liquid Glass.
 - **Nothing lets through what is behind it** ([ADR-0183](../adr/0183-nothing-in-the-mac-app-is-see-through.md)): no window, sidebar, menu, or dialog. Only around the quick window, which has a shape of its own, there is nothing.
-- **Only the message field has a gradient, a rim, and a lit edge.** Every button is one flat color, without a rim or a shadow. Menus, cards, and widgets have the thin plain outline of the sidebar.
+- **Only the message field has a rim and a lit edge.** Its ground is one flat color, in dark mode that of the sidebar. Every button is one flat color, without a rim or a shadow. Menus, cards, and widgets have the thin plain outline of the sidebar.
 - **`Send` has the color of what it does:** teal to send, and while a turn runs blue to steer and orange to queue, as in the terminal. Holding `⌘` turns it to the other of the two. The messages that wait over the field are marked in the same colors.
 - **Two grounds carry everything**: that of the window, and one step beside it for the sidebar, the panel, and cards. A control on them is one step further, and what is chosen one more. In dark they are cool grays, without the purple of the brand, and in light they are cream and sand.
 - **Code stands out from the side panel.** Code, changes, files, and terminals have the ground of the conversation, set into the panel with a small edge. In dark mode that is a step darker. The browser's first page stands on the panel itself. Lines that did not change have no tint.
@@ -561,7 +561,7 @@ How these pages work:
   composing, closes a list, the search, or a sheet, [refuses on a card](#being-asked), then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
-- **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
+- **`@`, `#`, `&`, and `/` complete** files and agents, pull requests and issues, sessions, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
   Before its first session is open, a folder offers what its files and the owner's have: skills, workflows, and agents, with Claude Code and Codex. MCP prompts and what Agent Plugins add come
@@ -585,22 +585,40 @@ How these pages work:
   - **A code fence is a box** with its language and the colors of code, and its marks are seen while the caret is on their line. `---` is a line.
   - **A new line goes on with its list or quote**, with the next number or an empty box, and an empty item ends it. `Tab` and `⇧Tab` move items in and out.
   - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. Without a selection they begin a style at the caret, and end it there. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
-  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles, and neither have the words of a line of more than 4,000.
-  - **A sent message looks the same**, without the marks and with links that open. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
+  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. A text of more than 20,000 characters has no styles, and neither have the words of a line of more than 4,000.
+  - **A sent message looks the same**, without the marks, with links that open, and with its tables. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
   - The field grows up to 320 points or 42% of the window, then it scrolls.
+- **From three lines on, the field has a button at its top right that makes it larger**, however the lines came to be. `⇧⌘E` does it at any length and is one of the [shortcuts](#shortcuts) that can be changed.
+  - **It grows over the conversation** and keeps its width and color. The same button and `Esc` make it small again. A card that asks something takes the place of both sizes, and the draft stays.
+  - **Both sizes have one draft**: its text, the caret, the steps to undo, what is attached, and a dictation that is under way. Only `Return` differs: it starts a new line here, and `⌘Return` sends.
+  - **A bar under a line has the formats.** Bold, italic, underline, code, and the two lists are buttons, and `Aa` has titles, struck text, links, numbered lists, quotes, code blocks, tables, and dividers. The one that the caret stands in is lit. A button under the pointer shows how it is typed and what comes of it, so the bar teaches the marks.
+  - **Underline is `<u>words</u>`**, since Markdown has none, and `⌘U` writes it in both sizes.
+  - **A table is filled in where it stands.** `Tab` and `Return` go to the next cell and the one below, and at the end add a row. Its text stays Markdown, and the small field shows that text.
+  - **A button shows the text as it is sent**, with every mark.
+  - **The lists of names open at the caret**, under it while there is room.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
   Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
   bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
 - **A mention is drawn as the icon and the name of the file**, in blue, with its lines, such as `limit.rs:22-26`. A folder has a folder's icon. The text stays `@src/limit.rs:22-26`, and the `@` and the folders in it are not seen.
-  On hover the name is underlined on a blue ground, and the path stands over it at once, such as `src/limit.rs, lines 22 to 26`. It looks the same in the field, in a sent message, and in one that waits.
+  On hover the name is underlined on a blue ground. Over a folder its path stands at once, and under anything else [a card](#the-conversation) opens. It looks the same in the field, in a sent message, and in one that waits.
   While a name is typed at the end of a line it stays text, and it turns once something follows. The caret goes around a mention. `⌫` behind it takes all of it, and a letter typed right beside it gets a space between.
+- **A pull request or an issue that is named is the icon of how it stands and its number**, by `#12` and by its address, in the field as in a sent message. A pull request has [the card](#markdown) of the conversation on hover, and a click opens it in the panel.
+- **A card opens under a name** after 250 ms of hover, in the field, in a sent message, and in one that waits. Its contents are read a moment before, so that they are mostly there when it opens.
+  - A picture: the picture, its size in pixels and KB, and its path.
+  - A file: its first 9 lines, or those that are named, in the colors of its language, with its path and how many more there are. What a reviewer said about the lines stands over them.
+  - A skill: what it does, what it takes, and where it is from. An agent: what it does, its model, and whether it can change files.
+  - A session: how it stands, the command that waits for an answer or what was said last, its project, its branch, and its pull request.
+  - An issue: its title and whether it is open.
+- **A session is named after an `&`**, [as in the terminal](session-messages.md#naming-a-session), and drawn as an icon and its title in the terminal's pink. The list has the sessions of this project and then up to 5 of others, in place of the terminal's row that widens it, and says which work or need the owner.
+  A click opens it. One that no session has stays text. An agent's field has no such list, since an agent is only told words.
 - **A click on a mention opens it in `Files`**, in the slanted tab. The lines that it names have a blue ground until something is picked or typed, and are in view. A folder opens in the tree. A file from outside the project opens to
   be read, with its whole path over it, and what was pasted opens from the message.
 - **Only pictures stand over the field**, each as nothing but its preview. A click opens it in `Files`, and `×` shows on hover. Removing the preview removes the mention, and the reverse.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
+- **Pictures that Servo shows** stand in the conversation, and two can be compared with [a line that is dragged](pictures.md#in-the-mac-app).
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
   a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The message field has the focus after that, with the caret at the end. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
@@ -725,6 +743,10 @@ strikethrough, and `#123` as a link in a project on GitHub.
   handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
 - **A file shows the pictures of its own project**, found from where the file is or, after a `/`, from the top of the project. `<picture>` has the one for the light or the dark look, as on GitHub. A picture
   from anywhere else stays a link here too, and nothing outside the project is read.
+- **A link in a file opens what it names in the project**: a file in a tab, a folder in the tree, `#a-title` at that title, and `#L3-L9` at those lines. Titles get their names as on GitHub. The file with the link
+  keeps its tab, so there is a way back. A link that leads out of the project is only its words.
+- **Front matter is one folded line**, `Properties`, over the text, by owner decision. A click opens it, with a name and what it says in each row, and so does a search that finds something in it. An address in it is a link, a value with parts of its own
+  stays as written, and one that the app can't read is shown as its YAML. In a reply `---` is a rule as before.
 
 - **A link to a pull request is the icon of its state and its number** in a conversation, in replies and in the owner's messages. One of another repository has its name in front, such as `web#81`. The number that stands right before its own link is not said twice, so
   `#12: https://github.com/acme/api/pull/12` is `#12`. A link with words of its own keeps them, and one to a part of a pull request stays an address.

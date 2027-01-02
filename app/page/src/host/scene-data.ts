@@ -91,6 +91,8 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
 const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
+const shown = (name: string, width: number, height: number, caption?: string): Servo.UserPicture =>
+  ({ blob: `shown-${name}`, media_type: "image/svg+xml", name: `${name}.png`, width, height, ...(caption ? { caption } : {}) });
 const end = (ms: number, at?: string) => block("turn_end", { reason: "completed", took_ms: ms }, { at: at ?? null });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
@@ -457,6 +459,20 @@ export const SCENES: Record<string, Scene> = {
       end(64_000),
     ],
   },
+  named: {
+    session: "hooks", cost: 0.12e12, full: 9,
+    blocks: [
+      user("Do it as &\"Rate limiter\" does, for #214 and #398, and <u>keep the header</u>.\n\n| Option | Good | Bad |\n|---|---|---|\n| Bucket | **Smooth**, as in @src/ratelimit.rs | One more map |\n| Window | Simple | Bursts at the edge |\n\nThen tell &\"Export invoices as CSV\". Begin with /add-endpoint, and let @test-writer look at @requests.png.", {
+        skills: ["add-endpoint"], agents: ["test-writer"],
+        files: [
+          { path: "#214", kind: "pull_request", state: "open", title: "Limit requests for each API key" }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" },
+          { path: "src/ratelimit.rs", lines: 19 }, { path: "requests.png" },
+        ],
+      }),
+      reply("The bucket it is. I asked the other session what it does with the header."),
+      end(64_000),
+    ],
+  },
   agents: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true, hasOthers: true,
     blocks: [...RATE, command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) })],
@@ -533,6 +549,29 @@ export const SCENES: Record<string, Scene> = {
       block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 6, jobs: 1 }, text: "Ran 6 commands" }),
       reply("It’s open beside us. What is due comes first now, then every invoice in one table. I clicked through it and found no errors."),
       end(101_000),
+    ],
+  },
+  /** Pictures that Servo shows: one alone, a before and an after, and two of different proportions. */
+  shown: {
+    session: "deps", cost: 0.31e12, full: 12,
+    blocks: [
+      user("How busy was the API yesterday? Show me a chart."),
+      thought(1900, "The access log has it."),
+      command("Count the requests of each hour", "python3 count.py logs/access.log"),
+      command("Draw the chart", "python3 plot.py > chart.png"),
+      block("pictures", { pictures: [shown("chart", 960, 528, "Requests each hour, from the access log")] }),
+      reply("It was busiest at 16:00, with **970 requests**. Nights stay under 250, so that is the time for the import."),
+      end(24_000),
+      user("The pricing page looks broken. Fix it and show me before and after."),
+      command("Let the cards share the width", "servo edit src/pricing.css"),
+      block("pictures", { compare: true, pictures: [shown("before", 960, 528, "Before: the third plan is cut off"), shown("after", 960, 528, "After: all three share the width")] }),
+      reply("The cards had a fixed width, so the third one left the page. They share the width now."),
+      end(58_000),
+      user("And on a phone?"),
+      command("Take pictures on a phone and a laptop", "npx playwright screenshot localhost:5173/pricing"),
+      block("pictures", { pictures: [shown("phone", 480, 960), shown("laptop", 960, 528, "On a laptop")] }),
+      reply("The cards stand one under the other on a phone."),
+      end(12_000),
     ],
   },
   /** Commands of the browser that gave pictures and a file. */

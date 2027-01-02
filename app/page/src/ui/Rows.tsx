@@ -8,6 +8,7 @@ import { type Edited, editOf } from "../model/command-edits";
 import { beganBy, leadOf, skillsSaid } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
+import { sentRefs } from "../model/refs";
 import { type Pictures, urlOf } from "../model/pictures";
 import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
@@ -24,6 +25,7 @@ import { McpViewCard } from "./McpView";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { PullOffer } from "./PullOffer";
+import { ShownPictures } from "./Shown";
 import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { Counts } from "./Changes";
@@ -375,7 +377,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const names: Said[] = [
-    ...saidIn(text, sent, block, pictures),
+    ...sentRefs(at, text, saidIn(text, sent, block, pictures), block?.files),
     ...skills,
     ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
   ].sort((a, b) => a.from - b.from);
@@ -546,6 +548,7 @@ export const RowView = memo(
           </section>
         );
       case "warning": return <Note text={block.text} hint={block.hint} order={block.order} isWarning />;
+      case "pictures": return <ShownPictures block={block} pictures={at.pictures} />;
       case "shell": return <Ran it={block} at={at} order={block.order} isLive={isLive} since={block.at} />;
       case "thought":
       case "command":

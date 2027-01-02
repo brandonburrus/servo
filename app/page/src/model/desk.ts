@@ -869,6 +869,8 @@ export class Desk extends Store implements Listener {
 
   /** Do what a command does in the app itself, or have Servo run it. The window sets this. */
   runs = (at: Conversation, name: string, args: string) => void at.slash.run(name, args);
+  /** Show the session, as a click on its name does. The window sets this. */
+  goes: (id: string) => void = () => {};
   /** Show the session that `at` goes on in. */
   shown: (next: Conversation, at: Conversation) => void = () => {};
 

@@ -4,7 +4,7 @@ import { click, isLevel, isUnder, open, pick, page, texts, until, tab } from "./
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
-test.each(["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"])("the conversation: %s", async (scene) => {
+test.each(["first", "nomodel", "refused", "thought", "working", "files", "named", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat", "woken"])("the conversation: %s", async (scene) => {
   await open(`scene=${scene}`);
   await isLevel(scene);
 });
@@ -294,6 +294,53 @@ test("the menu of the item in the menu bar, and the quick window", async () => {
   await isLevel("the shortcut in the settings");
 });
 
+test("the large message field, with its menu and its lists", async () => {
+  await open("scene=named&github=servo");
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
+  expect(await page.run(() => !!document.querySelector(".widen"))).toBe(false);
+  await page.type("one");
+  for (const it of ["two", "three"]) {
+    await page.press("Shift", "Enter");
+    await page.type(it);
+  }
+  await until("it can be made larger", () => !!document.querySelector(".widen"));
+  await isLevel("three lines in the message field");
+  await click(".widen");
+  await until("it is large", () => !!document.activeElement?.closest(".ppage"));
+  await wait(400);
+  await isLevel("the large message field", true);
+  await click(".ppst");
+  await isLevel("more formatting", true);
+  await page.press("Escape");
+  await page.type(" &");
+  await until("the sessions are there", () => [...document.querySelectorAll<HTMLElement>(".ppage .lst.open .mh")].some((it) => it.innerText === "Other projects"));
+  await isLevel("the sessions in the large message field", true);
+  await page.press("Escape");
+  await page.press("Escape");
+  await until("it is small again", () => !document.querySelector(".ppage"));
+});
+
+test("a card under each name in a message", async () => {
+  await open("scene=named&github=servo");
+  const over = async (name: string, says: string, has = "b") => {
+    await page.move({ x: 700, y: 880 });
+    await until("no card is open", () => !document.querySelector(".lkc"));
+    await page.move(await page.run((name) => {
+      const it = [...document.querySelectorAll<HTMLElement>(".me .fm, .me .stk")].find((it) => `${it.innerText} ${it.dataset.says ?? ""} ${it.querySelector<HTMLElement>("[data-says]")?.dataset.says ?? ""}`.includes(name))!;
+      const box = it.getClientRects()[0]!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }, name));
+    await expect.poll(async () => (await texts(`.lkc:has(${has})`))[0] ?? "", { timeout: 5000 }).toContain(says);
+    await isLevel(`the card of ${name}`, true);
+  };
+  await over("ratelimit.rs", "src/ratelimit.rs", ".lkcode");
+  await over("requests.png", "48 KB", "img");
+  await over("398", "One client can take all the workers #398 Open issue");
+  await over("Export invoices", "git push origin csv-export:main Project Billing Branch csv-export", ".cmd");
+  await over("Add Endpoint", "Adds an endpoint with its tests and docs.", "dl");
+  await over("Test Writer", "Writes tests for one module. Use before a refactor.", "dl");
+});
+
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
   await tab("Files");
@@ -390,9 +437,9 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await until("it has a tab", () => document.querySelector(".panel .tabs .sg.on .nm")?.textContent === "Plan" && document.querySelector(".plan-chip[data-on=true]")?.textContent === "PlanNeeds you");
   await until("its first tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 7 && document.querySelector(".plan-rest")?.textContent === "Show 2 more");
   await isLevel("a plan to review");
-  await page.run(() => document.querySelector(".plan-text button.a")!.scrollIntoView({ block: "center" }));
+  await page.run(() => document.querySelector(".plan-text a.a")!.scrollIntoView({ block: "center" }));
   await wait(200);
-  await click(".plan-text button.a", "measurements");
+  await click(".plan-text a.a", "measurements");
   await until("the link leads to the other part", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "timings.md");
   await isLevel("a file of a plan");
   await click(".plan-top .tbn", "startup.png");

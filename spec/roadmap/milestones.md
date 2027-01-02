@@ -117,6 +117,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
 - [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app, with GitHub in it and in the terminal. **Requires:** `F27`, `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158`.
   The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
   [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. [Auto-merge](../tech/auto-merge.md) (`F59`) builds on them.
+  [Obsidian's Markdown in files](../tech/linked-files.md) (`F240`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
   - [ ] See every session that needs an answer, and answer one from a notification.
@@ -173,3 +174,8 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   This is a proposal, at the back of the roadmap by the owner's choice. Nothing is designed yet. Setting a session aside (`F230`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Ask the coordinator for two pieces of work, answer a question of one from the Inbox, and open an artifact that the other made.
+- [ ] **M23 — A project as a graph.** See how the files and the code of a project hang together. **Requires:** `F241`, `F242`.
+  This is a proposal, last on the roadmap by the owner's choice. The index of the code (`F242`) comes last in it and is built only if a measurement shows that it helps. If the owner drops it then, it no longer gates.
+  **Exit gate:**
+  - [ ] Open the graph of a project with 600 Markdown files, find one that nothing links to, and open it.
+  - [ ] Show the numbers of the index against `rg` alone, and the owner's decision on them.

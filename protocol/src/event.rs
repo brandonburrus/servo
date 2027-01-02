@@ -1278,12 +1278,55 @@ impl PromptLayout {
     }
 }
 
+/// A picture that the model showed the user, kept as the file it was made from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct UserPicture {
+    pub media_type: String,
+    /// Where the bytes of the file are kept.
+    pub blob: BlobRef,
+    /// What the file is called.
+    pub name: String,
+    /// What the model says that it shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// Its width in pixels, the right way up.
+    pub width: u32,
+    pub height: u32,
+}
+
+impl UserPicture {
+    #[must_use]
+    pub fn new(
+        media_type: impl Into<String>,
+        blob: BlobRef,
+        name: impl Into<String>,
+        (width, height): (u32, u32),
+    ) -> Self {
+        Self {
+            media_type: media_type.into(),
+            blob,
+            name: name.into(),
+            caption: None,
+            width,
+            height,
+        }
+    }
+
+    #[must_use]
+    pub fn with_caption(mut self, caption: Option<String>) -> Self {
+        self.caption = caption;
+        self
+    }
+}
+
 /// The event-log schema version this build writes and reads.
 ///
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 18;
+pub const EVENT_SCHEMA_VERSION: u32 = 19;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1598,6 +1641,9 @@ macro_rules! event_payload {
                         ContentPart::Text { .. } => None,
                     })
                     .collect(),
+                Self::PicturesShown { pictures, .. } => {
+                    pictures.iter().map(|picture| &picture.blob).collect()
+                }
                 Self::DeveloperMessage { .. }
                 | Self::QuestionAnswered { .. }
                 | Self::AgentReport { .. }
@@ -2531,6 +2577,15 @@ event_payload! {
         /// What hooks recorded about the result, after redaction.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         annotations: Vec<OutputAnnotation>,
+    },
+    /// Pictures that one command of a `bash` call showed the user, side by side. It stands
+    /// right after the call's `tool.finished`. The model does not see them.
+    PicturesShown("pictures.shown") {
+        call_id: CallId,
+        pictures: Vec<UserPicture>,
+        /// They are a before and an after with the same proportions, to lay over each other.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        compare: bool,
     },
     /// A `bash` call a hook refused. It stands in for the `tool.finished` the
     /// call never earned, so the transcript pairs the call with a result and the

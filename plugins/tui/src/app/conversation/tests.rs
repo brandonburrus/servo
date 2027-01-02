@@ -102,6 +102,7 @@ fn read_of(block: &Block) -> Vec<String> {
         Block::Workflow(news) => vec![line("note", &news.text())],
         Block::Warning { message, .. } => vec![line("warning", message)],
         Block::Failure { problem, .. } => vec![line("failure", problem)],
+        Block::Pictures(shown) => shown.iter().map(|it| line("picture", &it.name)).collect(),
         Block::Output(_) | Block::Models(_) => panic!("only a slash command says this"),
     }
 }

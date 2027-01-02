@@ -1,16 +1,20 @@
-import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import type { Lead } from "../model/began";
-import { type Mention, type Said, piecesOf } from "../model/mention";
+import { type Called, type Mention, type Said, aroundLabel, piecesOf } from "../model/mention";
 import { type Colored, colored, inked } from "../model/colors";
 import { spelled } from "../model/seen";
 import { Store, useStore } from "../model/store";
+import { cellsIn, tablesIn } from "../model/tables";
 import { type Typed, partsOf } from "../model/typed";
 import { LeadText } from "./Began";
 import { iconUrlsOf } from "./FileIcon";
 import { Line, Ui } from "./icons";
+import { tips as cards } from "./LinkCard";
+import { PullsNear } from "./PullLinks";
+import { showsCalled, showsMention } from "./MentionCards";
 import { Link, Plain } from "./Rich";
 
 /** Longer names may go on in the next line. */
@@ -51,9 +55,9 @@ const hide = () => tips.hide();
 
 /** What is no file has an icon of its own. */
 const drawnOf = (it: Mention) => (it.isFolder ? "folder" : it.isTerminal ? "terminal" : null);
-const classOf = (it: Mention) => `at fm${drawnOf(it) ? " fd" : ""}`;
+const classOf = (it: Mention) => `at fm${drawnOf(it) || it.ref ? " fd" : ""}${it.ref ? " fref" : ""}${it.ref?.session ? " fses" : ""}`;
 export function iconsOf(it: Mention): [name: string, value: string][] {
-  if (drawnOf(it)) return [];
+  if (drawnOf(it) || it.ref) return [];
   const { dark, light } = iconUrlsOf(it.path ?? it.name);
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);
 }
@@ -85,12 +89,22 @@ export function mentionNode(text: string, name: Said, mention: Mention): HTMLEle
     const own = Object.assign(document.createElement("span"), { className: "mfd sycn" });
     own.dataset.says = mention.name;
     own.append(Object.assign(document.createElement("span"), { className: "hid", textContent: text }));
-    it.append(drawing(CALLED[mention.called]), own);
+    it.append(drawing(CALLED[mention.called.is]), own);
     return it;
   }
   it.className = classOf(mention);
   for (const [key, value] of iconsOf(mention)) it.style.setProperty(key, value);
-  if (text.length > LONG) it.style.whiteSpace = "normal";
+  if (text.length > LONG && !mention.ref) it.style.whiteSpace = "normal";
+  if (mention.ref) {
+    const { path, color, label } = mention.ref;
+    const icon = drawing(path) as SVGElement;
+    icon.style.color = color;
+    const hidden = (text: string) => Object.assign(document.createElement("i"), { className: "hid", textContent: text });
+    const around = aroundLabel(text, label);
+    it.append(icon, hidden(around?.[0] ?? text), around ? label : "", hidden(around?.[1] ?? ""));
+    if (!around) it.dataset.says = label;
+    return it;
+  }
   const icon = drawnOf(mention);
   if (icon) it.append(drawing(ui[icon]));
   for (const piece of piecesOf(text, name)) {
@@ -100,7 +114,7 @@ export function mentionNode(text: string, name: Said, mention: Mention): HTMLEle
   return it;
 }
 
-const CLASSES: Partial<Record<Typed["kind"], string>> = { strong: "mb", emphasized: "mi", struck: "ms", code: "mc", command: "" };
+const CLASSES: Partial<Record<Typed["kind"], string>> = { underlined: "mu", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", command: "" };
 
 /** A mark that is not seen. It stays in the text, so that what is copied and found is what was sent. */
 const Fold = ({ text, name = "", says }: { text: string; name?: string; says?: string | undefined }) =>
@@ -117,10 +131,11 @@ export function SaidText({ text, names, open, lead = null, size = 16, isLine = f
   const from = lead?.length ?? 0;
   const head = lead && <LeadText lead={lead} text={text} size={size} />;
   const words = (from: number, to: number) => <Words text={text} from={from} to={to} parts={parts} names={names} open={open} />;
-  if (isLine || !parts.some((it) => LINES.has(it.kind))) return <>{head}{words(from, text.length)}</>;
+  const tables = useMemo(() => (isLine ? [] : tablesIn(text).filter((it) => it.from >= from)), [text, isLine, from]);
+  if (isLine || (!tables.length && !parts.some((it) => LINES.has(it.kind)))) return <>{head}{words(from, text.length)}</>;
   let at = 0;
   let code: Colored[][] = [];
-  return text.split("\n").map((line, n) => {
+  const lineOf = (line: string, n: number) => {
     const start = at;
     const end = start + line.length;
     at = end + 1;
@@ -156,7 +171,34 @@ export function SaidText({ text, names, open, lead = null, size = 16, isLine = f
       );
       default: return <span key={n} data-line="">{start < from ? head : null}{words(Math.max(start, from), end)}{!line && <br />}</span>;
     }
-  });
+  };
+  const rowOf = (line: string, n: number, count: number) => {
+    const start = at;
+    at += line.length + 1;
+    const cells = cellsIn(line).slice(0, count);
+    return (
+      <span key={n} data-line="" className={`mtr ${n === 1 ? "mtu" : ""}`} role={n === 1 ? "none" : "row"}>
+        {n === 1 ? <span><Fold text={line} /></span> : cells.map((it, c) => (
+          <span key={c} role={n ? "cell" : "columnheader"}>
+            <Fold text={line.slice(c ? cells[c - 1]!.to : 0, it.from)} />{words(start + it.from, start + it.to)}{c === cells.length - 1 && <Fold text={line.slice(it.to)} />}
+          </span>
+        ))}
+      </span>
+    );
+  };
+  const all = [];
+  const lines = text.split("\n");
+  for (let n = 0; n < lines.length; n += 1) {
+    const table = tables.find((it) => it.from === at);
+    if (!table) {
+      all.push(lineOf(lines[n]!, n));
+      continue;
+    }
+    const own = text.slice(table.from, table.to).split("\n");
+    all.push(<span key={n} className="mtb" role="table">{own.map((it, row) => rowOf(it, row, table.rows[0]!.length))}</span>);
+    n += own.length - 1;
+  }
+  return all;
 }
 const LINES = new Set<Typed["kind"]>(["heading", "quote", "item", "task", "rule", "fence", "block"]);
 
@@ -177,7 +219,7 @@ function Words({ text, from, to, parts, names, open }: { text: string; from: num
     const link = around.find((it) => it.kind === "link");
     const to = link && (/^\]\((.+)\)$/.exec(text.slice(link.to, own.find((it) => it.kind === "mark" && it.from === link.to)?.to ?? link.to))?.[1] ?? text.slice(link.from, link.to));
     const shown = name?.mention ? <Named text={words} name={name} mention={name.mention} open={open} />
-      : name?.called ? <span className={`stk ${calledClass(name.called)}`} title={spelled(words)}><Line d={CALLED[name.called.is]} size={16} /><Fold text={words} name="sycn" says={name.called.name} /></span>
+      : name?.called ? <CalledName text={words} called={name.called} />
       : name ? <span className={name.isMark ? "at onpage" : "at"}>{spelled(words)}</span>
       : around.some((it) => it.kind === "code") ? spelled(words) : <Plain text={words} />;
     const linked = to ? <Link to={to} text={words}>{shown}</Link> : shown;
@@ -185,18 +227,39 @@ function Words({ text, from, to, parts, names, open }: { text: string; from: num
   });
 }
 
+function CalledName({ text, called }: { text: string; called: Called }) {
+  const near = useContext(PullsNear);
+  useEffect(() => () => cards.leaves(called), [called]);
+  return (
+    <span
+      className={`stk ${calledClass(called)}`} title={near ? "" : spelled(text)}
+      onMouseEnter={(event) => near && showsCalled(event.currentTarget, called, near.at)} onMouseLeave={cards.leave}
+    >
+      <Line d={CALLED[called.is]} size={16} /><Fold text={text} name="sycn" says={called.name} />
+    </span>
+  );
+}
+
 function Named({ text, name, mention, open }: { text: string; name: Said; mention: Mention; open: (it: Mention) => void }) {
-  useEffect(() => hide, []);
+  useEffect(() => () => {
+    hide();
+    cards.leaves(mention);
+  }, [mention]);
   const icon = drawnOf(mention);
+  const { ref } = mention;
+  const around = ref && aroundLabel(text, ref.label);
+  const near = useContext(PullsNear);
   const press = () => {
     hide();
+    cards.hide();
     open(mention);
   };
   return (
     <span
-      className={classOf(mention)} role="button" tabIndex={0} title=""
-      style={{ ...Object.fromEntries(iconsOf(mention)), ...(text.length > LONG ? { whiteSpace: "normal" } : {}) } as CSSProperties}
-      onMouseEnter={(event) => tips.show(event.currentTarget, mention.tip)} onMouseLeave={hide}
+      className={classOf(mention)} data-says={ref && !around ? spelled(ref.label) : undefined} role="button" tabIndex={0} title=""
+      style={{ ...Object.fromEntries(iconsOf(mention)), ...(text.length > LONG && !ref ? { whiteSpace: "normal" } : {}) } as CSSProperties}
+      onMouseEnter={(event) => { if (!near || !showsMention(event.currentTarget, mention, near.at)) tips.show(event.currentTarget, mention.tip); }}
+      onMouseLeave={() => { hide(); cards.leave(); }}
       onClick={press}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -205,7 +268,7 @@ function Named({ text, name, mention, open }: { text: string; name: Said; mentio
       }}
     >
       {icon && <Ui of={icon} />}
-      {piecesOf(text, name).map((it, n) => (it.isHidden ? <i key={n} className="hid">{spelled(it.text)}</i> : <Fragment key={n}>{spelled(it.text)}</Fragment>))}
+      {ref ? <><Line d={ref.path} size={16} color={ref.color} /><i className="hid">{spelled(around?.[0] ?? text)}</i>{around && spelled(ref.label)}<i className="hid">{spelled(around?.[1] ?? "")}</i></> : piecesOf(text, name).map((it, n) => (it.isHidden ? <i key={n} className="hid">{spelled(it.text)}</i> : <Fragment key={n}>{spelled(it.text)}</Fragment>))}
     </span>
   );
 }

@@ -670,8 +670,11 @@ colors or `NO_COLOR` the colors are turned around. It stays until the next key o
   so the mark never stands over nothing.
 - **An image is drawn under its row where the terminal can.** It starts in the body's column, right
   under `Image · shot.png`, with no border and no caption, on at most 60 columns and 16 rows
-  ([rules](tech/terminal-attachments.md#an-image-in-the-transcript)). It is the only thing on the surface
-  that is not text, and only the owner puts one there. A terminal that shows none has the row alone.
+  ([rules](tech/terminal-attachments.md#an-image-in-the-transcript)). Nothing else on the surface
+  is not text. A terminal that shows none has the row alone.
+- **A picture that the model shows** has the same row, with the name in `PROSE` and underlined, because a click
+  opens it. Its caption is `DIM`, beside the name, or under it where the picture is drawn
+  ([rules](tech/pictures.md#in-the-terminal)). The rows have no mark, as they are neither a step nor a reply.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
   on the band when the line it carried failed — a `/nonesuch` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
@@ -2151,6 +2154,10 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   code, metadata and headings inside a quote keep their own attributes. When
   the margin cannot hold the quote's furniture, the furniture gives way before
   the prose does.
+- **Alerts:** a quote that begins with GitHub's `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+  `[!WARNING]`, or `[!CAUTION]` has that word as its first row, in `BOLD` and without
+  the brackets. Word and spine are in `STEER`, `HEADING`, `AGENT`, `WARN`, and `ALERT`
+  in that order, and the prose stands upright. Any other word in brackets is text.
 - **Tables:** a rounded Unicode grid — `╭ ┬ ╮`, `│`, `├ ┼ ┤`, `╰ ┴ ╯` and `─` in
   `FAINT` — with a bold header row and a mid rule beneath it; an entirely empty
   header row is not drawn. Columns are as wide as their widest cell, and any room

@@ -386,6 +386,18 @@ impl<'a> Page<'a> {
                 self.command(call_id);
                 self.output(payload);
             }
+            EventPayload::PicturesShown { pictures, .. } => {
+                self.by(Speaker::Assistant);
+                let shown = pictures.iter().map(|it| {
+                    let name = code(&self.clean(&it.name));
+                    it.caption.as_ref().map_or_else(
+                        || name.clone(),
+                        |caption| format!("{name} ({})", inline(&self.clean(caption))),
+                    )
+                });
+                let shown: Vec<_> = shown.collect();
+                self.note(&format!("Showed {}", shown.join(", ")));
+            }
             EventPayload::ShellFinished {
                 shell_id, command, ..
             } => {
