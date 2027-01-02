@@ -46,6 +46,8 @@ mod packages;
 mod pulls;
 mod reflection;
 mod settings;
+mod skills;
+mod themes;
 mod voice;
 mod widgets;
 mod workflows;
@@ -122,6 +124,11 @@ pub use settings::{
     ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote,
     ReleaseNotes, RunDoctor, SetSetting, Settings, UnsetSetting,
 };
+pub use skills::{
+    DefinedSkill, DefinedSkills, DeleteSkill, ListSkills, ReadSkill, SkillStarts, SkillText,
+    SkillWritten, WriteSkill,
+};
+pub use themes::{ListThemes, ThemeColors, ThemeFiles};
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceReady, VoiceState, VoiceText,
@@ -316,6 +323,11 @@ methods! {
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
         DeleteAgent => "agents.delete" -> EmptyResult,
+        ListSkills => "skills.list" -> DefinedSkills,
+        ReadSkill => "skills.read" -> SkillText,
+        WriteSkill => "skills.write" -> SkillWritten,
+        DeleteSkill => "skills.delete" -> EmptyResult,
+        ListThemes => "themes.list" -> ThemeFiles,
         ListPackages => "packages.list" -> InstalledPackages,
         FindPackage => "packages.find" -> PackageFinding,
         FindPackageUpdate => "packages.find_update" -> PackageUpdateFinding,

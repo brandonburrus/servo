@@ -117,7 +117,7 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
     if old.theme != new.theme {
         new.color(app);
     }
-    system::follow(app, &new);
+    system::follow(app, &old, &new);
     // Another change may have come meanwhile, so the last one to get here keeps and shows what is chosen now.
     let state = app.state::<Mutex<Look>>();
     let look = state.lock().map_err(|error| error.to_string())?;

@@ -383,7 +383,8 @@ impl ProjectContent {
 
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
     /// and with nothing else changed. `old` is `None` for a file that was not there, and `new`
-    /// for one that is gone.
+    /// for one that is gone. The other files of a skill are no files of the project without its
+    /// `SKILL.md`, so they may go with it.
     pub(crate) fn changed_only(
         &self,
         after: &Self,
@@ -396,6 +397,18 @@ impl ProjectContent {
             return false;
         };
         let mut expected = self.files.clone();
+        let skill = Path::new(&path);
+        if new.is_none()
+            && skill.file_name() == Some(OsStr::new(SKILL_FILE))
+            && let Some(folder) = skill.parent()
+        {
+            let found: BTreeSet<&str> = after.files().into_iter().collect();
+            expected.retain(|(file, _)| {
+                *file == path
+                    || !Path::new(file).starts_with(folder)
+                    || found.contains(file.as_str())
+            });
+        }
         let at = expected.iter().position(|(file, _)| *file == path);
         match (at, old, new) {
             (Some(at), Some(old), _) if expected[at].1 != hash(old) => return false,
