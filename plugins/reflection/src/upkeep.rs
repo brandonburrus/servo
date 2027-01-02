@@ -3,7 +3,8 @@
 //!
 //! No session is the reason, so nothing of one is read. Code finds what does not exist any
 //! more, a model finds the rest, and it names entries by their number, so that it writes no text
-//! that ends up in a file. What comes of it is a suggestion to take an entry out.
+//! that ends up in a file. What comes of it is a suggestion to take an entry out, or to have a
+//! hook run the command that an entry asks for each time.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -13,19 +14,24 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use servo_agent_plugin_sdk::CommandHook;
+use servo_agent_plugin_sdk::helpers::front_matter;
 use servo_agent_plugin_sdk::helpers::git::HostGit;
 use servo_agent_plugin_sdk::helpers::program::Limits;
 
 use crate::entries::{Entry, entries};
 use crate::files;
 use crate::kept::Kept;
+use crate::scripts::{self, Ready, Scripts};
 use crate::suggest::{Because, CONTEXT, Does, Project, Stands};
 
 const FILE: &str = "files.json";
 /// How long there is at least between two looks, in seconds.
 pub(crate) const WEEK: i64 = 7 * 24 * 60 * 60;
-/// The most that one look suggests.
+/// The most entries that one look suggests to take out.
 const MOST: usize = 5;
+/// The most hooks that one look suggests.
+const HOOKS: usize = 2;
 /// How long git may look for files that were deleted.
 const GIT: Duration = Duration::from_secs(20);
 /// The most that it may say. A large repository has a long list of files.
@@ -78,11 +84,45 @@ struct Told {
     entry: Entry,
     /// What it names that does not exist any more.
     gone: Vec<String>,
+    /// Whether its file is for the whole project and not for a part of it.
+    is_for_all: bool,
+}
+
+impl Told {
+    fn stands(&self) -> Stands {
+        Stands {
+            path: self.path.clone(),
+            line: self.entry.text.clone(),
+        }
+    }
+}
+
+/// Whether the file `path`, which says `text`, is for the whole project.
+fn is_for_all(path: &str, text: &str) -> bool {
+    let whole = |value: &Value| match value {
+        Value::Null => true,
+        Value::String(globs) => ["", "*", "**", "**/*"].contains(&globs.trim()),
+        Value::Array(globs) => globs.is_empty(),
+        _ => false,
+    };
+    let is_scoped = match front_matter::split(text) {
+        Ok(None) => false,
+        // Cursor's globs are often no YAML.
+        Ok(Some(matter)) => matter.fields().map_or(true, |fields| {
+            let scopes = ["globs", "applyTo", "paths"];
+            let mut scopes = scopes.iter().filter_map(|key| fields.get(*key));
+            scopes.any(|value| !whole(value))
+        }),
+        Err(_) => true,
+    };
+    !is_scoped && (path.starts_with('.') || !path.contains('/'))
 }
 
 /// The files as the model reads them.
 pub(crate) struct Over {
     all: Vec<Told>,
+    /// What a hook could run that none runs yet. Empty when no hook may be suggested.
+    ready: Vec<Ready>,
     pub(crate) digest: u64,
     pub(crate) long: Vec<String>,
 }
@@ -105,8 +145,32 @@ pub(crate) const INSTRUCTIONS: &str = "You look for entries that should be taken
      Answer with one JSON object and nothing else: {\"remove\": [{\"id\": 0, \"why\": \"same\", \
      \"other\": 1}]}, with an empty list when there is none.";
 
-pub(crate) fn schema() -> Value {
-    json!({
+/// What the call is told besides, when there is something that a hook could run.
+pub(crate) const COULD_RUN: &str = "\n\n\
+     Then look for an entry that a hook could carry out. An agent can forget an entry, and a hook \
+     runs one command by itself each time that the agent ends its turn, whatever it did. \
+     `commands` has the ones that this project could run, each with its `id` and, where it is \
+     known, what it `runs`. Name an entry with the command that does what it asks, when all of \
+     this holds:\n\
+     - The entry wants it each time that files were changed, or wants a state that the command \
+     brings about, such as formatted code or generated files that are up to date. \"Format the \
+     code before you commit\" is one too.\n\
+     - The command changes or makes files of the project by itself. Nobody reads what it prints, \
+     so a test, a check, or a linter that only reports is none, and neither is a formatter that \
+     only checks.\n\
+     - It does no harm after a turn that changed nothing, and takes seconds: no build, no \
+     install, no release, no migration, and nothing that reaches a server.\n\
+     - Nothing in the entry needs judgment about when or how to do it, and it is not for one \
+     folder or one kind of task only.\n\n\
+     When two commands do it, take the one that the entry names, and else a script of the project. \
+     When an entry asks for more than the command does, name it only if the command does a whole \
+     part of it. When in doubt, name none: most rules need an agent that thinks. Name at most \
+     two.\n\n\
+     Add `hooks` to the object, a list with {\"id\": 0, \"command\": 0} for each, where `id` is the \
+     entry and `command` the `id` of the command. It is an empty list when there is none.";
+
+pub(crate) fn schema(hooks: bool) -> Value {
+    let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["remove"],
@@ -120,12 +184,31 @@ pub(crate) fn schema() -> Value {
                 "other": { "type": ["integer", "null"] }
             }
         } } }
-    })
+    });
+    if hooks {
+        schema["required"] = json!(["remove", "hooks"]);
+        schema["properties"]["hooks"] = json!({ "type": "array", "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "command"],
+            "properties": { "id": { "type": "integer" }, "command": { "type": "integer" } }
+        } });
+    }
+    schema
 }
 
 #[derive(Deserialize)]
 struct Answer {
     remove: Vec<Named>,
+    #[serde(default)]
+    hooks: Vec<Runs>,
+}
+
+/// An entry, and the command that does what it asks.
+#[derive(Deserialize)]
+struct Runs {
+    id: usize,
+    command: usize,
 }
 
 #[derive(Deserialize)]
@@ -144,12 +227,14 @@ enum Why {
 }
 
 impl Over {
-    /// What the files of `project` say. It runs git and reads files.
-    pub(crate) fn of(project: &Project) -> Self {
+    /// What the files of `project` say, and what a hook could run beside those that `run`
+    /// already, when one may be suggested. It runs git and reads files.
+    pub(crate) fn of(project: &Project, run: Option<&[CommandHook]>) -> Self {
         let context = project.sources.find(&project.root);
         let mut all = Vec::new();
         let mut room = CONTEXT;
         for (group, path, text) in project.files(&context) {
+            let is_for_all = is_for_all(&path, &text);
             for entry in entries(&text) {
                 // What no longer fits is not looked at, and the first files hold the most.
                 let Some(left) = room.checked_sub(entry.text.len()) else {
@@ -161,24 +246,42 @@ impl Over {
                     path: path.clone(),
                     entry,
                     gone: Vec::new(),
+                    is_for_all,
                 });
             }
         }
-        find_gone(&project.root, &mut all);
+        let scripts = Scripts::of(&project.root);
+        find_gone(&project.root, &scripts, &mut all);
+        let ready = run.map_or_else(Vec::new, |run| {
+            let whole = all.iter().filter(|told| told.is_for_all);
+            let named = whole.flat_map(|told| spans(&told.entry.text));
+            scripts::ready(&project.root, &scripts, named, run)
+        });
         let mut hasher = DefaultHasher::new();
         for told in &all {
             (&told.path, &told.entry.text, &told.gone).hash(&mut hasher);
         }
+        for one in &ready {
+            (&one.command, &one.runs).hash(&mut hasher);
+        }
         Self {
             all,
+            ready,
             digest: hasher.finish(),
             long: context.too_long,
         }
     }
 
+    /// Whether there is something that a hook could run.
+    pub(crate) fn has_commands(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
     /// What a model is asked about them. `None` when there is nothing that it could find.
     pub(crate) fn input(&self) -> Option<String> {
-        if self.all.len() < 2 && self.all.iter().all(|told| told.gone.is_empty()) {
+        let could_run = self.has_commands() && !self.all.is_empty();
+        let could_go = self.all.len() > 1 || self.all.iter().any(|told| !told.gone.is_empty());
+        if !could_run && !could_go {
             return None;
         }
         let mut files: Vec<Value> = Vec::new();
@@ -198,10 +301,22 @@ impl Over {
                 })),
             }
         }
-        Some(json!({ "files": files }).to_string())
+        let mut input = json!({ "files": files });
+        if self.has_commands() {
+            let commands = self.ready.iter().enumerate().map(|(id, one)| {
+                let mut command = json!({ "id": id, "command": one.command });
+                if let Some(runs) = &one.runs {
+                    command["runs"] = json!(runs);
+                }
+                command
+            });
+            input["commands"] = commands.collect();
+        }
+        Some(input.to_string())
     }
 
-    /// The entries to take out by `answer`, each checked. `None` when it is no answer.
+    /// The entries to take out and the hooks by `answer`, each checked. `None` when it is no
+    /// answer.
     pub(crate) fn read(&self, answer: &str) -> Option<Vec<Does>> {
         let answer: Answer = crate::answer(answer)?;
         let (mut goes, mut stays) = (BTreeSet::new(), BTreeSet::new());
@@ -212,16 +327,12 @@ impl Over {
             };
             let twin = other.filter(|other| *other != id && !goes.contains(other));
             let twin = twin.and_then(|other| Some((other, self.all.get(other)?)));
-            let stands = |twin: &Told| Stands {
-                path: twin.path.clone(),
-                line: twin.entry.text.clone(),
-            };
             let because = match (why, twin) {
                 (Why::Gone, _) if !told.gone.is_empty() => Because::Gone(told.gone.clone()),
                 (Why::Same, Some((_, twin))) if twin.group == told.group => {
-                    Because::Same(stands(twin))
+                    Because::Same(twin.stands())
                 }
-                (Why::Against, Some((_, twin))) => Because::Against(stands(twin)),
+                (Why::Against, Some((_, twin))) => Because::Against(twin.stands()),
                 _ => continue,
             };
             if stays.contains(&id) || !goes.insert(id) {
@@ -231,11 +342,25 @@ impl Over {
                 stays.extend(other);
             }
             found.push(Does::Remove {
-                from: stands(told),
+                from: told.stands(),
                 because,
             });
             if found.len() == MOST {
                 break;
+            }
+        }
+        let mut taken = BTreeSet::new();
+        for Runs { id, command } in answer.hooks {
+            let told = self.all.get(id);
+            let told = told.filter(|told| told.is_for_all && !goes.contains(&id));
+            let (Some(told), Some(ready)) = (told, self.ready.get(command)) else {
+                continue;
+            };
+            if taken.len() < HOOKS && taken.insert(command) {
+                found.push(Does::Hook {
+                    command: ready.command.clone(),
+                    from: Some(told.stands()),
+                });
             }
         }
         Some(found)
@@ -251,14 +376,17 @@ pub(crate) fn still_holds(project: &Project, path: &str, because: &Because) -> b
                 .iter()
                 .all(|place| !project.root.join(place).exists()),
         }),
-        Because::Same(other) | Because::Against(other) => {
-            let context = project.sources.find(&project.root);
-            let mut files = project.files(&context).into_iter();
-            files.any(|(_, path, text)| {
-                path == other.path && entries(&text).iter().any(|it| it.text == other.line)
-            })
-        }
+        Because::Same(other) | Because::Against(other) => is_there(project, other),
     }
+}
+
+/// Whether the entry `wanted` still stands in its file.
+pub(crate) fn is_there(project: &Project, wanted: &Stands) -> bool {
+    let context = project.sources.find(&project.root);
+    let mut files = project.files(&context).into_iter();
+    files.any(|(_, path, text)| {
+        path == wanted.path && entries(&text).iter().any(|it| it.text == wanted.line)
+    })
 }
 
 /// The spans of `text` that are written as code.
@@ -267,7 +395,7 @@ fn spans(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The paths in a span, as they are written.
-fn paths(span: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn paths(span: &str) -> impl Iterator<Item = &str> {
     let words = span.split_whitespace();
     words.filter_map(|word| {
         let word = word.trim_end_matches(['.', ',', ';', ':', ')', '/']);
@@ -300,8 +428,7 @@ fn places(file: &str, what: &str) -> Vec<String> {
 
 /// Say of each entry what it names that is gone. A path counts when git knows that it was there,
 /// so that an example, a branch, or a file that a build makes is none.
-fn find_gone(root: &Path, all: &mut [Told]) {
-    let scripts = Scripts::of(root);
+fn find_gone(root: &Path, scripts: &Scripts, all: &mut [Told]) {
     let mut missing: Vec<(usize, String, Vec<String>)> = Vec::new();
     for (at, told) in all.iter_mut().enumerate() {
         for span in spans(&told.entry.text) {
@@ -336,7 +463,7 @@ fn find_gone(root: &Path, all: &mut [Told]) {
 }
 
 /// What git prints in `root`, when it ends in time and well.
-fn git<'a>(root: &Path, args: impl IntoIterator<Item = &'a str>) -> Option<String> {
+pub(crate) fn git<'a>(root: &Path, args: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let limits = Limits::new(GIT).with_stdout(PRINTED);
     let args = ["--literal-pathspecs"].into_iter().chain(args);
     HostGit::at(root).run(args, &[], limits).ok()?.text()
@@ -357,93 +484,6 @@ fn deleted(root: &Path, wanted: &BTreeSet<&String>) -> BTreeSet<String> {
     let names = git(root, args.into_iter().chain(wanted)).unwrap_or_default();
     let names = names.split(['\0', '\n']).filter(|name| !name.is_empty());
     names.map(str::to_owned).collect()
-}
-
-/// The names of the scripts that the project has. `None` where they are not known.
-#[derive(Default)]
-struct Scripts {
-    /// Of every `package.json`.
-    packages: Option<BTreeSet<String>>,
-    /// Of the `Taskfile.yml` at the top.
-    tasks: Option<BTreeSet<String>>,
-}
-
-impl Scripts {
-    fn of(root: &Path) -> Self {
-        Self {
-            packages: packages(root),
-            tasks: ["Taskfile.yml", "Taskfile.yaml"]
-                .iter()
-                .find_map(|name| std::fs::read_to_string(root.join(name)).ok())
-                .and_then(|text| tasks(&text)),
-        }
-    }
-
-    /// Whether the command `line` runs a script that is not there.
-    fn lacks(&self, line: &str) -> bool {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (names, name) = match *words.as_slice() {
-            ["npm" | "pnpm" | "yarn" | "bun", "run", name, ..] => (&self.packages, name),
-            ["task", name, ..] => (&self.tasks, name),
-            _ => return false,
-        };
-        let is_name = name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || ":-_.".contains(c));
-        is_name && names.as_ref().is_some_and(|names| !names.contains(name))
-    }
-}
-
-fn packages(root: &Path) -> Option<BTreeSet<String>> {
-    let tracked = git(root, ["ls-files", "-z"]).unwrap_or_else(|| "package.json".to_owned());
-    let files = tracked.split('\0');
-    let files = files.filter(|path| path.rsplit('/').next() == Some("package.json"));
-    let mut names = None;
-    for file in files {
-        let text = std::fs::read_to_string(root.join(file)).ok()?;
-        let package: Value = serde_json::from_str(&text).ok()?;
-        let scripts = package["scripts"].as_object();
-        let names: &mut BTreeSet<String> = names.get_or_insert_default();
-        names.extend(scripts.into_iter().flatten().map(|(name, _)| name.clone()));
-    }
-    names
-}
-
-/// The names under `tasks:`. `None` when some can come from elsewhere or have another name.
-fn tasks(text: &str) -> Option<BTreeSet<String>> {
-    let elsewhere = |line: &str| {
-        let line = line.trim_start();
-        line.starts_with("includes:") || line.starts_with("aliases:")
-    };
-    if text.lines().any(elsewhere) {
-        return None;
-    }
-    let after = text.lines().skip_while(|line| line.trim_end() != "tasks:");
-    let inside = after
-        .skip(1)
-        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '#']));
-    let is_text = |line: &&str| {
-        let line = line.trim_start();
-        !line.is_empty() && !line.starts_with('#')
-    };
-    let lines: Vec<&str> = inside.filter(is_text).collect();
-    let indent = |line: &str| line.len() - line.trim_start().len();
-    let first = indent(lines.first()?);
-    let names = lines.iter().filter(|line| indent(line) == first);
-    let names = names.map(|line| {
-        let line = line.trim();
-        let name = match line.strip_prefix(['\'', '"']) {
-            Some(quoted) => quoted.split(['\'', '"']).next(),
-            // A name can have a colon in it, and the last one ends it.
-            None => line
-                .split(": ")
-                .next()
-                .map(|name| name.trim_end_matches(':')),
-        };
-        name.filter(|name| !name.contains('*')).map(str::to_owned)
-    });
-    names.collect()
 }
 
 #[cfg(test)]
