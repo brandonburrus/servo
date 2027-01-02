@@ -46,6 +46,29 @@ pub(crate) enum BindError {
 /// path has to be one nobody else can be serving. The listener belongs to the
 /// runtime this is called in.
 pub(crate) fn bind_private(socket: &Path) -> Result<UnixListener, BindError> {
+    let listener = bind_for_any_runtime(socket)?;
+    listener
+        .set_nonblocking(true)
+        .and_then(|()| UnixListener::from_std(listener))
+        .map_err(BindError::Bind)
+}
+
+/// The same for a program in the sandbox to connect to, at a path of its own. The socket is
+/// taken away with the others of this process.
+pub fn private_listener() -> io::Result<(PathBuf, std::os::unix::net::UnixListener)> {
+    let socket = socket_path();
+    match bind_for_any_runtime(&socket) {
+        Ok(listener) => Ok((socket, listener)),
+        Err(
+            BindError::Folder(error)
+            | BindError::NotPrivate(error)
+            | BindError::Bind(error)
+            | BindError::Restrict(error),
+        ) => Err(error),
+    }
+}
+
+fn bind_for_any_runtime(socket: &Path) -> Result<std::os::unix::net::UnixListener, BindError> {
     let folder = socket.parent().unwrap_or(Path::new(""));
     crate::store::create_dir_private(folder).map_err(BindError::Folder)?;
     // The fallback root is `/tmp`, where any user can pre-create a directory
@@ -54,7 +77,7 @@ pub(crate) fn bind_private(socket: &Path) -> Result<UnixListener, BindError> {
     // and the process that connects to it.
     check_private_dir(folder).map_err(BindError::NotPrivate)?;
     let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket).map_err(BindError::Bind)?;
+    let listener = std::os::unix::net::UnixListener::bind(socket).map_err(BindError::Bind)?;
     if let Err(error) = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600)) {
         // A socket others can reach is no better than no private directory:
         // remove it rather than leave it behind for a later start to trust.

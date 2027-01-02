@@ -1189,6 +1189,8 @@ impl Prepared {
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
             .with_read_only(held.read_only);
+        let passages = self.passages(session);
+        let context = context.with_passages(passages(held.read_only));
         let context = match &self.overrides.agent {
             Some(agent) => crate::described::shell::held(context, agent.described()),
             None => context,
@@ -1212,7 +1214,8 @@ impl Prepared {
                 let context = context
                     .clone()
                     .with_read_only(true)
-                    .with_read_only_except(Some(folders));
+                    .with_read_only_except(Some(folders))
+                    .with_passages(passages(true));
                 let first = factory.create(&context)?;
                 Ok(followed(first, &context, in_force.as_ref(), &factory))
             }
@@ -1223,6 +1226,39 @@ impl Prepared {
         let first = followed(first, &context, in_force.as_ref(), &factory);
         let holding = Holding::new(first, held.hold);
         Ok(Arc::new(Offline::new(Arc::new(holding), held.offline)))
+    }
+
+    /// Opens what a plugin does outside of the sandbox for the commands of `session`, given
+    /// whether they may change nothing.
+    fn passages(
+        &self,
+        session: Option<&servo_agent_core::OpenSession>,
+    ) -> impl Fn(bool) -> Vec<servo_agent_plugin_sdk::Passage> + Send + Sync + use<> {
+        let keeper = self
+            .plugins
+            .service::<dyn servo_agent_plugin_sdk::PassageKeeper>();
+        // No command that runs for an agent from elsewhere gets the owner's login. Without a
+        // sandbox, or without a network in it, nothing goes through one.
+        let is_used = self.overrides.agent.is_none()
+            && self.enforces_read_only()
+            && self.config.sandbox.network.mode == servo_agent_plugin_sdk::NetworkMode::Open;
+        let keeper = keeper.get().filter(|_| is_used);
+        let folder = session.map(|open| {
+            let plugins = open.dir().join(servo_agent_plugin_sdk::PLUGIN_STATE_DIR);
+            plugins.join("github").join("gh")
+        });
+        move |read_only| {
+            let Some((keeper, folder)) = keeper.as_ref().zip(folder.as_ref()) else {
+                return Vec::new();
+            };
+            // Without one, commands are as they were before there were any.
+            let Ok((socket, listener)) = servo_agent_core::private_listener() else {
+                return Vec::new();
+            };
+            let place = servo_agent_plugin_sdk::PassagePlace::new(listener, socket, folder);
+            let passage = keeper.open(place.with_read_only(read_only));
+            passage.into_iter().collect()
+        }
     }
 
     /// Whether the executor `sandbox.mode` names can keep a session from writing to
@@ -1285,6 +1321,9 @@ impl Prepared {
         let agent = self.overrides.agent.as_ref();
         let home = agent.and_then(|agent| agent.described().shell.home.clone());
         let home = home.or_else(|| user_home(&self.env));
+        // An agent from elsewhere signs nothing in the owner's name.
+        let ssh_agent = self.env.get("SSH_AUTH_SOCK").filter(|_| agent.is_none());
+        let ssh_agent = ssh_agent.map(PathBuf::from);
         let read_deny = servo_agent_plugin_sdk::resolve_read_deny(
             home.as_deref(),
             &self.config.sandbox.read_deny,
@@ -1301,6 +1340,7 @@ impl Prepared {
         .with_session_dir(session_dir)
         .with_session_id(session_id)
         .with_read_deny(read_deny)
+        .with_ssh_agent(ssh_agent)
         .with_policy(self.config.sandbox.network.clone())
         .with_audit_path(audit_path)
         .with_audit(audit)
