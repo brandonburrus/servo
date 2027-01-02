@@ -37,7 +37,7 @@ const LINES: { id: Format; name: string; key: string; type: string }[] = [
 ];
 /** The layouts that are compared. */
 type Layout = "page" | "grown" | "sheet";
-const layoutNow = (): Layout => { const it = (window as { layout?: Layout }).layout; return it ?? "page"; };
+const layoutNow = (): Layout => { const it = (window as { layout?: Layout }).layout; return it ?? "grown"; };
 /** What has a button of its own where there is little room. The others are in the menu. */
 const FEW = new Set<Format>(["strong", "emphasized", "underlined", "code", "bullets", "tasks"]);
 const NARROW = "M14.500 1.500 9.500 6.500M9.500 2.500v4h4M1.500 14.500l5-5M2.500 9.500h4v4";

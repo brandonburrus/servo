@@ -11,7 +11,7 @@ a{color:inherit}a:hover{color:inherit}
 /* What stands over something else: menus, cards, groups of buttons. All of it is solid. */
 .glass{background:var(--g1);box-shadow:inset 0 0 0 1px var(--hair),0 10px 28px -12px var(--shade)}
 /* Only the message field has a gradient and a lit edge. */
-.glass:where(.field){box-shadow:inset 0 0 0 .75px var(--rim),inset 0 1px 0 var(--top),inset 0 -1px 0 var(--rim),0 10px 28px -12px var(--shade)}.glass.field{background:linear-gradient(180deg,rgba(255,255,255,.105),rgba(255,255,255,.055)),var(--sheet)}.light .glass.field{background:linear-gradient(180deg,rgba(255,255,255,.6),rgba(255,255,255,.36)),var(--sheet)}
+.glass:where(.field){box-shadow:inset 0 0 0 .75px var(--rim),inset 0 1px 0 var(--top),inset 0 -1px 0 var(--rim),0 10px 28px -12px var(--shade)}.glass.field{background:color-mix(in srgb,#fff 8%,var(--sheet))}.light .glass.field{background:color-mix(in srgb,#fff 48%,var(--sheet))}
 .cap{display:flex;gap:2px;padding:3px;border-radius:19px}.well{background:var(--well)}.paper{background:var(--paper)}.pill{background:var(--fill)}
 .tl{width:12px;height:12px;border-radius:50%;display:block}.dot{width:8px;height:8px;border-radius:50%;background:var(--c6);display:block;flex:none}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ib,.tx,.ch,.send,.opt,.row{transition:background-color calc(var(--t)*90ms) linear,transform calc(var(--t)*140ms) var(--out)}
