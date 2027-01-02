@@ -317,7 +317,7 @@ function Merge({ at, number, isDraft, says }: { at: Conversation; number: number
 }
 
 /** What the owner says yes to before Auto-Merge goes on. */
-function Agree({ at, number }: { at: Conversation; number: number }) {
+export function Agree({ at, number }: { at: Conversation; number: number }) {
   const it = useStore(at.merging);
   if (it.asks?.number !== number) return null;
   const { all } = it.asks;
