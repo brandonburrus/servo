@@ -135,7 +135,7 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
                 "",
                 "[turn] [--here] [--files turn|now] | take [session] [--undo]"
             ),
-            ("rename", "", "<name>"),
+            ("rename", "", "[name]"),
             ("model", "", "[provider/model]"),
             ("inspect", "", ""),
             ("effort", "thinking", "[level]"),

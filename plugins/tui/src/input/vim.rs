@@ -235,6 +235,8 @@ impl Input {
 
     /// Another text took the place of the line, with nothing of the old one to go back to.
     pub(super) fn replaced(&mut self) {
+        self.past.clear();
+        self.word_end = None;
         let cursor = self.cursor;
         if let Some(vim) = &mut self.vim {
             vim.entered = None;
@@ -776,6 +778,15 @@ impl Input {
             vim.redo.clear();
         }
         self.trim();
+    }
+
+    /// Undo the last change, the one that is being typed too.
+    pub(super) fn undo_step(&mut self) -> bool {
+        self.keep_change();
+        self.commit();
+        let edits = self.edits;
+        self.undo(1);
+        self.edits != edits
     }
 
     fn undo(&mut self, count: usize) {

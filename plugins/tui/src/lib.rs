@@ -67,6 +67,7 @@ mod offers;
 mod opener;
 mod opening;
 mod pace;
+mod page_keys;
 mod pager;
 mod palette_style;
 mod panes;

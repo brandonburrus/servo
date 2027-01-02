@@ -51,7 +51,12 @@ impl App {
         if self.input.normal().is_none() || matches!(key.code, KeyCode::Modifier(_)) {
             return Some(key);
         }
-        if keymap.focus(&key).is_none()
+        // With vim the letter of `Alt+B` is a command that came right behind an `Esc`.
+        let free = matches!(
+            keymap.focus(&key),
+            None | Some(KeyAction::WordLeft | KeyAction::WordRight)
+        );
+        if free
             && let KeyCode::Char(ch) = key.code
         {
             if ch == '[' && key.modifiers == KeyModifiers::CONTROL {

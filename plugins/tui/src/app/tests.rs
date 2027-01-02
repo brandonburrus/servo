@@ -6997,13 +6997,13 @@ fn an_action_with_no_key_cannot_be_run() {
 
 #[test]
 fn a_moved_scroll_key_moves_the_view_and_the_old_key_does_not() {
-    let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+k" } }"#);
+    let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+q" } }"#);
     app.viewport = 10;
     app.bottom = 40;
     app.scroll = 40;
     app.key(keyed_press(KeyCode::PageUp, KeyModifiers::NONE));
     assert!(app.follow, "PageUp was given up");
-    app.key(keyed_press(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(keyed_press(KeyCode::Char('q'), KeyModifiers::CONTROL));
     assert!(!app.follow, "the moved key pages");
     assert_eq!(app.scroll, 30);
 }
@@ -11589,4 +11589,72 @@ fn every_text_of_an_event_is_cleaned() {
     app.apply(shell_finished("s1", "ls", 0, &noisy()));
     let output = tools(&app).last().map(|tool| tool.output.clone());
     assert_eq!(output.as_deref().map(str::trim), Some(clean));
+}
+
+#[test]
+fn alt_with_a_letter_that_has_no_action_types_nothing() {
+    let mut app = app();
+    type_in(&mut app, "one two");
+    let alt = |ch| keyed_press(KeyCode::Char(ch), KeyModifiers::ALT);
+    app.key(alt('z'));
+    assert_eq!(app.input.text(), "one two");
+    app.key(alt('b'));
+    assert_eq!(app.input.cursor(), 4);
+    app.key(alt('f'));
+    assert_eq!(app.input.cursor(), 7);
+    app.key(alt('@'));
+    assert_eq!(app.input.text(), "one two@", "some keyboards write signs with it");
+}
+
+#[test]
+fn a_draft_that_ctrl_c_cleared_is_in_the_history() {
+    let mut app = app();
+    type_in(&mut app, "a long thought");
+    ctrl(&mut app, 'c');
+    assert!(app.input.is_empty());
+    app.key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(app.input.text(), "a long thought");
+}
+
+#[test]
+fn ctrl_z_asks_for_the_shell() {
+    assert_eq!(ctrl(&mut app(), 'z'), Action::Suspend);
+}
+
+#[test]
+fn undo_and_delete_to_the_end_have_keys() {
+    let mut app = app();
+    type_in(&mut app, "one two");
+    app.key(KeyEvent::from(KeyCode::Home));
+    ctrl(&mut app, 'k');
+    assert_eq!(app.input.text(), "");
+    // As terminals send Ctrl+/ and Ctrl+_.
+    ctrl(&mut app, '7');
+    assert_eq!(app.input.text(), "one two");
+}
+
+fn type_in(app: &mut App, text: &str) {
+    for ch in text.chars() {
+        app.key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+}
+
+#[test]
+fn q_leaves_a_page_of_a_command() {
+    use crate::app::modal::{PageId, Shown};
+    use crate::pager::Pager;
+    use servo_agent_plugin_sdk::Page;
+
+    let mut app = app();
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let pager = Box::new(Pager::new(Page::text("Look", "text"), 24));
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    app.modal.as_mut().expect("it is up").standing.stand();
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.keys_shown);
+    app.key(KeyEvent::from(KeyCode::Char('q')));
+    assert!(app.shown().is_some(), "the first key puts the list away");
+    app.key(KeyEvent::from(KeyCode::Char('q')));
+    assert!(app.shown().is_none());
 }

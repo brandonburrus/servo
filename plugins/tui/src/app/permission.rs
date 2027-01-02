@@ -42,7 +42,7 @@ use super::{
     Action, AgentAsk, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, shorten,
 };
 use crate::input::Input;
-use crate::keymap::{Context, KeyAction, Keymap};
+use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
 
@@ -865,8 +865,7 @@ impl App {
                 }
             }
             None => {
-                if let KeyCode::Char(character) = key.code
-                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                if let Some(character) = Key::typed(key)
                     && let Some(input) = ask.typing()
                 {
                     type_line(input, &character.to_string());

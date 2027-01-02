@@ -32,7 +32,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use servo_agent_plugin_sdk::{
-    Page, PageAct, PageAnswer, PageContent, PageDetail, PagePart, PageQuestion, is_invisible,
+    Page, PageAct, PageAnswer, PageContent, PageDetail, PageKey, PagePart, PageQuestion,
+    is_invisible,
 };
 use tokio::sync::oneshot;
 use unicode_width::UnicodeWidthStr;
@@ -608,6 +609,23 @@ impl Pager {
                 _ => None,
             },
         }
+    }
+
+    /// Whether a letter typed now is a key, and not text.
+    pub(crate) fn takes_letters(&self) -> bool {
+        self.question.is_none()
+            && self.review().is_none()
+            && !self.browser().is_some_and(Browser::is_typing)
+    }
+
+    /// Whether something that can be done on the page has `key`.
+    pub(crate) fn has(&self, key: PageKey) -> bool {
+        let actions = match &self.content {
+            Content::Browser(browser) => browser.actions(),
+            Content::Diagram(flow) => flow.actions(),
+            _ => Vec::new(),
+        };
+        actions.iter().any(|action| action.key == Some(key))
     }
 
     /// Take a key for the question that is up, if one is.

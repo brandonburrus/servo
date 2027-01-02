@@ -3,6 +3,7 @@ use super::*;
 /// A list with no rows.
 fn empty(source: Source, scanning: bool) -> Menu {
     Menu {
+        meant: None,
         word: None,
         rows: Vec::new(),
         typed: String::new(),
@@ -755,4 +756,21 @@ fn an_issues_row_keeps_its_kind_beside_a_long_title() {
     for wide in 1..24 {
         line(wide, &row, "12", false, &palette);
     }
+}
+
+#[test]
+fn a_command_is_found_by_any_part_of_its_name_after_those_that_begin_with_it() {
+    let commands = ["permissions", "session-export", "export", "exit"].map(command);
+    let menu = Menu::commands(&commands, "/ex").expect("a list");
+    let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["export", "exit", "session-export"]);
+}
+
+#[test]
+fn a_command_that_nothing_matches_offers_the_nearest() {
+    let commands = ["help", "model"].map(command);
+    let meant = |typed| Menu::commands(&commands, typed).expect("a list").meant;
+    assert_eq!(meant("/hlep").as_deref(), Some("help"));
+    assert_eq!(meant("/modle").as_deref(), Some("model"));
+    assert_eq!(meant("/something"), None);
 }

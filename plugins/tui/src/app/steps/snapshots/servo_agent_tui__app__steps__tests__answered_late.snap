@@ -16,4 +16,4 @@ expression: "box_of(&drawn(&mut app, 80, 16))"
  │ What's next?                                                             → │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
- a/model                                     Shift+Enter Newline  Ctrl+O Browse
+ a/model                                         \ Enter Newline  Ctrl+O Browse
