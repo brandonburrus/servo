@@ -4,21 +4,25 @@ use std::sync::Mutex;
 use serde_json::json;
 use servo_agent_plugin_sdk::protocol::SessionId;
 use servo_agent_plugin_sdk::protocol::connection::{
-    CallCanvas, CanvasData, CanvasDrawn, Canvases, DrawCanvas, KeepDrawing, KeepForCanvas,
-    LookAtCanvas, ReadCanvas, SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasData, CanvasDrawn, Canvases, DrawCanvas, KeepDrawing,
+    KeepForCanvas, LookAtCanvas, ReadCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::{
-    Canvas, CanvasAction, CanvasLink, CanvasOpened, CanvasSurface, ChildSpec, FileHost, SessionOps,
+    BrowserAllowed, CallId, CancellationToken, Canvas, CanvasAction, CanvasLink, CanvasOpened,
+    CanvasSurface, ChildSpec, FileHost, GrantDecision, GrantRequest, PluginConfig, SessionOps,
     SessionRef, SessionState, Spawned,
 };
 
 use super::*;
+use crate::sites::Sites;
 use crate::tests::Capture;
 
 /// A session with a folder, and everything that was recorded in it.
 struct Session {
     ctx: SessionCtx,
     origin: WorkOrigin,
+    /// What the owner was asked to let a page load from, as `page: site`.
+    asked: Mutex<Vec<String>>,
 }
 
 impl SessionRef for Session {
@@ -47,6 +51,23 @@ impl SessionOps for Session {
 
     fn plugin_ctx(&self, _: &str) -> Option<SessionCtx> {
         Some(self.ctx.clone())
+    }
+
+    /// The owner lets a page have whatever is called a CDN.
+    async fn ask_browser(
+        &self,
+        wants: GrantRequest,
+        _: Option<&CallId>,
+        _: &CancellationToken,
+    ) -> Result<BrowserAllowed> {
+        let GrantRequest::PageSite { page, site, .. } = wants else {
+            unreachable!("it has no browser")
+        };
+        locked(&self.asked).push(format!("{page}: {site}"));
+        Ok(match site.starts_with("cdn.") {
+            true => BrowserAllowed::for_long(GrantDecision::Once),
+            false => BrowserAllowed::refused(format!("the user did not allow {site}")),
+        })
     }
 }
 
@@ -189,6 +210,10 @@ impl Setup {
     }
 
     fn of(origin: WorkOrigin) -> Self {
+        Self::with(origin, Sites::default())
+    }
+
+    fn with(origin: WorkOrigin, sites: Sites) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let state = SessionState::new();
         state.set_session_dir(Some(temp.path().join("session")));
@@ -198,16 +223,21 @@ impl Setup {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let to = Arc::clone(&recorded);
         state.set_recorder(Arc::new(move |_, kind, data| {
-            assert_eq!(kind, servo_agent_plugin_sdk::view::CanvasNote::KIND);
+            let kinds = [servo_agent_plugin_sdk::view::CanvasNote::KIND, "site"];
+            assert!(kinds.contains(&kind), "{kind}");
             locked(&to).push(data);
         }));
         let ctx = state.ctx(&SessionId::from("s"), temp.path(), crate::ID);
         let link = CanvasLink::from(true);
         Self {
             temp,
-            command: CanvasCommand(Arc::new(Hub::new(link.clone(), Arc::default()))),
+            command: CanvasCommand(Arc::new(Hub::new(link.clone(), Arc::default(), sites))),
             link,
-            session: Arc::new(Session { ctx, origin }),
+            session: Arc::new(Session {
+                ctx,
+                origin,
+                asked: Mutex::default(),
+            }),
             recorded,
         }
     }
@@ -305,6 +335,78 @@ async fn a_page_has_a_copy_of_the_styles_unless_it_is_plain() {
     assert!(it.refused("style c").await.contains("no canvas c"));
     // The model does not read them as part of the page.
     assert!(it.done("read a").await.ends_with("last:\n<p>a\n"));
+}
+
+#[tokio::test]
+async fn a_page_loads_from_the_sites_that_the_user_lets_it() {
+    let settings = json!({"sites": {"fonts.test": "allow", "ads.test": "deny"}});
+    let config = PluginConfig::new(settings.as_object().unwrap().clone());
+    let it = Setup::with(WorkOrigin::Owner, Sites::of(&config).unwrap());
+    it.file("a.html", "<title>A page</title>");
+    let hub = &it.command.0;
+    let sites = async |name: &str| {
+        let asked = ReadCanvas::new(name);
+        hub.read(&it.session.ctx, asked).await.unwrap().sites
+    };
+    let lines = async |line: &str| {
+        let out = it.done(line).await;
+        let lines: Vec<String> = out.lines().skip(1).map(str::to_owned).collect();
+        lines
+    };
+    let line =
+        "show a.html --site cdn.test --site=https://api.test/ --site ads.test --site fonts.test";
+    assert_eq!(
+        lines(line).await,
+        [
+            "It may load from cdn.test.",
+            "It may not load from api.test: the user did not allow api.test.",
+            "It may not load from ads.test: the user's settings do not allow ads.test.",
+            "It may load from fonts.test.",
+        ]
+    );
+    let asked = ["A page: cdn.test", "A page: api.test"];
+    assert_eq!(*locked(&it.session.asked), asked);
+    assert_eq!(sites("a").await, ["cdn.test", "fonts.test"]);
+    assert_eq!(
+        hub.list(&it.session.ctx).unwrap().canvases[0].sites,
+        ["cdn.test"]
+    );
+    assert!(locked(&it.recorded).contains(&json!({"name": "a", "site": "cdn.test"})));
+
+    // The next version has them without a question, and a page of another name has not.
+    it.done("show a.html --site cdn.test").await;
+    it.done("show a.html --name b").await;
+    assert_eq!(locked(&it.session.asked).len(), 2);
+    assert_eq!(sites("a").await, ["cdn.test", "fonts.test"]);
+    assert_eq!(sites("b").await, ["fonts.test"]);
+
+    // The owner can let it have one below the page.
+    let allow = |name: &str, site: &str| {
+        let asked = AllowCanvasSite::new(name, site);
+        hub.allow(&it.session.ctx, asked)
+            .map_err(|it| it.message().to_owned())
+    };
+    allow("b", "api.test").unwrap();
+    assert_eq!(sites("b").await, ["api.test", "fonts.test"]);
+    for (name, site, why) in [
+        ("b", "ads.test", "settings do not allow"),
+        ("b", "127.0.0.1", "is no site"),
+        ("c", "api.test", "no canvas c"),
+    ] {
+        assert!(
+            allow(name, site).unwrap_err().contains(why),
+            "{name} {site}"
+        );
+    }
+    for number in 0..18 {
+        allow("b", &format!("a{number}.test")).unwrap();
+    }
+    allow("b", "a18.test").unwrap();
+    assert!(allow("b", "a19.test").unwrap_err().contains("at most 20"));
+
+    let (code, _, err) = it.run("show a.html --site http://a.test").await;
+    assert_eq!(code, 2);
+    assert!(err.contains("is no site"), "{err}");
 }
 
 #[tokio::test]
@@ -484,7 +586,11 @@ async fn a_plugin_s_canvas_is_opened_and_used() {
     assert_eq!(effect("do board get").await, CommandEffect::Session);
     assert_eq!(effect("show a.html b c").await, CommandEffect::Session);
     // Without its plugin there is nothing to show.
-    let later = CanvasCommand(Arc::new(Hub::new(CanvasLink::from(true), Arc::default())));
+    let later = CanvasCommand(Arc::new(Hub::new(
+        CanvasLink::from(true),
+        Arc::default(),
+        Sites::default(),
+    )));
     assert!(later.0.list(ctx).unwrap().canvases.is_empty());
 }
 
@@ -543,7 +649,7 @@ async fn a_page_from_a_server_keeps_its_address_while_the_server_changes() {
     );
 
     // Another time that the session is there, whoever shows it has it opened.
-    let later = Hub::new(it.link.clone(), Arc::default());
+    let later = Hub::new(it.link.clone(), Arc::default(), Sites::default());
     let (one, two) = tokio::join!(
         later.read(ctx, ReadCanvas::new("live")),
         later.read(ctx, ReadCanvas::new("live"))
@@ -553,7 +659,7 @@ async fn a_page_from_a_server_keeps_its_address_while_the_server_changes() {
 
     open(json!({"fails": true})).await.unwrap_err();
     it.link.offer("a", Vec::new());
-    let gone = Hub::new(it.link.clone(), Arc::default());
+    let gone = Hub::new(it.link.clone(), Arc::default(), Sites::default());
     let gone = gone.read(ctx, ReadCanvas::new("live")).await.unwrap_err();
     assert!(gone.message().contains("is gone"), "{gone}");
 }

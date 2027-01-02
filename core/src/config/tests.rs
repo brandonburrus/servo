@@ -5361,6 +5361,54 @@ fn an_arbitrary_manifest_rule_narrows_any_plugin_id_and_limit_key() {
     assert_eq!(config.plugins["throttle"]["limits"]["burst"], json!(2));
 }
 
+/// A stand-in with sites that a project may only take away.
+struct SitesStub;
+
+#[async_trait::async_trait]
+impl Plugin for SitesStub {
+    fn manifest(&self) -> Manifest {
+        const RULES: &[NarrowRule] = &[NarrowRule::deny_only("sites")];
+        Manifest::new("throttle", "0.0.0", "sites stub").with_narrow(RULES)
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_project_denies_what_its_owner_allows_and_allows_nothing() {
+    let mut user: Value = serde_json::from_str(user_config_with_model()).expect("json");
+    user["throttle"] = json!({"sites": {"a.example": "allow"}});
+    let loads = |project: Value| {
+        let dir = tree(&[
+            ("home/config.json", &user.to_string()),
+            (".git/HEAD", ""),
+            (".servo.json", &json!({ "throttle": project }).to_string()),
+        ]);
+        grant_project(&dir);
+        load_with_plugin(&project_sources(&dir), std::sync::Arc::new(SitesStub))
+    };
+    let config = loads(json!({"sites": {"a.example": "deny", "b.example": "deny"}}));
+    let sites = &config.expect("it only denies").plugins["throttle"]["sites"];
+    assert_eq!(*sites, json!({"a.example": "deny", "b.example": "deny"}));
+    assert!(loads(json!({})).is_ok());
+    for (sites, problem) in [
+        (
+            json!({"b.example": "allow"}),
+            "sets throttle.sites.b.example to \"allow\", and a project may only deny",
+        ),
+        (
+            json!("allow"),
+            "sets throttle.sites to \"allow\", and a project may only deny",
+        ),
+    ] {
+        let refused = loads(json!({ "sites": sites })).expect_err("refused");
+        assert_eq!(refused.problem(), problem);
+        assert!(refused.source().expect("a file").ends_with(".servo.json"));
+    }
+}
+
 /// The error of a config whose layers set `github` so, with the file it names.
 fn naming(user: Value, project: Value) -> Result<Value, (String, String)> {
     let mut config: Value = serde_json::from_str(user_config_with_model()).expect("json");

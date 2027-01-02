@@ -268,7 +268,7 @@ pub(crate) const PAGES: [(&str, &str); 21] = [
 pub(crate) mod canvas {
     pub(crate) const HELP: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain] [--site HOST]...
        canvas style [<name>]
        canvas ls [<name>]
        canvas read <name>
@@ -283,6 +283,7 @@ says more than text: a chart, a table to sort, a diagram, a design to choose fro
 file, and show it again under the same name after you change it.
 
 The page has no network. Scripts, styles, and pictures are in the file or are files in its folder.
+What it has to have from a site, the user can allow: see --site in `canvas show --help`.
 In the page:
   servo.saved        what it kept the last time, or null
   servo.save(value)  keep up to 1 MB as JSON, which is there again after a restart
@@ -297,7 +298,7 @@ canvases too, which `canvas ls` lists, and you use them with `open` and `do`.
 
     const SHOW: &str = concat!(
         "\
-usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain]
+usage: canvas show <file> [--name N] [--title T] [--icon I] [--plain] [--site HOST]...
 
 Show an HTML file, or replace the canvas of that name with it. It keeps what it saved. Without
 --name it has the name of the file, and without --title that of the page. --icon gives its tab an
@@ -305,6 +306,11 @@ icon that `canvas style --help` lists, unless the user chose one. --plain leaves
 for a page that is to look like something else, such as the design of a website. The last 10
 versions are kept. Scripts, styles, and pictures that the page names must be in the folder of the
 file, and all of it is at most 10 MB. It prints the errors that the page had while it loaded.
+
+--site cdn.jsdelivr.net asks the user to let the page load from that host, with https. Give it once
+for each. The page can then send there whatever it holds, so ask only for what it cannot do
+without, such as live data or a large library. The page is shown either way, and a yes stays for
+its name.
 
 ",
         exit_codes!()

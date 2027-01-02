@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::connection::{
-    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen, Canvases,
-    DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, McpViews, ReadCanvas, SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasPage, CanvasSeen,
+    Canvases, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, McpViews, ReadCanvas,
+    SetCanvasIcon,
 };
 use crate::{Result, SessionCtx};
 
@@ -305,6 +306,13 @@ pub trait SessionCanvases: Send + Sync + 'static {
     ///
     /// There is none of that name, or the icon has no name that could be one.
     fn set_icon(&self, ctx: &SessionCtx, asked: SetCanvasIcon) -> Result<()>;
+
+    /// The owner lets one of the model's pages load from a site.
+    ///
+    /// # Errors
+    ///
+    /// There is no such page, that is no site, or the config denies it.
+    fn allow(&self, ctx: &SessionCtx, asked: AllowCanvasSite) -> Result<()>;
 
     /// Its page runs an action.
     ///
