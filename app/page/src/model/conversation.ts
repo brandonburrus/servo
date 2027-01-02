@@ -1434,6 +1434,11 @@ export class Conversation extends Store {
     if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
+  /** Put commands at the prompt of a terminal, which comes to the front. They wait there for the owner. */
+  putsInTerminal(commands: string) {
+    this.terminals?.puts(commands);
+    this.showPanel(true, "Terminal");
+  }
   /** Show a file in the panel, among all that the session changed. */
   showChanged(path: string) {
     this.changes.seek(path);

@@ -9,6 +9,7 @@
 .sv.light{--card:#f8f2e4}.sv.light .setw{--card:#f8f2e4}
 .sv :is(.nfind,.me,.cap,.agents,.segs:not(.tabs),.well:not(.segs,.pvw)){background:var(--up);box-shadow:none}
 .sv header :is(.cap,.br,.pbn).glass{background:var(--up);box-shadow:none}
+.sv .toend{background:var(--up)}.sv .toend:hover{background:var(--on1)}
 .sv :is(.wsh.sel,.row[aria-current=true],.side .pill.glide,.nd.on,.pg.on,.at-nav.on){background:var(--on1)}
 .sv:not(.light) .setw:not(.whole) .card2 .well:not(.segs),.sv:not(.light) .sheet .card2 .well:not(.segs){background:var(--on1)}
 .setw.whole>nav{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
