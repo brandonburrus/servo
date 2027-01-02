@@ -2639,6 +2639,17 @@
             "string",
             "null"
           ]
+        },
+        "view": {
+          "description": "The view of an MCP server that asks, when one does.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingView"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3985,6 +3996,22 @@
       "required": [
         "name",
         "dir"
+      ]
+    },
+    "AskingView": {
+      "description": "The view of an MCP server that asks for a line, and not the model. A page can press its own\nbuttons, so nobody has to have pressed one.",
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "server"
       ]
     },
     "AssistantBlock": {

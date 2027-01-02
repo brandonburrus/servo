@@ -447,6 +447,39 @@ async fn the_frame_of_canvases_is_no_part_of_this_address() {
 }
 
 #[tokio::test]
+async fn the_frame_of_a_view_reaches_the_sites_in_its_address_alone() {
+    let running = Running::new().await;
+    let host = format!("localhost:{}", running.port);
+    let open = running
+        .get("/view.html?connect=https://a.example,wss://*.b.example:8443&resources=https://c.example", &host)
+        .await;
+    for it in [
+        "connect-src https://a.example wss://*.b.example:8443;",
+        "img-src data: blob: https://c.example;",
+        "sandbox allow-scripts;",
+        "frame-ancestors 'self'",
+    ] {
+        assert!(open.contains(it), "{it} in {open}");
+    }
+    let closed = running.get("/view.html?connect=&resources=", &host).await;
+    assert!(closed.contains("connect-src 'none';"), "{closed}");
+    for odd in [
+        "",
+        "?connect=*&resources=",
+        "?connect=http://a.example&resources=",
+        "?connect=https://localhost&resources=",
+        "?connect=&resources=https://a.example;",
+    ] {
+        let view = running.get(&format!("/view.html{odd}"), &host).await;
+        assert!(
+            view.contains("script-src 'unsafe-inline' blob:;"),
+            "{odd}: {view}"
+        );
+        assert!(view.contains("connect-src 'none'"), "{odd}: {view}");
+    }
+}
+
+#[tokio::test]
 async fn it_stops_with_its_pages() {
     let mut running = Running::new().await;
     let (mut socket, ..) = running.let_in().await;

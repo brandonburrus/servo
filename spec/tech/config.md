@@ -1020,8 +1020,7 @@ Future domains, owned by existing roadmap slices, are:
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
 - **Canvases** (`F68`, `F164`, `F165`): `experimental.browser.sites`, what the browser of the Mac app may open, a map from a site to `"allow"` or `"deny"`, is
-  built. Planned are `canvas.sites`, the same for what a page may load from, and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
-  "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
+  built. Planned is `canvas.sites`, the same for what a page may load from. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites-planned), [browser canvas](browser.md#which-sites)).
 - **Memory** (`F131`): the user-only `memory.approve`, `none`, `model`, `reflection`, or `both`, and `memory.remind`, `true` unless set ([memory](memory.md#configuration)).
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and

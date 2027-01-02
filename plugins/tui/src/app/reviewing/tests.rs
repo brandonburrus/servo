@@ -67,6 +67,7 @@ fn a_flagged_command_the_person_refused_is_theirs() {
     let cause = PermissionCause::reviewer("it publishes", 2, false);
     app.apply(event(CommittedPayload::PermissionRequested {
         shell: None,
+        view: None,
         permission_id: "perm_1".into(),
         call_id: Some("call_1".into()),
         line: "git push".to_owned(),

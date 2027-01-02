@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0182](0182-a-plugin-s-canvas-is-a-page-with-actions.md)
+**Amended by**: [ADR-0182](0182-a-plugin-s-canvas-is-a-page-with-actions.md), [ADR-0190](0190-the-views-of-mcp-servers-stand-in-the-conversation.md)
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0054](0054-command-permissions.md)
 
 ## Context
