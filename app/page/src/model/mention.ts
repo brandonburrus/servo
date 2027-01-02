@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { type Attached, isTerminal } from "./attach";
 import type { Content } from "./files";
 import { type Name, namesOf } from "./names";
+import { titled } from "./words";
 import { type Pictures, urlOf } from "./pictures";
 import { spelled } from "./seen";
 
@@ -25,6 +26,8 @@ export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark"> {
   /** Up to the next space, where the text is still typed. */
   end?: number;
   mention?: Mention | undefined;
+  /** A skill or an agent, by a name that can be read. */
+  called?: { is: "skill" | "agent"; name: string };
 }
 
 const baseOf = (path: string) => path.slice(path.replace(/\/$/, "").lastIndexOf("/") + 1).replace(/\/$/, "");
@@ -89,7 +92,7 @@ export function saidIn(text: string, files: Attached[], kept?: Kept, pictures?: 
     const own = files.find((one) => one.tag === text.slice(it.from, it.end) || one.tag === text.slice(it.from, it.to));
     const mention = own ? mentionOf(own) : kept && sentMention(it, kept, pictures, used);
     const isKnown = it.sign === "#" ? kept?.files?.some((one) => one.path === `#${it.path}`) : kept?.agents?.includes(it.path);
-    return mention || isKnown ? [{ ...it, mention }] : [];
+    return mention || isKnown ? [{ ...it, mention, ...(!mention && it.sign === "@" ? { called: { is: "agent", name: titled(it.path) } as const } : {}) }] : [];
   });
 }
 

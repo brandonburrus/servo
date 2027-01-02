@@ -1,24 +1,25 @@
-/* A command that began something: the owner's message as a card, in the color of the command and with its name as the title. */
+/* A command that began something: the owner's message as a card on the ground of every other message, with what it began as its title, over a line. */
 .sv{--flow:#8f8dff}.sv.light{--flow:#4a45d6}
 .sy-c1{--sy:var(--c1)}.sy-c3{--sy:var(--c3)}.sy-c4{--sy:var(--c4)}.sy-c7{--sy:var(--c7)}.sy-c8{--sy:var(--c8)}.sy-flow{--sy:var(--flow)}
-.sym{align-self:flex-end;box-sizing:border-box;width:460px;max-width:100%;border-radius:19px;overflow:hidden;background:var(--msg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sy) 38%,transparent)}
-.sym header{display:flex;align-items:center;gap:9px;min-height:40px;padding:0 15px;background:color-mix(in srgb,var(--sy) 17%,transparent);font-size:14px;line-height:20px}
-.sym header>svg:first-child{color:var(--sy)}.sym header b{flex:1;font-weight:600}.sym .syl{flex:none;display:flex;margin-right:-3px}
+.sym{align-self:flex-end;box-sizing:border-box;width:460px;max-width:100%;border-radius:18px;overflow:hidden;background:var(--up)}
+.sym header{display:flex;align-items:center;gap:9px;min-height:40px;padding:0 16px;font-size:14px;line-height:20px}.sym header:not(:last-child){border-bottom:1px solid var(--hair)}
+.sym header>svg:first-child{color:var(--sy,var(--accent))}.sym header b{flex:1;font-weight:600}.sym .syl{flex:none;display:flex;margin-right:-3px}
 .sys{flex:none;max-width:60%;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}.sys.good{color:var(--ok);font-weight:600}
 .sv .sym button.sys{color:var(--dim)}.sv .sym button.sys:enabled:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}.sym button:disabled{cursor:default}
-.syt{margin:0;padding:10px 15px 12px;font-size:calc(16px*var(--tz,1));line-height:calc(24px*var(--tz,1));white-space:pre-line;overflow-wrap:anywhere;text-wrap:pretty}.syt .at{color:var(--blue)}
-.syb{font-weight:600}.syb:not(:last-child){padding-bottom:8px}
-.syo{margin:9px;border-radius:11px;border:1.5px dashed color-mix(in srgb,var(--sy) 55%,transparent)}.syo .syt{padding:9px 12px 10px}.syo.on{border-style:solid;border-color:color-mix(in srgb,var(--sy) 30%,transparent)}
-.syw{display:flex;flex-wrap:wrap;gap:2px 10px;padding:8px 12px;border-top:1px solid color-mix(in srgb,var(--sy) 30%,transparent);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
-.syr{padding:7px 15px 9px;font-size:14px;line-height:20px}.syr>div{display:flex;align-items:center;gap:9px;min-height:30px}.syr svg{color:var(--dim)}
+.syt{margin:0;padding:10px 16px 12px;font-size:calc(16px*var(--tz,1));line-height:calc(24px*var(--tz,1));white-space:pre-line;overflow-wrap:anywhere;text-wrap:pretty}.syt .at{color:var(--blue)}
+.syb{font-weight:600}.syb:not(:last-child){padding-bottom:6px}
+.syo{margin:9px;border-radius:9px;border:1.5px dashed color-mix(in srgb,var(--ink) 22%,transparent)}.syo .syt{padding:9px 12px 10px}.syo.on{border-style:solid;border-color:var(--hair)}
+.syw{display:flex;flex-wrap:wrap;gap:2px 10px;padding:8px 12px;border-top:1px solid var(--hair);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.syr{padding:6px 16px 8px;font-size:14px;line-height:20px}.syr>div{display:flex;align-items:center;gap:9px;min-height:30px}.syr svg{color:var(--dim)}
 .syr i{margin-left:auto;font-style:normal;font-size:13px;color:var(--dim);white-space:nowrap}.syr .code .cut{font-family:var(--code);font-size:13px;font-variant-ligatures:none}.syr .code svg{margin-top:-1.5px}.syr .ok i{color:var(--ok);font-weight:600}
 .syr .kv{align-items:baseline;padding:5px 0;min-height:0}.syr .kv .cut{flex:none;min-width:64px;max-width:40%;color:var(--dim)}.syr .kv i{margin-left:0;min-width:0;font-size:14px;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}.syb~.syr{padding-top:0;padding-bottom:3px}
-.syk{display:flex;flex-wrap:wrap;gap:4px 18px;padding:12px 15px 3px;font-size:14px;line-height:20px}.syk span{display:flex;align-items:center;gap:6px}.syk svg{stroke:var(--sy)}
-.syn{margin:0;padding:2px 15px 12px;font-size:13px;line-height:20px;color:var(--dim)}.syn:nth-child(2){padding-top:10px}
-.syp{display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px 0;padding:4px 15px 12px;font-size:13px;line-height:18px;color:var(--dim);font-variant-numeric:tabular-nums}
-.syp>div{flex:0 0 100%;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}.syp i{display:block;height:100%;border-radius:2px;background:var(--sy);transition:width calc(var(--t)*240ms) var(--out)}
-.sv .syf{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;min-height:40px;padding:0 15px;border-top:1px solid color-mix(in srgb,var(--sy) 26%,transparent);font-size:14px;line-height:20px;text-align:left}
-.syf>span{flex:none;color:var(--dim)}.sv .syf b{flex:1;font-weight:600;color:var(--ink)}.syf svg{color:var(--sy);flex:none}.syf:hover{background:var(--hov)}.syf:nth-child(2){border-top:0}
+.syk{display:flex;flex-wrap:wrap;gap:4px 18px;padding:11px 16px 3px;font-size:14px;line-height:20px}.syk span{display:flex;align-items:center;gap:6px}.syk svg{stroke:var(--dim)}
+.syn{margin:0;padding:2px 16px 12px;font-size:13px;line-height:20px;color:var(--dim)}.syn:nth-child(2){padding-top:10px}
+.syp{display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px 0;padding:4px 16px 12px;font-size:13px;line-height:18px;color:var(--dim);font-variant-numeric:tabular-nums}
+.syp>div{flex:0 0 100%;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}.syp i{display:block;height:100%;border-radius:2px;background:color-mix(in srgb,var(--ink) 60%,transparent);transition:width calc(var(--t)*240ms) var(--out)}
+.sv .syf{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;min-height:40px;padding:0 16px;border-top:1px solid var(--hair);font-size:14px;line-height:20px;text-align:left}
+.syf>span{flex:none;color:var(--dim)}.sv .syf b{flex:1;font-weight:600;color:var(--ink)}.syf svg{color:var(--dim);flex:none}.syf:hover{background:var(--hov)}.syf:nth-child(2){border-top:0}
 .mew:has(.sym) .mec{width:82%}
 /* The command that a message begins with. */
 .stk{font-weight:600;color:var(--sy,var(--accent));overflow-wrap:anywhere}.stk.sy-flow{color:inherit}.stk.sy-flow>svg{color:var(--sy)}.stk>svg{display:inline-block;margin-right:6px;vertical-align:-2.5px}.waits .stk>svg{margin-right:5px;vertical-align:-2px}
+.sycn:before{content:"\2060"}.sycn:after{content:attr(data-says)}

@@ -1,5 +1,6 @@
 import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import type { Lead } from "../model/began";
 import { type Mention, type Said, piecesOf } from "../model/mention";
@@ -9,7 +10,7 @@ import { Store, useStore } from "../model/store";
 import { type Typed, partsOf } from "../model/typed";
 import { LeadText } from "./Began";
 import { iconUrlsOf } from "./FileIcon";
-import { Ui } from "./icons";
+import { Line, Ui } from "./icons";
 import { Link, Plain } from "./Rich";
 
 /** Longer names may go on in the next line. */
@@ -161,6 +162,7 @@ function Words({ text, from, to, parts, names, open }: { text: string; from: num
     const link = around.find((it) => it.kind === "link");
     const to = link && (/^\]\((.+)\)$/.exec(text.slice(link.to, own.find((it) => it.kind === "mark" && it.from === link.to)?.to ?? link.to))?.[1] ?? text.slice(link.from, link.to));
     const shown = name?.mention ? <Named text={words} name={name} mention={name.mention} open={open} />
+      : name?.called ? <span className="stk" title={spelled(words)}><Line d={name.called.is === "agent" ? ui.bot : guides["scroll-text"]} size={16} /><Fold text={words} name="sycn" says={name.called.name} /></span>
       : name ? <span className={name.isMark ? "at onpage" : "at"}>{spelled(words)}</span>
       : around.some((it) => it.kind === "code") ? spelled(words) : <Plain text={words} />;
     const linked = to ? <Link to={to} text={words}>{shown}</Link> : shown;

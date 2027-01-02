@@ -50,6 +50,16 @@ const LANGUAGES: Record<string, string> = {
 export const language = (name: string) =>
   Object.hasOwn(LANGUAGES, name.toLowerCase()) ? LANGUAGES[name.toLowerCase()]! : capital(name);
 
+/** Words that are not written like others in a name, since they are short for something or have a spelling of their own. */
+const SPELLED: Record<string, string> = Object.fromEntries([
+  ..."ADR AI API AWS CD CI CLI CSS CSV DB E2E FAQ GCP HTML HTTP ID JS JSON JWT LLM MCP PDF PR QA README RFC SDK SEO SQL SSH TS TUI UI URL UX XML YAML".split(" "),
+  "APIs", "GitHub", "GitLab", "iOS", "JavaScript", "LaTeX", "macOS", "npm", "OAuth", "PRs", "TypeScript", "URLs",
+].map((it) => [it.toLowerCase(), it]));
+const SMALL = new Set("a an and as at by for from in of on or the to with".split(" "));
+/** A name such as `review-the-pr` as a person writes it: Review the PR. */
+export const titled = (name: string) => name.split(/[-_\s]+/).filter(Boolean)
+  .map((it, n) => (Object.hasOwn(SPELLED, it) ? SPELLED[it]! : n && SMALL.has(it) ? it : capital(it))).join(" ");
+
 export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 /** Programs, whose names stay as they are typed. */

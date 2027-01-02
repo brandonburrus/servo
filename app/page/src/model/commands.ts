@@ -136,6 +136,13 @@ export function commandOffers(commands: Servo.SlashState[] | null, run: (name: s
   return [...known, ...own, ...added];
 }
 
+/** The command that is called `name`, in any case, as Servo finds it. */
+export function commandOf(all: Servo.SlashState[] | null | undefined, name: string): Servo.SlashState | undefined {
+  const own = name.toLowerCase();
+  return all?.find((it) => it.name.toLowerCase() === own || it.aliases?.some((one) => one.toLowerCase() === own));
+}
+export const ofKind = (all: Servo.SlashState[] | null | undefined, name: string) => commandOf(all, name)?.kind;
+
 /** The names of commands and skills, while a message begins with one. */
 export const commandsSource = (offers: () => Offer[], none = "No command is called that"): Source => ({
   label: "Commands and skills",

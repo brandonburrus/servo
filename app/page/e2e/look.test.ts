@@ -103,6 +103,27 @@ test("the chosen session stands out more than one under the pointer, and less th
   }
 });
 
+test("a card of a command has the ground of a message, a line under its title, and color only in its icon", async () => {
+  await open("scene=began");
+  const { message, dim, cards } = await page.run(() => ({
+    message: getComputedStyle(document.querySelector(".me")!).backgroundColor,
+    dim: getComputedStyle(document.querySelector(".sys:not(.good)")!).color,
+    cards: [...document.querySelectorAll(".sym")].map((it) => {
+      const own = getComputedStyle(it);
+      const head = it.querySelector("header")!;
+      return {
+        ground: own.backgroundColor, edge: own.boxShadow, head: getComputedStyle(head).backgroundColor,
+        line: getComputedStyle(head).borderBottomWidth, hasMore: !!head.nextElementSibling, icon: getComputedStyle(head.querySelector("svg")!).color,
+      };
+    }),
+  }));
+  expect(cards.length).toBeGreaterThan(5);
+  for (const { hasMore, icon, ...it } of cards) expect(it).toEqual({ ground: message, edge: "none", head: "rgba(0, 0, 0, 0)", line: hasMore ? "1px" : "0px" });
+  expect(cards.map((it) => it.icon)).not.toContain(dim);
+  expect(new Set(cards.map((it) => it.icon)).size).toBeGreaterThan(5);
+  expect(cards.some((it) => !it.hasMore)).toBe(true);
+});
+
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
   const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
