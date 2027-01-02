@@ -2,9 +2,11 @@ import type { Code } from "mdast";
 import type * as Servo from "servo-protocol";
 import { isFormulaFence } from "./formula";
 import { isData, spread } from "./folds";
+import { isPaper } from "./latex";
+import { isSecret, secretsOf } from "./secrets";
 
 /** What a block of code is, when it is more than its lines, and what it holds then. */
-export type Kind = "data" | "diff" | "shell" | "trace" | "log" | "table" | "svg" | "page" | "http" | "tree";
+export type Kind = "data" | "records" | "secret" | "cron" | "paper" | "diff" | "shell" | "trace" | "log" | "table" | "svg" | "page" | "http" | "tree";
 
 /** A longer one is only its lines, and has no colors either. */
 const MOST = 60_000;
@@ -15,11 +17,17 @@ export const wholeLines = (code: string) => code.slice(0, code.lastIndexOf("\n")
 
 /** The kind of `code`. Without a language, only what its lines say counts. */
 export function kindOf(code: string, language: string | null): Kind | null {
-  if (code.length > MOST) return null;
   const it = language?.toLowerCase() ?? "";
+  // However long it is, its values stay hidden.
+  if (isSecret(code, it)) return "secret";
+  if (code.length > MOST) return null;
   if (isData(it)) return "data";
+  if (it === "jsonl" || it === "ndjson") return "records";
+  if (it === "crontab" || it === "cron") return "cron";
+  if (it === "syslog") return "log";
+  if (/^(?:latex|tex)$/.test(it)) return isPaper(code) ? "paper" : null;
   if (/^(?:diff|patch)$/.test(it)) return filesOf(code).length ? "diff" : null;
-  if (it === "http" || it === "https") return "http";
+  if (/^(?:https?|mime|eml|email)$/.test(it)) return "http";
   if (it === "csv" || it === "tsv") return rowsOf(code, it).length > 1 ? "table" : null;
   if (it === "svg" || (/^(?:xml|html)?$/.test(it) && /^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/.test(code))) return "svg";
   if (it === "html" || it === "htm") return "page";
@@ -307,10 +315,12 @@ export function libraryRuns(lines: TraceLine[]): { from: number; to: number; cou
 
 export type Level = "error" | "warning" | "info" | "debug";
 const LEVEL = /\b(?:FATAL|CRITICAL|PANIC|ERROR|ERR|WARNING|WARN|INFO|NOTICE|DEBUG|TRACE)\b|(?<=\[)(?:fatal|critical|error|warning|warn|info|notice|debug|trace)(?=\])|(?<=\blevel=)"?(?:fatal|error|warning|warn|info|debug|trace)\b/;
-const LEVELS: [RegExp, Level][] = [[/^(?:fatal|critical|panic|err)/i, "error"], [/^warn/i, "warning"], [/^(?:info|notice)/i, "info"], [/./, "debug"]];
+/** The log of a system has no levels, and says it in words. */
+const SAYS = /\b(?:errors?|fail(?:ed|ure|s)?|fatal|panic|denied|refused|segfault|critical|warn(?:ing)?)\b/i;
+const LEVELS: [RegExp, Level][] = [[/^(?:fatal|critical|panic|err|fail|denied|refused|segfault)/i, "error"], [/^warn/i, "warning"], [/^(?:info|notice)/i, "info"], [/./, "debug"]];
 /** How bad a line of a log says that it is, and where it says so. */
-export function levelIn(line: string): { level: Level; from: number; to: number } | null {
-  const it = LEVEL.exec(line.slice(0, 120));
+export function levelIn(line: string, isSystem = false): { level: Level; from: number; to: number } | null {
+  const it = LEVEL.exec(line.slice(0, 120)) ?? (isSystem ? SAYS.exec(line.slice(0, 400)) : null);
   if (!it) return null;
   const word = it[0].replace(/^"/, "");
   return { level: LEVELS.find(([is]) => is.test(word))![1], from: it.index + it[0].length - word.length, to: it.index + it[0].length };
@@ -375,8 +385,34 @@ export interface Message {
 }
 const ASKS = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|QUERY) (\S+)(?: (HTTP\/[\d.]+))?\s*$/;
 const ANSWERS = /^(HTTP\/[\d.]+) (\d{3})(?: (.*))?$/;
-/** The requests and answers in `code`, in their order. */
-export function messagesOf(code: string): Message[] {
+/** The parts of a mail, each with headers of its own. */
+function mailOf(code: string): Message[] {
+  const marks = new Set([...code.matchAll(/\bboundary=(?:"([^"\n]+)"|([^\s;]+))/gi)].map((it) => `--${it[1] ?? it[2]}`));
+  const parts: string[][] = [[]];
+  for (const line of code.replace(/\r/g, "").split("\n")) {
+    if (marks.has(line.trimEnd().replace(/--$/, "")) || marks.has(line.trimEnd())) parts.push([]);
+    else parts.at(-1)!.push(line);
+  }
+  return parts.flatMap((lines, n) => {
+    const first = lines.findIndex((it) => it.trim());
+    if (first < 0) return [];
+    const end = lines.findIndex((it, n) => n > first && !it.trim());
+    // An empty line right after a boundary says that there are no headers. A mailbox has a line of its own before them.
+    const isHead = (n === 0 || first === 0) && /^[\w-]+:|^From \S[^\n]*\n[\w-]+:/.test(lines.slice(first, first + 2).join("\n"));
+    const head = isHead ? lines.slice(first, end < 0 ? lines.length : end) : [];
+    return [{
+      asks: null, answers: null, isData: false, body: (isHead ? (end < 0 ? [] : lines.slice(end + 1)) : lines.slice(first)).join("\n").trimEnd(),
+      headers: head.map((line) => {
+        const [, name, value] = /^([\w-]+:)(.*)$/.exec(line) ?? [];
+        return name ? { name, value: value! } : { name: "", value: line };
+      }),
+    }];
+  });
+}
+
+/** The requests and answers in `code`, in their order, or the parts of a mail. */
+export function messagesOf(code: string, language = "http"): Message[] {
+  if (!/^https?$/i.test(language)) return mailOf(code);
   const all: Message[] = [];
   let part: "headers" | "body" = "body";
   for (const line of code.replace(/\r/g, "").split("\n")) {
@@ -462,7 +498,8 @@ export function wordsIn({ lang, value }: Pick<Code, "lang" | "value">, language:
     case "shell": return shellOf(value).map((it) => it.text).join("\n");
     case "trace": return traceOf(value).map((it) => it.parts.map((part) => part.text).join("")).join("\n");
     case "table": return rowsOf(value, language!).flat().join(apart);
-    case "http": return messagesOf(value).map((it) => [
+    case "secret": return secretsOf(value, language?.toLowerCase() ?? "").map((it) => it.filter((one) => !one.isHidden).map((one) => one.text).join("")).join("\n");
+    case "http": return messagesOf(value, language!).map((it) => [
       it.asks ? [it.asks.method, it.asks.to, it.asks.version].filter(Boolean).join(" ") : "",
       it.answers ? [it.answers.status, it.answers.says, it.answers.version].filter(Boolean).join(" ") : "",
       ...it.headers.map((one) => one.name + one.value), it.body,

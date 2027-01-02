@@ -7,32 +7,45 @@ import { useLight } from "./light";
 import { PullsNear } from "./PullLinks";
 import { OpenLink, Unended } from "./Rich";
 
-/** A drawing or a page, and its code. `lines` has the rows of the code, of which some wait for a button. */
-export function Preview({ code, isPage, title, count, lines }: {
-  code: string; isPage: boolean; title: ReactNode; count: number; lines: (isOut: (at: number) => boolean) => ReactNode;
+/** What a code looks like, and the code itself. `lines` has its rows, of which some wait for a button. */
+export function Seen({ code, title, count, lines, starts, className = "", children }: {
+  code: string; title: ReactNode; count: number; lines: (isOut: (at: number) => boolean) => ReactNode;
+  /** Whether it shows before anybody asked. */
+  starts: boolean; className?: string;
+  /** What it looks like, and whether somebody asked for it. Nothing when it can't be shown. */
+  children: ((isAsked: boolean) => ReactNode) | null;
 }) {
-  const isOpen = useContext(Unended);
-  const frame = useContext(PullsNear)?.desk.host.frame;
-  const isLight = useLight();
   const own = useRef<HTMLFieldSetElement>(null);
   const cut = useCut(count, own);
-  const drawing = useMemo(() => (isPage || isOpen ? null : drawingOf(code, isLight)), [code, isPage, isOpen, isLight]);
   const [chosen, choose] = useState<boolean | null>(null);
-  const canShow = !isOpen && (isPage ? !!frame : !!drawing);
-  // A page with scripts could keep the app busy each time the conversation opens, so it waits for a click.
-  const shows = canShow && !cut.isSought && (chosen ?? (!isPage || isCalmPage(code)));
+  const shows = !!children && !cut.isSought && (chosen ?? starts);
   return (
-    <fieldset className={`cb ${!shows && cut.isCut ? "cut1" : ""}`} ref={own} data-seek>
+    <fieldset className={`cb ${!shows && cut.isCut ? "cut1" : ""} ${className}`} ref={own} data-seek>
       <legend>{title}</legend>
       <div className="cbh">
-        {canShow && <button type="button" className="tx" aria-pressed={!shows} onClick={() => choose(!shows)}>{shows ? "Show code" : "Show preview"}</button>}
+        {children && <button type="button" className="tx" aria-pressed={!shows} onClick={() => choose(!shows)}>{shows ? "Show code" : "Show preview"}</button>}
         <CopyButton text={() => code} name="Copy the code" />
       </div>
       {/* A search counts the words of the code also while the preview is shown. */}
       <pre hidden={shows}>{lines(cut.isOut)}</pre>
-      {shows && (drawing ? <Drawn it={drawing} /> : <Page key={`${!chosen} ${code}`} code={code} frame={frame!} isStill={!chosen} />)}
+      {shows && children(!!chosen)}
       {!shows && cut.button}
     </fieldset>
+  );
+}
+
+/** A drawing or a page, and its code. */
+export function Preview({ code, isPage, ...rest }: { code: string; isPage: boolean; title: ReactNode; count: number; lines: (isOut: (at: number) => boolean) => ReactNode }) {
+  const isOpen = useContext(Unended);
+  const frame = useContext(PullsNear)?.desk.host.frame;
+  const isLight = useLight();
+  const drawing = useMemo(() => (isPage || isOpen ? null : drawingOf(code, isLight)), [code, isPage, isOpen, isLight]);
+  const canShow = !isOpen && (isPage ? !!frame : !!drawing);
+  // A page with scripts could keep the app busy each time the conversation opens, so it waits for a click.
+  return (
+    <Seen code={code} {...rest} starts={!isPage || isCalmPage(code)}>
+      {canShow ? (isAsked) => (drawing ? <Drawn it={drawing} /> : <Page key={`${!isAsked} ${code}`} code={code} frame={frame!} isStill={!isAsked} />) : null}
+    </Seen>
   );
 }
 

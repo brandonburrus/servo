@@ -481,7 +481,7 @@ More rules:
   font, manifest, worker, and connection, its styles and those that the page writes into itself, as in the
   Mac app, and pictures of its own and from `blob:`;
   `frame-ancestors`, `base-uri`, and `form-action` of `'none'`; `nosniff`; `Referrer-Policy:
-  no-referrer`; and same-origin opener and resource policies. No answer allows another origin.
+  no-referrer`; and same-origin opener and resource policies. The worker that draws Graphviz may run WebAssembly and load nothing. No answer allows another origin.
 
 ## How it is built
 
