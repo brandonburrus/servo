@@ -117,6 +117,11 @@ export function tableSource({ children, align }: Table, ordered: number[], sourc
   const line = `| ${head!.children.map((_, n) => MARKS[align?.[n] ?? "none"]).join(" | ")} |`;
   return [own(head!), line, ...ordered.map((n) => own(rows[n]!))].join("\n");
 }
+/** Rows of text as a table in Markdown. The first one has the titles. */
+export function markdownOf(rows: string[][], align: NonNullable<Table["align"]>): string {
+  const own = (it: string[]) => `| ${it.map((text) => text.replace(/[\\|]/g, "\\$&").replace(/\s*\n\s*/g, " ")).join(" | ")} |`;
+  return [own(rows[0]!), `| ${rows[0]!.map((_, n) => MARKS[align[n] ?? "none"]).join(" | ")} |`, ...rows.slice(1).map(own)].join("\n");
+}
 const quoted = (text: string) => (/[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
 export const csvOf = (rows: string[][]) => rows.map((it) => it.map(quoted).join(",")).join("\r\n");
 

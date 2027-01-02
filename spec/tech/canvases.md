@@ -200,6 +200,8 @@ away.
 `app/page/public/frame.html`, which is the same few bytes for whoever asks. There is no camera, microphone, location,
 clipboard, download, dialog, worker, or new window.
 
+The preview of HTML in a reply of the app uses the same frame, without data and without a channel for the model's code. With `measures` the frame says once how high its page is, and with `isStill` no script of the page runs.
+
 - **Each page talks to the app through a channel of its own**, a `MessagePort` that is handed over once with the page, so one
   cannot speak for another. The app drops what is not on its list.
 - **The frame's file is locked by itself**: the header has `sandbox allow-scripts` too, so it has no part in Servo's address

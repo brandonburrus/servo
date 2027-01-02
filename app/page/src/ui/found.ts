@@ -1,6 +1,6 @@
 /** Marks what a search found on the page, without a change to what is drawn. */
 
-const SKIPPED = ".mk,.cbh,legend,.t,.tx,.ib,.cbm,.tbc,.lb,svg,sup";
+const SKIPPED = ".mk,.cbh,legend,.t,.tx,.ib,.cbs,.cbm,.dsay,.dsh,.sgn,.dfc,.ln>.n,.ln>.k,.fmi,.fml,.fmw,.tbc,.lb,svg,sup";
 const INLINE = new Set(["inline", "inline-block", "contents"]);
 
 /** Every place in `element` that `pattern` finds, read as `saidIn` reads a block. */
