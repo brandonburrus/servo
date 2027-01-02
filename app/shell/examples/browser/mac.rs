@@ -1,7 +1,4 @@
-//! The browser of the app in a window of its own, for `test/browser.py`. It takes one JSON object for each
-//! line on its input, with the name of a call and what it is given, and writes what the page would hear.
-
-#[path = "../src/browser/mod.rs"]
+#[path = "../../src/mac/browser/mod.rs"]
 mod browser;
 
 use serde_json::{Value, json};
@@ -47,7 +44,7 @@ fn call(app: &AppHandle, line: &Value) -> Result<(), String> {
     }
 }
 
-fn main() {
+pub fn main() {
     browser::set_up();
     tauri::Builder::default()
         .setup(|app| {

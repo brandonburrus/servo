@@ -7,8 +7,9 @@ use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
 use servo_agent_plugin_sdk::{
-    Activity, AttentionKind, CallId, Ended, Event, EventPayload, EventStream, OwnerNeed,
-    SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom, question_in_brief,
+    Activity, AttentionKind, BrowserLink, CallId, Ended, Event, EventPayload, EventStream,
+    OwnerNeed, SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom,
+    question_in_brief,
 };
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -41,6 +42,8 @@ pub(super) struct Beside {
     pub(super) ended: Arc<dyn Fn(Ended) + Send + Sync>,
     /// What a plugin waits for the owner with.
     pub(super) needs: Box<dyn Fn() -> Option<OwnerNeed> + Send + Sync>,
+    /// The browser that its commands use.
+    pub(super) browser: BrowserLink,
 }
 
 /// Keep `file`, which says `record`, right until `session` is over, with what the host knows
@@ -59,6 +62,7 @@ pub(super) async fn keep(
         closing,
         ended,
         needs,
+        browser,
     } = beside;
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -102,6 +106,7 @@ pub(super) async fn keep(
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
             attended: in_view,
             waits_for: session.waits_for(),
+            wants_browser: browser.is_wanted(),
             line: match holding_up(&waiting) {
                 Some(question) => asks(question),
                 None => need.and_then(wants).or_else(|| doing.line(&activity)),

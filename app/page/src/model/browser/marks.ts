@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import type { Shot } from "../pictures";
 import { Store } from "../store";
 
 export interface Box {
@@ -42,6 +43,29 @@ export interface Mark {
   holds?: string[];
   /** Base64 of a PNG of it, for what has no element. */
   picture?: string;
+  /** What finds the smallest part of the page that holds all of an area. */
+  within?: string;
+}
+
+/** A page that the owner can mark things on: one in the browser, or a canvas. */
+export interface Markable {
+  readonly address: string;
+  /** Another answer means that the page is not the same as before. */
+  stamp(): Promise<string | null>;
+  scrolled(): Promise<[number, number] | null>;
+  dots(): Promise<{ tag: string; box: Box }[] | null>;
+  thingAt(x: number, y: number): Promise<Thing | null>;
+  /** What can be called something with `typed` in it, and otherwise what stands out. */
+  things(typed: string, most: number): Promise<Thing[] | null>;
+  within(box: Box): Promise<string[] | null>;
+  /** What finds the smallest part that holds all of `box`. */
+  around?(box: Box): Promise<string | null>;
+  wheel(at: [number, number], deltaX: number, deltaY: number): Promise<unknown>;
+  /** All of it, for a page that can't be seen under what marks it. */
+  picture?(): Promise<Blob>;
+  /** A part of it. Without this, an area goes with the names of what is in it alone. */
+  cutOut?(box: Box): Promise<Shot>;
+  readonly sized?: [number, number] | null;
 }
 
 /** What the page shows for a mark. */
@@ -58,8 +82,12 @@ export interface Pin {
 
 const MOST = 20;
 const TAG_MOST = 24;
-/** Where the words come from that go beside the message. */
-export const FROM = "browser";
+/** Where the words come from that go beside the message, for a page in the browser and for a canvas. */
+const FROM = ["browser", "canvas"] as const;
+export const isOfPage = (from: string) => (FROM as readonly string[]).includes(from);
+const CANVAS = "canvas:";
+/** What stands for the address of the canvas `name`, which has none. */
+export const canvasAddress = (name: string) => `${CANVAS}${name}`;
 const HEAD = "Marked on the page:";
 const LIST = /(?:^|\n\n)Marked on the page:\n((?:\d+\. #\S+: [^\n]*(?:\n|$))+)$/u;
 const LINE = /^(\d+)\. #(\S+): (.*)$/u;
@@ -109,14 +137,17 @@ const pictureName = (it: Mark) => `${it.tag}.png`;
 export function loadFor(marks: Mark[]): { beside: Servo.OutsideText[]; pictures: { name: string; data: string }[] } {
   if (!marks.length) return { beside: [], pictures: [] };
   // One line of JSON for each, so that nothing in a page can look like another one.
-  const lines = marks.map(({ tag, name, what, address, thing, holds, picture, ...it }, at) => JSON.stringify({
-    n: at + 1, tag: `#${tag}`, what, name, page: address,
+  const line = ({ tag, name, what, address, thing, holds, within, picture, ...it }: Mark, at: number) => JSON.stringify({
+    n: at + 1, tag: `#${tag}`, what, name, ...(address.startsWith(CANVAS) ? { canvas: address.slice(CANVAS.length) } : { page: address }),
     ...(thing ? { selector: thing.selector, text: thing.text, html: thing.html } : {}),
-    ...(holds?.length ? { holds } : {}), ...(picture ? { picture: pictureName({ tag } as Mark) } : {}),
+    ...(within ? { within } : {}), ...(holds?.length ? { holds } : {}), ...(picture ? { picture: pictureName({ tag } as Mark) } : {}),
     ...(it.kind === "element" ? {} : { box: it.box }),
-  }));
+  });
   return {
-    beside: [{ from: FROM, text: lines.join("\n") }],
+    beside: FROM.flatMap((from) => {
+      const lines = marks.flatMap((it, at) => (it.address.startsWith(CANVAS) === (from === "canvas") ? line(it, at) : []));
+      return lines.length ? { from, text: lines.join("\n") } : [];
+    }),
     pictures: marks.flatMap((it) => (it.picture ? { name: pictureName(it), data: it.picture } : [])),
   };
 }
@@ -129,7 +160,7 @@ export function readBeside(text: string): { n: number; tag: string; name: string
       if (typeof it.n !== "number" || typeof it.tag !== "string" || typeof it.name !== "string") throw new Error("not a mark");
       const box = { x: 0, y: 0, width: 0, height: 0 };
       return {
-        n: it.n, tag: it.tag.slice(1), name: it.name, what: String(it.what ?? ""), address: String(it.page ?? ""),
+        n: it.n, tag: it.tag.slice(1), name: it.name, what: String(it.what ?? ""), address: it.canvas ? canvasAddress(String(it.canvas)) : String(it.page ?? ""),
         ...(it.selector ? { thing: { id: 0, what: String(it.what ?? ""), name: it.name, selector: String(it.selector), text: String(it.text ?? ""), html: String(it.html ?? ""), box } } : {}),
       };
     });
@@ -256,7 +287,7 @@ export class Marks extends Store {
 
   /** Take over what came with a message that another surface sent. It says whether it was of this kind. */
   took(beside: Servo.OutsideText[], notes: { n: number; note: string }[]): boolean {
-    const marks = beside.flatMap((it) => (it.from === FROM ? (readBeside(it.text) ?? []) : [])).map(({ n, ...it }): Mark => ({
+    const marks = beside.flatMap((it) => (isOfPage(it.from) ? (readBeside(it.text) ?? []) : [])).sort((a, b) => a.n - b.n).map(({ n, ...it }): Mark => ({
       ...it, kind: "element", note: notes.find((one) => one.n === n)?.note ?? null, box: { x: 0, y: 0, width: 0, height: 0 },
     }));
     this.back(marks);
@@ -271,10 +302,20 @@ export class Marks extends Store {
     this.says();
   }
 
-  clear() {
-    this.sent = [];
-    this.isDone = false;
+  /** Those that went with a message and are on the canvas `name`, or in the browser. */
+  sentOn = (name: string | null) => this.sent.filter((it) => (name === null ? !it.address.startsWith(CANVAS) : it.address === canvasAddress(name)));
+  clear(these: Mark[]) {
+    this.sent = this.sent.filter((it) => !these.includes(it));
+    this.isDone &&= this.sent.length > 0;
     this.says();
+  }
+
+  /** What on `page` can be called something with `typed` in it, while the message says `text`. */
+  async on(page: Markable, typed: string, text: string): Promise<Mark[]> {
+    const { address } = page;
+    const marked = typed ? [] : this.of(text).filter((it) => it.kind === "element" && it.address === address);
+    const things = (await page.things(typed, 8)) ?? [];
+    return this.offer([...marked.flatMap((it) => it.thing ?? []), ...things.filter((it) => !marked.some((one) => one.thing?.selector === it.selector))], address);
   }
 
   /** What the page at `address` shows, while the message says `text`. */

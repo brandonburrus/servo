@@ -402,9 +402,44 @@ pub fn letters_apart(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// The one of `known` that `word` was most likely meant to be, whatever its case.
+///
+/// It is offered only when it is near: one slip, and another for each three letters past the
+/// first three. Letters that changed places are one.
+#[must_use]
+pub fn nearest<'a>(word: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let sorted = |word: &str| {
+        let mut letters: Vec<char> = word.chars().collect();
+        letters.sort_unstable();
+        letters
+    };
+    let word = word.to_lowercase();
+    let letters = sorted(&word);
+    let far = |name: &str| match letters_apart(&word, name) {
+        2 if sorted(name) == letters => 1,
+        far => far,
+    };
+    known
+        .into_iter()
+        .map(|name| (far(&name.to_lowercase()), name))
+        .min_by_key(|(far, _)| *far)
+        .filter(|(far, name)| *far <= (name.chars().count() / 3).max(1))
+        .map(|(_, name)| name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_word_is_offered_only_when_it_is_near() {
+        let known = ["read only", "repeat", "retry", "help"];
+        assert_eq!(nearest("readonly", known), Some("read only"));
+        assert_eq!(nearest("Repeat", known), Some("repeat"));
+        assert_eq!(nearest("hlep", known), Some("help"));
+        assert_eq!(nearest("temperature", known), None);
+        assert_eq!(nearest("hi", known), None);
+    }
 
     fn refused(source: &str) -> RowTemplateError {
         RowTemplate::parse(source).expect_err("a template that means nothing")

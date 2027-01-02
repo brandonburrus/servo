@@ -232,7 +232,7 @@ fn rows(buffer: &Buffer) -> (Vec<String>, u64) {
 /// The hint every row of key hints carries, whatever else fits beside it.
 const HINTS_SHARE: &str = "Ctrl+O Browse";
 /// The hint before it, when the row has room for it.
-const NEWLINE_HINT: &str = "Shift+Enter Newline";
+const NEWLINE_HINT: &str = "\\ Enter Newline";
 
 impl Surface {
     fn new(verbosity: TranscriptVerbosity, width: u16, height: u16, differential: bool) -> Self {

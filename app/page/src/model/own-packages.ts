@@ -1,7 +1,8 @@
 import type * as Servo from "servo-protocol";
 import { Problem, type Server } from "./server";
+import { spelled } from "./seen";
 
-const counted = (n: number, one: string) => (n ? `${n} ${n === 1 ? one : `${one}s`}` : "");
+export const counted = (n: number, one: string) => (n ? `${n} ${n === 1 ? one : `${one}s`}` : "");
 
 /** What an Agent Plugin has, counted. */
 export const bringsOf = (it: Servo.PackageAbout): string =>
@@ -9,6 +10,8 @@ export const bringsOf = (it: Servo.PackageAbout): string =>
     it.harness ? "A plugin for Servo itself" : "", counted(it.skills?.length ?? 0, "skill"), counted(it.commands?.length ?? 0, "command"), counted(it.agents?.length ?? 0, "agent"),
     counted(serversOf(it).length, "server"), counted(hooksOf(it).length, "hook"), counted(it.programs?.length ?? 0, "program"),
   ].filter(Boolean).join(", ");
+/** The skills by name, without that of the plugin before them. */
+export const bringsSkills = (it: Servo.PackageAbout) => (it.skills ?? []).map((one) => spelled(one.name.split(":").at(-1)!)).join(", ");
 /** The model reaches a server by a command. What else runs is a hook. */
 export const serversOf = (it: Servo.PackageAbout) => (it.runs ?? []).filter((one) => one.command);
 export const hooksOf = (it: Servo.PackageAbout) => (it.runs ?? []).filter((one) => !one.command);

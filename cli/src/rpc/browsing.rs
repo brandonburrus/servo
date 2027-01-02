@@ -14,9 +14,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL64};
+use servo_agent_core::host::BrowserLender;
 use servo_agent_core::sha256_hex;
+use servo_agent_plugin_sdk::protocol::EmptyResult;
 use servo_agent_plugin_sdk::protocol::rpc::{
-    AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused,
+    AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, LendBrowser,
 };
 use servo_agent_plugin_sdk::{ErrorCode, HostPort, RpcError};
 use tokio::net::TcpListener;
@@ -141,6 +143,28 @@ fn name(home: &Path, asked: &AdmitBrowser) -> Result<String> {
             "a session and its server are named together or not at all".to_owned(),
         )),
     }
+}
+
+/// Have sessions know that this app has a browser for them, or no longer.
+pub(super) async fn lend(app: Arc<App>, asked: LendBrowser) -> Result<EmptyResult> {
+    beside(move || {
+        // Held over the wait for the disk, so that two calls are done in turn.
+        let mut lender = app.lender.lock().unwrap_or_else(PoisonError::into_inner);
+        if !asked.on {
+            *lender = None;
+        } else if lender.is_none() {
+            let begun = BrowserLender::begin(&app.home);
+            *lender = Some(begun.map_err(|error| {
+                RpcError::of(
+                    ErrorCode::Other,
+                    format!("the sessions could not be told that a browser is there: {error}"),
+                    "free some disk space",
+                )
+            })?);
+        }
+        Ok(EmptyResult::default())
+    })
+    .await
 }
 
 /// Let a profile through the proxy, which starts with the first one.

@@ -223,6 +223,7 @@ impl Home {
             automation: false,
             no_messages: false,
             waits_for: Vec::new(),
+            wants_browser: false,
             news: None,
         };
         let files = HostFiles::new(self.dir.path());

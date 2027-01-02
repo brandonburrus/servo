@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::ExitStatus;
-use crate::protocol::{AgentWorktree, WorkflowStart};
+use crate::protocol::{AgentWorktree, AskingView, WorkflowStart};
 
 /// The most bytes of each of its outputs that [`LineRan`] has.
 pub const LINE_OUTPUT_MAX: usize = 1024 * 1024;
@@ -47,6 +47,8 @@ pub struct PluginLine {
     /// Whether it may call the commands of the session, such as `memory` and `agent`, as a
     /// line of the model may. It can ask the owner no question.
     pub commands: bool,
+    /// The view of an MCP server that wants it, which a question about the line names.
+    pub view: Option<AskingView>,
 }
 
 /// A file that takes what a line prints.
@@ -94,6 +96,7 @@ impl PluginLine {
             worktree: None,
             input: None,
             commands: false,
+            view: None,
         }
     }
 
@@ -105,6 +108,7 @@ impl PluginLine {
         with_worktree => worktree: Option<AgentWorktree>,
         with_input => input: Option<String>,
         with_commands => commands: bool,
+        with_view => view: Option<AskingView>,
     );
 }
 

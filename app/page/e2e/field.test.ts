@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { FIELD, inApp, wait } from "./app";
+import { FIELD, inAppWithKeys as inApp, wait } from "./app";
 
 /** The message field, whose typing WebKit does in its own way. */
 test("is as before once all that was typed is gone", () =>

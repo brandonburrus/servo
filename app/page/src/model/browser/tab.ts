@@ -470,6 +470,11 @@ export class Tab {
     this.changed();
   }
 
+  /** Whether the owner did something with the page in the last `ms`. */
+  wasTouched(ms: number) {
+    return Date.now() - this.touchedAt <= ms;
+  }
+
   /** The owner takes the page. What the model tries meanwhile fails. */
   take() {
     if (this.holder === "owner") return;

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Conversation, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
+import { withHint } from "../model/keys";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
 import { spelled } from "../model/seen";
@@ -14,7 +15,7 @@ import { EmptyPanel } from "./EmptyPanel";
 import { Files } from "./Files";
 import { FlowPanel } from "./FlowRun";
 import { DRAGGED, dragEdge } from "./grip";
-import { Icon, Line } from "./icons";
+import { Icon, Line, WIDE } from "./icons";
 import { PlanTab } from "./PlanReview";
 import { Pulls } from "./Pulls";
 import { TabIcon } from "./TabIcon";
@@ -31,7 +32,6 @@ const WIDTH = { usual: 620, least: 400, small: 360 };
 const TALK = { least: 400, usual: 508 };
 /** So long a side question slides, with a frame or two to spare. */
 const SLIDES = 320;
-const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** How wide the row of tabs is with all the names, and with only that of the tab in front. */
@@ -191,7 +191,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
         {wasOpen.current && (
           <>
             <div className="ptop" ref={top}>
-              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
+              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 calc(9px + var(--ends)) 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 {/* Without a tab, its ground would stay as a dark spot. */}
                 {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
@@ -224,7 +224,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
                   <Line d={isWide ? NARROW : WIDE} size={15} />
                 </button>
-                <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
+                <button type="button" className="ib" aria-label="Hide the side panel" title={withHint("Hide the side panel", "panel")} aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
             {tab === null ? <EmptyPanel at={at} host={host} isOpen={isOpen} leavesWide={() => isWide && flipWide()} />
@@ -240,7 +240,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : <Changes at={at} place={place} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
-        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} />
+        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} isWide={isWide} flipWide={flipWide} />
       </aside>
       {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");

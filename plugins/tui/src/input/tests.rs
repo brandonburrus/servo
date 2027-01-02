@@ -1,3 +1,5 @@
+use crossterm::event::KeyCode;
+
 use super::*;
 
 #[test]
@@ -32,6 +34,94 @@ fn a_word_is_deleted_back_to_its_space() {
     assert_eq!(input.text(), "run the ");
     input.delete_word();
     assert_eq!(input.text(), "run ");
+}
+
+#[test]
+fn the_cursor_goes_a_word_at_a_time() {
+    let mut input = Input::default();
+    input.insert("run the\ntests now");
+    let mut stops = Vec::new();
+    while input.cursor() > 0 {
+        input.word_left();
+        stops.push(input.cursor());
+    }
+    assert_eq!(stops, [14, 8, 4, 0]);
+    stops.clear();
+    while input.cursor() < input.text().len() {
+        input.word_right();
+        stops.push(input.cursor());
+    }
+    assert_eq!(stops, [3, 7, 13, 17]);
+}
+
+/// A terminal that sends Shift+Enter as Enter has this for a new line.
+#[test]
+fn a_backslash_before_enter_breaks_the_line() {
+    let mut input = Input::default();
+    keys(&mut input, "one\\");
+    assert!(input.continues());
+    assert_eq!(input.text(), "one\n");
+    input.paste(&format!("{}\\", "a\n".repeat(20)));
+    assert!(!input.continues(), "its placeholder is before the cursor");
+    input.replace("");
+    keys(&mut input, "one\\ ");
+    assert!(!input.continues(), "it is not right before the cursor");
+}
+
+#[test]
+fn undo_goes_back_a_word_of_typing_at_a_time() {
+    let mut input = Input::default();
+    assert!(!input.undo_edit(), "there is nothing to undo");
+    keys(&mut input, "run the tests");
+    input.paste("a\nb");
+    input.delete_word();
+    let mut steps = Vec::new();
+    while input.undo_edit() {
+        steps.push(input.text().to_owned());
+    }
+    assert_eq!(
+        steps,
+        ["run the testsa\nb", "run the tests", "run the ", "run ", ""]
+    );
+}
+
+#[test]
+fn undo_keeps_what_was_pasted_apart_and_ends_at_another_line() {
+    let mut input = Input::default();
+    input.paste("/etc/hosts");
+    input.backspace();
+    assert!(input.undo_edit());
+    assert!(!input.typed_at(0), "it is still a paste");
+    input.replace("a line of the history");
+    assert!(!input.undo_edit(), "the line before is not this one");
+    assert_eq!(input.text(), "a line of the history");
+}
+
+#[test]
+fn undo_remembers_only_so_much() {
+    let mut input = Input::default();
+    for _ in 0..STEPS_BACK + 20 {
+        input.paste("xy");
+    }
+    while input.undo_edit() {}
+    assert_eq!(input.text(), "xy".repeat(20));
+}
+
+#[test]
+fn the_rest_of_the_line_is_deleted_and_then_its_end() {
+    let mut input = Input::default();
+    input.insert("one two\nthree");
+    while input.cursor() > 3 {
+        input.word_left();
+    }
+    input.word_right();
+    assert!(input.delete_to_end());
+    assert_eq!(input.text(), "one\nthree");
+    assert!(input.delete_to_end());
+    assert_eq!(input.text(), "onethree");
+    assert!(input.delete_to_end());
+    assert!(!input.delete_to_end());
+    assert_eq!(input.text(), "one");
 }
 
 /// The whitespace at the cursor is not a word of its own: one press takes it

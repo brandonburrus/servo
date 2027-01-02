@@ -160,7 +160,7 @@ pub(crate) fn media_type_is(value: &[u8], expected: &str) -> bool {
 }
 
 /// The `scope=` parameter of a `WWW-Authenticate` challenge, quoted or bare.
-fn scope_of_challenge(challenge: &str) -> Option<String> {
+pub(crate) fn scope_of_challenge(challenge: &str) -> Option<String> {
     let start = challenge.to_ascii_lowercase().find("scope=")? + "scope=".len();
     let value = &challenge[start..];
     let scope = match value.strip_prefix('"') {

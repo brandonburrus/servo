@@ -66,18 +66,23 @@ use crate::{
 mod browser;
 mod canvas;
 mod commands;
+mod mcp_view;
 mod surface_env;
 
 pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
 pub use canvas::{
-    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind, CanvasPage,
-    CanvasSeen, Canvases, CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas, ListCanvases,
-    LookAtCanvas, OfferCanvases, OpenCanvas, ReadCanvas, SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind,
+    CanvasPage, CanvasSeen, Canvases, CloseCanvas, DrawCanvas, KeepDrawing, KeepForCanvas,
+    ListCanvases, LookAtCanvas, OfferCanvases, OpenCanvas, ReadCanvas, SetCanvasIcon,
 };
 pub use commands::{
     CancelCommand, CommandDone, HookAnswer, HookAt, OfferCommands, RunCommand, RunHook,
+};
+pub use mcp_view::{
+    AllowMcpViewSites, CallFromMcpView, ListMcpViews, McpViewAnswered, McpViewFacts, McpViewPage,
+    McpViewSites, McpViews, PinMcpView, ReadForMcpView, ReadMcpView,
 };
 pub use surface_env::SurfaceEnv;
 
@@ -293,9 +298,16 @@ methods! {
         KeepForCanvas => "canvas.keep" -> EmptyResult,
         KeepDrawing => "canvas.keep_drawing" -> EmptyResult,
         SetCanvasIcon => "canvas.set_icon" -> EmptyResult,
+        AllowCanvasSite => "canvas.allow" -> EmptyResult [changes],
         CallCanvas => "canvas.call" -> CanvasCalled [changes],
         OpenCanvas => "canvas.open" -> EmptyResult,
         CloseCanvas => "canvas.close" -> EmptyResult,
+        ListMcpViews => "mcp_view.list" -> McpViews,
+        ReadMcpView => "mcp_view.get" -> McpViewPage,
+        AllowMcpViewSites => "mcp_view.sites" -> EmptyResult [changes],
+        CallFromMcpView => "mcp_view.call" -> McpViewAnswered [changes],
+        ReadForMcpView => "mcp_view.read" -> McpViewAnswered,
+        PinMcpView => "mcp_view.pin" -> EmptyResult [changes],
         OfferCommands => "commands.offer" -> EmptyResult,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
@@ -384,6 +396,7 @@ methods! {
         CancelBrowser => "browser.cancel",
         Canvases => "canvas.changed",
         CanvasData => "canvas.data",
+        McpViews => "mcp_view.changed",
         CancelCommand => "command.cancel",
         Piece => "piece",
     }

@@ -45,7 +45,7 @@ use crate::history::History;
 use crate::input::LINE_EDITS;
 use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
-use crate::keymap::{Context, KeyAction, Keymap};
+use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Kind, Menu, Offered, Source};
@@ -1078,6 +1078,8 @@ pub(crate) enum Action {
     Inspect(String),
     /// Start a recording into the field, or stop the one that is on.
     Dictate,
+    /// Stop the process until the shell has it go on.
+    Suspend,
     /// Stop the turn that is running.
     Interrupt,
     /// Stop the command that is running.
@@ -1919,6 +1921,8 @@ pub(crate) struct App {
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether the keys of the page in front are listed over it.
+    pub(crate) keys_shown: bool,
     /// Whether what is typed has no list to choose from.
     pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
@@ -2066,6 +2070,7 @@ impl App {
             comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
+            keys_shown: false,
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             written: std::cell::RefCell::default(),
@@ -4003,8 +4008,15 @@ impl App {
             self.dictation_key_up(&key);
             return Action::None;
         }
+        let Some(key) = self.page_key(key) else {
+            return Action::None;
+        };
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
+        // The shell is as far away from a page as from the prompt.
+        if keymap.focus(&key) == Some(KeyAction::Suspend) && !self.has_its_own(&key) {
+            return Action::Suspend;
+        }
         // Whatever is in front is the one that answers, and what it does not take is dropped
         // rather than passed to the view behind it.
         match self.front() {
@@ -4288,6 +4300,7 @@ impl App {
                 }
                 Action::None
             }
+            Some(KeyAction::QuestionSubmit) if editing && self.continues_answer() => Action::None,
             Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => match settled {
                 true => self.submit_question(),
                 false => Action::None,
@@ -4328,12 +4341,12 @@ impl App {
                     self.toggle_question_choice();
                     Action::None
                 }
-                KeyCode::Char(ch) if editing && !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    let text = ch.to_string();
-                    self.edit_question(|answer| answer.insert(&text));
+                _ => {
+                    if let Some(ch) = Key::typed(key).filter(|_| editing) {
+                        self.edit_question(|answer| answer.insert(ch.encode_utf8(&mut [0; 4])));
+                    }
                     Action::None
                 }
-                _ => Action::None,
             },
         }
     }
@@ -4422,6 +4435,15 @@ impl App {
             edit(&mut question.answer);
             question.blank = false;
         }
+    }
+
+    /// Break the line of the answer behind a `\`, in an answer that can have several.
+    fn continues_answer(&mut self) -> bool {
+        let mut broke = false;
+        if self.question.as_ref().is_some_and(|it| !it.look.one_line) {
+            self.edit_question(|answer| broke = answer.continues());
+        }
+        broke
     }
 
     fn submit_question(&mut self) -> Action {
@@ -4743,6 +4765,10 @@ impl App {
         // The answer to an ask is written in the same field, and is no message.
         let editing = self.editing.is_some() && self.modal.is_none();
         match action {
+            KeyAction::Submit if self.input.continues() => {
+                self.input.settle();
+                Action::None
+            }
             KeyAction::Submit if editing => self.submit_edit(false),
             KeyAction::SubmitAlternate if editing => self.submit_edit(true),
             KeyAction::Interrupt | KeyAction::Cancel if editing => self.leave_edit(),
@@ -4750,7 +4776,7 @@ impl App {
         }
     }
 
-    /// Type a key no binding claims, unless Ctrl is held: a control character is never
+    /// Type a key no binding claims, if it types anything: a control character is never
     /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
     /// half-written line to the model.
     fn type_key(&mut self, key: &KeyEvent) {
@@ -4847,6 +4873,12 @@ impl App {
             KeyAction::CursorRight => {
                 self.input.right();
             }
+            KeyAction::WordLeft => {
+                self.input.word_left();
+            }
+            KeyAction::WordRight => {
+                self.input.word_right();
+            }
             KeyAction::LineStart => {
                 self.input.line_start();
             }
@@ -4862,6 +4894,13 @@ impl App {
             KeyAction::DeleteWord => {
                 self.input.delete_word();
             }
+            KeyAction::DeleteToEnd => {
+                self.input.delete_to_end();
+            }
+            KeyAction::Undo => {
+                self.input.undo_edit();
+            }
+            KeyAction::Suspend => return Action::Suspend,
             // The editor is the key `End` is not: the end of a line has `End`, and
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
@@ -5032,7 +5071,7 @@ impl App {
 
     /// What ctrl-c does, which depends on what is happening.
     ///
-    /// A busy session is interrupted, a line with text in it is thrown away, and
+    /// A busy session is interrupted, a line with text in it goes to the history, and
     /// otherwise the person asked to leave, which `/quit` is the other way to say:
     /// what is still going behind an idle prompt is asked about there.
     pub(crate) fn interrupt(&mut self) -> Action {
@@ -5043,11 +5082,12 @@ impl App {
         if self.input.is_empty() {
             return Action::Quit;
         }
-        // The line is thrown away, and so is the walk that put a prompt in it: a
-        // draft left behind would come back on the next Down, and Up would recall
-        // from a place in the history this prompt no longer marks.
-        self.input.clear();
+        // The walk that put a prompt in the line goes with it: a draft left behind would
+        // come back on the next Down, and Up would recall from a place in the history this
+        // prompt no longer marks. What was written is the first thing that Up brings back.
+        let dropped = self.input.take_draft().words();
         self.history.reset();
+        self.recall(&dropped);
         Action::None
     }
 

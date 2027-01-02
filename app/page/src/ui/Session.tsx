@@ -1,10 +1,12 @@
 import { Bar, Coming } from "./Coming";
+import { McpDock, McpLink, SitesCard } from "./McpView";
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
+import { withHint } from "../model/keys";
 import type { Desk } from "../model/desk";
 import { type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
@@ -41,7 +43,7 @@ import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
-import { type Reader, reader } from "./reader";
+import { VIEW_OPENS, type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, type Whole, wholes } from "./Rows";
 import { Told } from "./Told";
@@ -51,6 +53,7 @@ import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
 import { tipOf } from "../model/tips";
 import { heightOf } from "../model/widgets";
+import { isCommand, keyed } from "../model/system";
 
 const NONE: never[] = [];
 const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
@@ -86,7 +89,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
 
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
-  const isQuiet = !!(need || ask);
+  // What a view asks for comes after what the session does.
+  const hasSites = !!useStore(home.mcpViews).asks && !need && !ask;
+  const isQuiet = !!(need || ask || hasSites);
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
@@ -124,6 +129,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
+            : hasSites ? <SitesCard views={home.mcpViews} />
             : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
           </Grow>
           <NoticesOffer at={desk.notices} />
@@ -145,6 +151,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
               </h2>
             </div>
           )}
+          {!at.inside && !at.isBlank && <McpDock at={at} isAsking={isQuiet} />}
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} isCovered={isRead || !!place.inspector} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
@@ -156,6 +163,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
       <Sheets at={home} />
+      <McpLink at={home} />
       <DictationDialog dictation={desk.dictation} host={desk.host} />
     </>
   );
@@ -290,7 +298,7 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
             // Code opens above its button, and then its first lines are what stays.
             const held = button?.matches(".cbm[aria-expanded=false]") ? button.parentElement : button;
-            if (held) read.current?.keep(held);
+            if (held) read.current?.keep(held, button?.matches(".mvf") ? VIEW_OPENS : undefined);
           }}
         >
           {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}
@@ -402,7 +410,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
@@ -483,12 +491,12 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const isHeld = useCommandKey();
   /** What the message does while a turn runs, which the button shows by its color. */
   const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
-  const help =
-    stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
+  const help = keyed(
+    stops ? withHint(at.inside ? "Stop this agent" : "Stop", "stop")
     : isBang ? "Run  ⏎"
     : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
-    : "Send after this turn  ⏎, or into it  ⌘⏎";
+    : "Send after this turn  ⏎, or into it  ⌘⏎");
   return (
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
@@ -536,14 +544,14 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
               if (by && !answers && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
                 return field.current!.isOnEdge(by, at.isRecalled) && at.recalls(by);
               if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
-              send(event.metaKey ? otherWay(at.usualWay) : undefined);
+              send(isCommand(event) ? otherWay(at.usualWay) : undefined);
               return true;
             }}
           />
           <Microphone dictation={dictation} press={dictate} isEmpty={!draft} />
           <button
             type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
-            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}
+            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(isCommand(event) ? otherWay(at.usualWay) : undefined))}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
           </button>
@@ -553,13 +561,13 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   );
 }
 
-/** Whether Command is held. */
+/** Whether the key is held that shortcuts have. */
 function useCommandKey(): boolean {
   const [isHeld, setHeld] = useState(false);
   useEffect(() => {
     // The key can also go up while another app is in front.
     const look = (event: Event) => {
-      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && event.metaKey);
+      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && isCommand(event));
     };
     const all = ["keydown", "keyup", "blur"];
     for (const it of all) window.addEventListener(it, look, true);

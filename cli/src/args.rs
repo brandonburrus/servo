@@ -19,6 +19,7 @@ use servo_agent_plugin_sdk::ConfigScope;
 use servo_agent_plugin_sdk::Error;
 use servo_agent_plugin_sdk::PermissionMode;
 use servo_agent_plugin_sdk::WorktreeChoice;
+use servo_agent_plugin_sdk::nearest;
 use servo_agent_plugin_sdk::protocol::OnAsk;
 use servo_agent_plugin_sdk::{
     CommandGlob, CommandLevel, ForkFiles, ForkOpts, IMPORT_TOOLS, ImportFrom, ReasoningEffort,
@@ -1452,6 +1453,8 @@ pub(crate) struct Fail {
     problem: String,
     hint: String,
     code: u8,
+    /// The option that nothing has, which may be a slip in one that there is.
+    option: Option<String>,
 }
 
 impl Fail {
@@ -1460,6 +1463,7 @@ impl Fail {
             problem: problem.into(),
             hint: hint.into(),
             code: 2,
+            option: None,
         }
     }
 
@@ -1473,6 +1477,21 @@ impl Fail {
         Self {
             hint: hint.into(),
             ..self
+        }
+    }
+
+    /// The same, asking whether the option of `verb` was meant that is spelled most like the one
+    /// that nothing has.
+    fn for_options_of(self, verb: &verbs::Verb) -> Self {
+        let flags = verb.takes.flags.iter().flat_map(|flag| flag.names);
+        let long = flags.copied().filter(|name| name.starts_with("--"));
+        let known = long.chain(["--help"]);
+        match self.option.as_deref().and_then(|it| nearest(it, known)) {
+            Some(meant) => {
+                let hint = format!("did you mean {meant}? Otherwise {}", self.hint);
+                self.hinting(hint)
+            }
+            None => self,
         }
     }
 
@@ -1587,7 +1606,16 @@ impl From<lexopt::Error> for Fail {
                 "values have to be text"
             }
         };
-        Self::new(error.to_string(), hint)
+        let option = match &error {
+            lexopt::Error::UnexpectedOption(option) if option.starts_with("--") => {
+                Some(option.clone())
+            }
+            _ => None,
+        };
+        Self {
+            option,
+            ..Self::new(error.to_string(), hint)
+        }
     }
 }
 
@@ -1692,7 +1720,7 @@ pub(crate) fn parse_invocation(
                 }
                 break command(&mut parser, name, &mut cwd)?;
             }
-            other => return Err(other.unexpected().into()),
+            other => return Err(Fail::from(other.unexpected()).for_options_of(&verbs::BARE)),
         }
     };
     let mut command = command;
@@ -1814,10 +1842,11 @@ fn command(
         .into_string()
         .map_err(|_| Fail::new("a command has to be text", "run servo --help"))?;
     let Some(verb) = verbs::resolve(HelpTopic::Root, &name) else {
-        return Err(Fail::new(
-            format!("{name} is not a command"),
-            "run servo --help to see the commands",
-        ));
+        let hint = match verbs::meant(HelpTopic::Root, &name) {
+            Some(meant) => format!("did you mean {meant}? servo --help lists the commands"),
+            None => "run servo --help to see the commands".to_owned(),
+        };
+        return Err(Fail::new(format!("{name} is not a command"), hint));
     };
     let mut line = Line {
         parser,
@@ -1825,7 +1854,10 @@ fn command(
         lead: None,
         cwd: cwd.take(),
     };
-    let command = (verb.parse)(&mut line)?;
+    let command = match (verb.parse)(&mut line) {
+        Ok(command) => command,
+        Err(fail) => return Err(fail.for_options_of(line.verb)),
+    };
     *cwd = line.cwd;
     Ok((command, line.verb))
 }
@@ -1867,10 +1899,12 @@ pub(crate) fn group(
                 } else {
                     "the sub-commands are".to_owned()
                 };
-                return Err(Fail::new(
-                    format!("{path} {sub} is not a {noun}"),
-                    format!("{are} {}", verbs::series(&named, "and")),
-                ));
+                let are = format!("{are} {}", verbs::series(&named, "and"));
+                let hint = match verbs::meant(topic, &sub) {
+                    Some(meant) => format!("did you mean {meant}? Otherwise {are}"),
+                    None => are,
+                };
+                return Err(Fail::new(format!("{path} {sub} is not a {noun}"), hint));
             };
             return line.run(verb);
         }
@@ -1940,10 +1974,15 @@ pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
             Value(value) if !json => {
                 let sub = value.to_string_lossy();
                 let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
+                    let does = "servo storage shows what is stored, and servo storage trim \
+                                removes some of it";
+                    let hint = match verbs::meant(line.verb.topic, &sub) {
+                        Some(meant) => format!("did you mean {meant}? {does}"),
+                        None => does.to_owned(),
+                    };
                     return Err(Fail::new(
                         format!("storage {sub} is not a sub-command"),
-                        "servo storage shows what is stored, and servo storage trim removes some \
-                         of it",
+                        hint,
                     ));
                 };
                 return line.run(verb);
@@ -5207,8 +5246,8 @@ Exits 2 when the editor sends something that is not JSON-RPC.
 pub(crate) const APP_HELP: &str = "\
 Usage: servo app
 
-Open the Servo app for macOS on the current folder, with a new session there. When
-the app runs already, its window comes to the front.
+Open the Servo app on the current folder, with a new session there. When the app
+runs already, its window comes to the front.
 
 Exits 2 when the app is not on this computer.
 ";

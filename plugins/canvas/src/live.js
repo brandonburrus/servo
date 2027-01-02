@@ -74,8 +74,14 @@
     event.stopImmediatePropagation();
     port?.close();
     [port] = event.ports;
+    let finder = null;
     port.onmessage = ({ data: it }) => {
-      if (it.look) port.postMessage({ seen: { text: document.body?.innerText ?? "", errors, log } });
+      if (it.asks) {
+        // What finds the things that the owner points at. The rules of the plugin's server can keep it out.
+        const { id, what, args, source } = it.asks;
+        if (source) finder = import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+        finder.then((it) => it.default[what](...args)).then((value) => port.postMessage({ said: { id, value } }), (error) => port.postMessage({ said: { id, problem: String(error) } }));
+      } else if (it.look) port.postMessage({ seen: { text: document.body?.innerText ?? "", errors, log } });
     };
     port.postMessage({ drawn: errors });
   });

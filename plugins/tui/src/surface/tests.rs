@@ -356,7 +356,7 @@ fn candidates_keep_the_kind_of_a_skill() {
 fn a_replaced_app_is_given_the_completion_list() {
     let commands = crate::commands::builtins();
     let mut bare = App::new("a/model".to_owned(), History::at(None));
-    bare.input.replace("/he");
+    bare.input.replace("/hel");
     assert!(
         bare.list().is_none_or(|menu| menu.rows.is_empty()),
         "a bare app has nothing to offer"
@@ -365,7 +365,7 @@ fn a_replaced_app_is_given_the_completion_list() {
     let ready = adopted(bare, &commands, CommandLevel::Command);
     let menu = ready.list().expect("the app the surface adopts completes");
     let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-    assert_eq!(names, ["help"], "`/he` opens the one command it spells");
+    assert_eq!(names, ["help"], "`/hel` opens the one command it spells");
 }
 
 /// The level is the surface's too. An app the surface adopts shows what the

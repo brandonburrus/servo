@@ -348,6 +348,8 @@ pub(crate) struct Shared {
     frames: Mutex<Frames>,
     /// Told when the process is to stop, which it does once the terminal was given back.
     stop_asked: Notify,
+    /// Whether that is for the key, which stops all that the shell started with the process.
+    stops_its_job: AtomicBool,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
     /// What the terminal was sent to tell the person something.
@@ -400,6 +402,7 @@ impl Shared {
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
             stop_asked: Notify::new(),
+            stops_its_job: AtomicBool::new(false),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),

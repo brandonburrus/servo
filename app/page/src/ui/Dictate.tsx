@@ -3,7 +3,9 @@ import type * as Servo from "servo-protocol";
 import type { Conversation } from "../model/conversation";
 import type { Dictation, Hearer, Level } from "../model/dictation";
 import type { Host } from "../model/host";
+import { isKeyOf, withHint } from "../model/keys";
 import { useStore } from "../model/store";
+import { HERE, isMac } from "../model/system";
 import * as Words from "../model/words";
 import { Dialog, Fact } from "./Dialog";
 import type { FieldHandle } from "./Field";
@@ -76,7 +78,6 @@ function hearerBehind(at: Conversation, place: number): Hearer {
   };
 }
 
-const KEY = "⌃T";
 /** Five bars, where those in the middle move the most. */
 const BARS = [0.55, 0.8, 1, 0.75, 0.5];
 
@@ -89,17 +90,19 @@ export function Microphone({ dictation, press, isEmpty }: { dictation: Dictation
   useEffect(() => {
     /** The dialogs and the owner's shells have their own use for a key. */
     const isMine = (event: KeyboardEvent) =>
-      event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "t"
+      isKeyOf("dictate", event)
       && !(event.target as Element).closest?.(".tscr,dialog") && !document.querySelector("dialog[open]") && !button.current!.closest("[inert]");
     const down = (event: KeyboardEvent) => {
       if (!dictation.isThere || !isMine(event)) return;
       // The editor would swap two letters.
       event.preventDefault();
       event.stopPropagation();
+      code = event.code;
       if (!event.repeat) press(true);
     };
-    // Whichever of the two is let go first, the key is not held any more.
-    const up = (event: KeyboardEvent) => (event.key === "Control" || event.key.toLowerCase() === "t") && dictation.release();
+    // Whichever of them is let go first, the shortcut is not held any more. macOS only tells of `⌘` when a letter is let go with it.
+    let code = "";
+    const up = (event: KeyboardEvent) => (["Control", "Alt", "Shift", "Meta"].includes(event.key) || event.code === code) && dictation.release();
     const gone = () => dictation.release();
     // Nobody sees that the microphone is on.
     const hides = () => document.hidden && dictation.stop();
@@ -124,7 +127,7 @@ export function Microphone({ dictation, press, isEmpty }: { dictation: Dictation
       {isListening && <Meter level={dictation.level} since={dictation.since} isLoading={isLoading && !isEmpty} />}
       <button
         ref={button} type="button" className={`ib rd mic ${isListening ? "rec" : ""} ${phase === "settles" ? "ending" : ""}`}
-        aria-label={name} aria-pressed={isListening} title={share !== null || phase === "settles" ? name : `${isListening ? name : holds ? "Hold to dictate" : name}  ${KEY}`}
+        aria-label={name} aria-pressed={isListening} title={share !== null || phase === "settles" ? name : withHint(isListening ? name : holds ? "Hold to dictate" : name, "dictate")}
         // Its place is kept until Servo has said whether there is one.
         style={isThere === null ? { visibility: "hidden" } : undefined}
         // The caret stays where the words will go.
@@ -184,7 +187,7 @@ export function DictationDialog({ dictation, host }: { dictation: Dictation; hos
   const all = asks.is === "files" ? megabytes(asks.files.reduce((sum, it) => sum + it.bytes, 0)) : 0;
   return (
     <Dialog title="Dictation" width={500} className="dict" close={close}>
-      <p>What you say becomes text in the message field. Speech is recognized on this Mac, and audio is never stored or sent.</p>
+      <p>What you say becomes text in the message field. Speech is recognized on {HERE}, and audio is never stored or sent.</p>
       {asks.is === "files" && (
         <div className="card2">{asks.files.map((it) => <FileLine key={it.url} file={it} host={host} />)}</div>
       )}
@@ -196,10 +199,10 @@ export function DictationDialog({ dictation, host }: { dictation: Dictation; hos
           <p className="num">{far?.total ? `${Math.floor(far.bytes / 1e6)} of ${megabytes(far.total)} MB` : "Starting the download"}</p>
         </div>
       )}
-      <p className="dnote">
+      {isMac && <p className="dnote">
         <Ui of="shield-check" size={15} />
         <span>macOS gives the microphone to Servo, and so to all that runs in it. Commands in the sandbox can’t record. A command outside of it, a hook, or an MCP server may be able to.</span>
-      </p>
+      </p>}
       {asks.is === "files" && asks.problem && <Told isError text={asks.problem.message} hint={asks.problem.hint} />}
       <footer className="acts1">
         {asks.is === "files" ? (

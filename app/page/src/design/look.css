@@ -10,7 +10,9 @@
 .sv :is(.nfind,.me,.cap,.agents,.segs:not(.tabs),.well:not(.segs,.pvw)){background:var(--up);box-shadow:none}
 .sv header :is(.cap,.br,.pbn).glass{background:var(--up);box-shadow:none}
 .sv .toend{background:var(--up)}.sv .toend:hover{background:var(--on1)}
-.sv :is(.wsh.sel,.row[aria-current=true],.side .pill.glide,.nd.on,.pg.on,.at-nav.on){background:var(--on1)}
+.sv :is(.wsh.sel,.row[aria-current=true],.side .pill.glide,.nd.on,.pg.on,.at-nav.on){background:var(--sel,var(--on1))}
+/* A chosen row is between one under the pointer and what is chosen elsewhere. In a theme of the owner it has just the color they gave it. */
+.sv{--sel:#323438}.sv.light{--sel:#e9e0cd}.sv.themed{--sel:initial}
 .sv:not(.light) .setw:not(.whole) .card2 .well:not(.segs),.sv:not(.light) .sheet .card2 .well:not(.segs){background:var(--on1)}
 .setw.whole>nav{background:var(--side);box-shadow:inset 0 0 0 1px var(--hair)}
 .selbar{box-shadow:0 8px 24px -6px rgba(0,0,0,.7)}.light .selbar{background:var(--sheet);box-shadow:inset 0 0 0 1px var(--hair),0 8px 24px -6px rgba(90,62,16,.35)}
@@ -92,3 +94,15 @@
 /* As far from the edge above as from the one beside it, and level with the first line. */
 .cbc{position:absolute;z-index:1;top:8.5px;right:8.5px;opacity:0;background:var(--up)!important}.cb>legend~.cbb>.cbc{top:2.5px;right:10px}.cb:hover .cbc,.cbc:focus-visible,.cbc.on{opacity:1}
 .cbh{justify-content:flex-end;height:24px;padding:0 7px}
+
+/* A theme of the owner. The sidebar, the side panel and the message field can each have colors of their own, over those of the window
+   (`--r-…`), which `model/themes.ts` names. What is set again further down in the app takes the theme's too. */
+.sv.themed{--r-fill:var(--fill);--r-fill2:var(--fill2);--r-hov:var(--hov);--r-thumb:var(--thumb);--r-well:var(--well);--r-up:var(--up);--r-on1:var(--on1);--r-hair:var(--hair);--r-accent:var(--accent);--r-ink:var(--ink);--r-dim:var(--dim)}
+.sv.themed :is(.slot.side,.setw.whole>nav,.sv.tiny.themed>.tside){--fill:var(--sb-fill,var(--r-fill));--fill2:var(--sb-fill2,var(--r-fill2));--hov:var(--sb-hov,var(--r-hov));--thumb:var(--sb-thumb,var(--r-thumb));--well:var(--sb-well,var(--r-well));--up:var(--sb-up,var(--r-up));--on1:var(--sb-on1,var(--r-on1));--hair:var(--sb-hair,var(--r-hair));--accent:var(--sb-accent,var(--r-accent));--side:var(--sb-side,var(--card));--ink:var(--sb-ink,var(--r-ink));--dim:var(--sb-dim,var(--r-dim));--ka:var(--dim);color:var(--ink)}
+.sv.tiny{--sb-side:initial;--sb-ink:initial;--sb-dim:initial;--sb-fill:initial;--sb-fill2:initial;--sb-hov:initial;--sb-thumb:initial;--sb-well:initial;--sb-up:initial;--sb-on1:initial;--sb-hair:initial;--sb-accent:initial}
+.sv.themed .slot.panel{--fill:var(--pn-fill,var(--r-fill));--fill2:var(--pn-fill2,var(--r-fill2));--hov:var(--pn-hov,var(--r-hov));--thumb:var(--pn-thumb,var(--r-thumb));--well:var(--pn-well,var(--r-well));--up:var(--pn-up,var(--r-up));--on1:var(--pn-on1,var(--r-on1));--hair:var(--pn-hair,var(--r-hair));--accent:var(--pn-accent,var(--r-accent));--pane:var(--pn-side,var(--card));--ink:var(--pn-ink,var(--r-ink));--dim:var(--pn-dim,var(--r-dim));--ka:var(--dim);color:var(--ink)}
+.sv.themed.themed .fbox{--fill:var(--fb-fill,var(--r-fill));--fill2:var(--fb-fill2,var(--r-fill2));--hov:var(--fb-hov,var(--r-hov));--thumb:var(--fb-thumb,var(--r-thumb));--well:var(--fb-well,var(--r-well));--up:var(--fb-up,var(--r-up));--on1:var(--fb-on1,var(--r-on1));--hair:var(--fb-hair,var(--r-hair));--accent:var(--fb-accent,var(--r-accent));--ink:var(--fb-ink,var(--r-ink));--dim:var(--fb-dim,var(--r-dim));--ka:var(--dim);--cy:var(--fb-cy,var(--accent));--sheet:var(--fb-side,var(--base));color:var(--ink)}
+.sv.themed.themed,.sv.themed.themed .setw{--card:var(--th-card,var(--pane))}
+.sv.themed :is(.pane .paper,.codes){background:var(--cd-ground,var(--sheet))}.sv.themed .pane .paper:has(.tscr){background:var(--tm-background,var(--sheet))}
+.sv.themed .me{background:var(--msg)}.sv.themed .ln{color:var(--cd-ink,inherit)}.sv.themed .ln .n,.sv.themed .cm-gutters{color:var(--cd-dim,var(--dim))}.sv.themed .pane .cme .cm-gutters{background:var(--cd-ground,var(--sheet))}
+.sv.themed .ch.go,.sv.themed .send:not(.quiet,.stop){color:var(--on)!important}

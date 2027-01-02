@@ -852,6 +852,10 @@ impl Conversation {
                         Self::safe(address);
                         Self::safe(name);
                     }
+                    GrantRequest::PageSite { page, site, .. } => {
+                        Self::safe(page);
+                        Self::safe(site);
+                    }
                     GrantRequest::Upload { site, files, .. } => {
                         Self::safe(site);
                         files.iter_mut().for_each(Self::safe);
@@ -872,12 +876,17 @@ impl Conversation {
                 unreadable,
                 agent,
                 shell,
+                view,
                 ..
             } => {
                 if let Some(shell) = shell {
                     permission::spell::spell(&mut shell.name);
                     permission::spell::spell(&mut shell.dir);
                     shell.changed.iter_mut().for_each(permission::spell::spell);
+                }
+                if let Some(view) = view {
+                    permission::spell::spell(&mut view.title);
+                    permission::spell::spell(&mut view.server);
                 }
                 permission::spell::spell_question(line, items, unreadable);
                 if let Some(agent) = agent {
@@ -1509,10 +1518,12 @@ impl Conversation {
                 rerun,
                 agent,
                 shell,
+                view,
             } => self.permission_requested(
                 permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
                     .asked_by(agent)
-                    .in_shell(shell),
+                    .in_shell(shell)
+                    .of_view(view),
             ),
             EventPayload::PermissionResolved {
                 permission_id,

@@ -1,10 +1,13 @@
 //! The frame that a canvas is shown in. What it holds was written by a model or a plugin, so it reaches nothing, or
-//! nothing but the server of its plugin.
+//! nothing but the server of its plugin. A page of the model, and the view of an MCP server, can also reach the sites that
+//! the owner allowed.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{
+    IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _,
+};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{
@@ -22,6 +25,10 @@ const LIVE_POLICY: &str = include_str!("../live-policy.txt");
 /// Its policy. Only a page of this app can have it in itself, since no other knows this scheme.
 const POLICY: &str = include_str!("../frame-policy.txt");
 
+/// What the view of an MCP server is shown in, and its policy, for the sites that its address names.
+const VIEW: &str = include_str!("../../page/public/view.html");
+const VIEW_POLICY: &str = include_str!("../view-policy.txt");
+
 /// Runs in each frame before its own scripts, also in one that a page hides. No policy closes these.
 pub const NO_DIRECT: &str = r#"if (self !== top)
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "WebTransport"])
@@ -32,8 +39,17 @@ pub fn frame(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri();
     let port = uri.query().and_then(|it| it.strip_prefix("port="));
     let (body, policy) = match (uri.path(), port.map(str::parse::<u16>)) {
-        ("/", _) => (FRAME, POLICY.to_owned()),
+        // That of a page that may load from sites names them, as the address of a view does.
+        ("/", _) => match uri.query().map(view_policy) {
+            Some(Some(policy)) => (FRAME, policy),
+            Some(None) => ("", POLICY.to_owned()),
+            None => (FRAME, POLICY.to_owned()),
+        },
         ("/live.html", Some(Ok(port))) => (LIVE, LIVE_POLICY.replace("PORT", &port.to_string())),
+        ("/view.html", _) => match view_policy(uri.query().unwrap_or_default()) {
+            Some(policy) => (VIEW, policy),
+            None => ("", POLICY.to_owned()),
+        },
         _ => ("", POLICY.to_owned()),
     };
     let mut answer = Response::new(Cow::Borrowed(body.as_bytes()));
@@ -51,6 +67,106 @@ pub fn frame(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let policy = HeaderValue::from_str(policy.trim_ascii_end());
     headers.insert(header::CONTENT_SECURITY_POLICY, policy.expect("it is text"));
     answer
+}
+
+/// The policy of a view whose address ends with `connect=`, `&resources=`, and its sites. The same is in
+/// `plugins/web/src/server.rs`.
+fn view_policy(query: &str) -> Option<String> {
+    let (connect, resources) = query.strip_prefix("connect=")?.split_once("&resources=")?;
+    let sites = |list: &str| {
+        let sites: Vec<&str> = list.split(',').filter(|it| !it.is_empty()).collect();
+        sites.iter().all(|it| is_site(it)).then(|| sites.join(" "))
+    };
+    let connect = Some(sites(connect)?).filter(|it| !it.is_empty());
+    let connect = connect.as_deref().unwrap_or("'none'");
+    let policy = VIEW_POLICY.replace(" RESOURCES", &format!(" {}", sites(resources)?));
+    Some(policy.replace("CONNECT", connect))
+}
+
+/// Whether `text` is a site as Servo spells one, such as `https://*.example.com:8443`.
+fn is_site(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or(text.strip_prefix("wss://"));
+    let name = rest.map(|it| it.strip_prefix("*.").unwrap_or(it));
+    name.is_some_and(|it| {
+        let (name, port) = it.split_once(':').unwrap_or((it, "443"));
+        name.contains('.')
+            && name
+                .bytes()
+                .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || b"-.".contains(&it))
+            && !port.is_empty()
+            && port.bytes().all(|it| it.is_ascii_digit())
+    })
+}
+
+/// The sites that the owner allowed for a page or a view, by host and port. They are only added to, like the ports below: what a
+/// view reaches is in its policy, and this is for what no policy closes.
+static SITES: Mutex<BTreeSet<(String, u16)>> = Mutex::new(BTreeSet::new());
+
+/// Let views go to `sites`. Servo said them, and the page passes them on.
+pub fn reach_sites(sites: &[String]) -> Result<(), String> {
+    for site in sites {
+        if !is_site(site) {
+            return Err("This view asks for something that is no site".to_owned());
+        }
+        let (_, rest) = site.split_once("://").unwrap_or_default();
+        let (host, port) = rest.split_once(':').unwrap_or((rest, "443"));
+        let port = port.parse().map_err(|_| "This is no port".to_owned())?;
+        let mut all = SITES
+            .lock()
+            .map_err(|_| "The sites are not known".to_owned())?;
+        all.insert((host.to_owned(), port));
+    }
+    Ok(())
+}
+
+/// Where the site at `host` is, when a view may go there. A name can lead to this computer or its network, which no
+/// view may reach.
+fn site_at(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let host = host.to_ascii_lowercase();
+    let is_allowed = SITES.lock().is_ok_and(|all| {
+        all.iter().any(|(site, at)| {
+            *at == port
+                && match site.strip_prefix("*") {
+                    Some(end) => host.len() > end.len() && host.ends_with(end),
+                    None => *site == host,
+                }
+        })
+    });
+    if !is_allowed {
+        return None;
+    }
+    let found: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs().ok()?.collect();
+    (!found.is_empty() && found.iter().all(|it| is_outside(it.ip()))).then_some(found)
+}
+
+/// Whether `ip` is an address on the internet.
+fn is_outside(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            let is_near = ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || ip.is_documentation();
+            // Shared by providers, kept for protocols and for measuring, and for later.
+            let is_kept =
+                a == 0 || a >= 240 || (a == 100 && b & 0xc0 == 64) || (a == 198 && b & 0xfe == 18);
+            !is_near && !is_kept && (a, b, c) != (192, 0, 0)
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => is_outside(IpAddr::V4(ip)),
+            // Only these are given out, and some of them hold an address of the older kind.
+            None => {
+                let [first, second, ..] = ip.segments();
+                first & 0xe000 == 0x2000 && first != 0x2002 && (first, second) != (0x2001, 0)
+            }
+        },
+    }
 }
 
 /// The ports of this computer where Servo passes a canvas on to the server of its plugin. They are only added to,
@@ -81,9 +197,9 @@ pub fn is_own(url: &Url) -> bool {
         || url.scheme() == "http" && is_reached(url.host_str().unwrap_or_default(), url.port())
 }
 
-/// A proxy that leads to the servers of canvases and to nothing else. The window has all it needs in the app, so
-/// what still asks for a connection is a canvas that found a way that its policy doesn't close, such as connecting
-/// ahead of time. Where no port can be had, nobody listens at the address, and that is the same but for those servers.
+/// A proxy that leads to the servers of canvases, to the sites that views may reach, and to nothing else. The window
+/// has all it needs in the app, so what still asks for a connection is a canvas that found a way that its policy
+/// doesn't close, such as connecting ahead of time. Where no port can be had, nobody listens at the address, and that is the same but for those servers.
 pub fn proxy() -> Url {
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|listener| {
         let port = listener.local_addr()?.port();
@@ -109,6 +225,8 @@ fn serve(listener: &TcpListener) {
 /// The most that the lines before a body may take, and how long they may.
 const HEAD_MOST: u64 = 256 * 1024;
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
+/// How long the way to a server may take.
+const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 
 /// One request. WebKit makes a tunnel for each connection, or asks for the whole address.
 fn pass(client: TcpStream) -> io::Result<()> {
@@ -129,13 +247,16 @@ fn pass(client: TcpStream) -> io::Result<()> {
         }
     }
     let mut to_client = client.try_clone()?;
-    let Some((port, first)) = lines.first().and_then(|first| wanted(first)) else {
+    let Some((places, first)) = lines.first().and_then(|first| wanted(first)) else {
         to_client.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
         return client.shutdown(Shutdown::Both);
     };
-    let Ok(server) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)) else {
+    let Some(server) = places
+        .iter()
+        .find_map(|it| TcpStream::connect_timeout(it, CONNECT_WITHIN).ok())
+    else {
         to_client.write_all(
             b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
@@ -162,8 +283,9 @@ fn pass(client: TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-/// The port that the first line of a request wants, when a canvas is there, and that line for it. A tunnel has none.
-fn wanted(first: &[u8]) -> Option<(u16, Option<String>)> {
+/// Where the first line of a request wants to go, when it may, and that line for it. A tunnel has none, and a site is
+/// reached by a tunnel alone.
+fn wanted(first: &[u8]) -> Option<(Vec<SocketAddr>, Option<String>)> {
     let mut words = std::str::from_utf8(first).ok()?.trim_end().split(' ');
     let (method, target) = (words.next()?, words.next()?);
     let (site, line) = match method {
@@ -176,7 +298,13 @@ fn wanted(first: &[u8]) -> Option<(u16, Option<String>)> {
     };
     let (host, port) = site.rsplit_once(':')?;
     let port = port.parse().ok()?;
-    is_reached(host, Some(port)).then_some((port, line))
+    if is_reached(host, Some(port)) {
+        return Some((vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port))], line));
+    }
+    match line {
+        None => site_at(host, port).map(|places| (places, None)),
+        Some(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +340,76 @@ mod tests {
             (404, POLICY.trim().to_owned())
         );
         assert_eq!(ask("/"), (200, POLICY.trim().to_owned()));
+        assert_eq!(
+            ask("/?connect=*&resources="),
+            (404, POLICY.trim().to_owned())
+        );
+        let (status, policy) = ask("/?connect=https://a.example&resources=https://a.example");
+        assert_eq!(status, 200);
+        assert!(policy.contains("script-src 'unsafe-inline' blob: https://a.example;"));
+    }
+
+    #[test]
+    fn the_frame_of_a_view_lets_it_go_to_its_sites() {
+        let policy = |query: &str| view_policy(query).unwrap_or_default();
+        let closed = policy("connect=&resources=");
+        assert!(closed.contains("connect-src 'none';"), "{closed}");
+        assert!(
+            closed.contains("script-src 'unsafe-inline' blob: ;"),
+            "{closed}"
+        );
+        let open =
+            policy("connect=https://a.example,wss://*.b.example:8443&resources=https://c.example");
+        assert!(
+            open.contains("connect-src https://a.example wss://*.b.example:8443;"),
+            "{open}"
+        );
+        assert!(
+            open.contains("img-src data: blob: https://c.example;"),
+            "{open}"
+        );
+        for odd in [
+            "",
+            "connect=",
+            "connect=*&resources=",
+            "connect=&resources=https://a.example;",
+            "connect=http://a.example&resources=",
+            "connect=https://a.example%20*&resources=",
+            "connect=https://localhost&resources=",
+            "connect=https://a.example:&resources=",
+        ] {
+            assert_eq!(policy(odd), "", "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_view_reaches_only_its_sites_and_none_of_them_near() {
+        for (ip, is) in [
+            ("93.184.215.14", true),
+            ("2606:4700::1", true),
+            ("127.0.0.1", false),
+            ("10.0.0.1", false),
+            ("169.254.169.254", false),
+            ("100.64.0.1", false),
+            ("0.0.0.0", false),
+            ("::1", false),
+            ("fe80::1", false),
+            ("fd00::1", false),
+            ("::ffff:127.0.0.1", false),
+            ("2002:7f00:1::", false),
+        ] {
+            assert_eq!(is_outside(ip.parse().unwrap()), is, "{ip}");
+        }
+        assert!(
+            reach_sites(&["https://*.view.example".into(), "http://a.example".into()]).is_err()
+        );
+        // Nobody may go to these, and the name of the last leads to this computer.
+        reach_sites(&["https://x.localhost".into()]).unwrap();
+        for host in ["view.example", "a.view.example.org", "x.localhost"] {
+            assert_eq!(site_at(host, 443), None, "{host}");
+        }
+        let plain = b"GET http://x.localhost:443/ HTTP/1.1\r\n";
+        assert!(wanted(plain).is_none());
     }
 
     #[test]

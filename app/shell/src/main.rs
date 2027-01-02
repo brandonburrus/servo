@@ -1,44 +1,30 @@
 //! The windows around the page. It runs `servo rpc`, keeps a few small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
-mod brought;
-mod browser;
 mod canvases;
 mod commands;
-mod keys;
+#[cfg(target_os = "linux")]
+mod linux;
 mod look;
-mod menu;
-mod notices;
+#[cfg(target_os = "macos")]
+mod mac;
 mod opened;
-mod quick;
 mod servo;
 mod shell_env;
 mod terminals;
 
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(target_os = "macos")]
+use mac as system;
 use tauri::{Manager, RunEvent, WindowEvent, webview::PageLoadEvent};
-use tauri_plugin_global_shortcut::ShortcutState;
 
 fn main() {
-    // Before this app comes to the front itself.
-    if let Some(main) = objc2::MainThreadMarker::new() {
-        servo_agent_app_object::begins(main);
-    }
-    browser::set_up();
-    tauri::Builder::default()
+    system::begin(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        quick::pressed(app);
-                    }
-                })
-                .build(),
-        )
         .register_uri_scheme_protocol(canvases::SCHEME, |_, request| canvases::frame(&request))
         .manage(servo::Servo::default())
         .manage(opened::Opened::default())
-        .manage(brought::Waits::default())
         .manage(commands::Saves::default())
         .manage(look::Opened::default())
         .manage(terminals::Terminals::default())
@@ -46,7 +32,7 @@ fn main() {
         .on_page_load(|page, load| {
             if load.event() == PageLoadEvent::Started {
                 page.state::<terminals::Terminals>().end(page.label());
-                quick::records(page.label(), false);
+                system::starts_again(page.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -58,14 +44,17 @@ fn main() {
             commands::write,
             commands::choose_folder,
             opened::opened,
-            brought::brought,
+            #[cfg(target_os = "macos")]
+            mac::brought::brought,
             commands::choose_save,
             commands::saved,
             commands::choose_files,
             commands::copied_files,
-            commands::drag,
+            #[cfg(target_os = "macos")]
+            mac::files::drag,
             commands::open_link,
             commands::reach_canvas,
+            commands::reach_sites,
             commands::reveal,
             commands::edit,
             commands::look,
@@ -77,25 +66,57 @@ fn main() {
             commands::write_message,
             commands::show,
             commands::drawn,
-            commands::notice_settings,
-            commands::microphone_settings,
-            notices::notifying,
-            notices::allow_notices,
-            notices::notify,
-            notices::withdraw,
-            quick::pass_on,
-            quick::menu_bar,
-            quick::quick_open,
-            quick::quick_hide,
-            quick::quick_records,
-            quick::quick_key,
+            #[cfg(target_os = "macos")]
+            mac::files::notice_settings,
+            #[cfg(target_os = "macos")]
+            mac::files::microphone_settings,
+            #[cfg(target_os = "macos")]
+            mac::notices::notifying,
+            #[cfg(target_os = "macos")]
+            mac::notices::allow_notices,
+            #[cfg(target_os = "macos")]
+            mac::notices::notify,
+            #[cfg(target_os = "macos")]
+            mac::notices::withdraw,
+            #[cfg(target_os = "macos")]
+            mac::quick::pass_on,
+            #[cfg(target_os = "macos")]
+            mac::quick::menu_bar,
+            #[cfg(target_os = "macos")]
+            mac::quick::quick_open,
+            #[cfg(target_os = "macos")]
+            mac::quick::quick_hide,
+            #[cfg(target_os = "macos")]
+            mac::quick::quick_records,
+            #[cfg(target_os = "macos")]
+            mac::quick::quick_key,
             commands::quit,
-            browser::browser_start,
-            browser::browser_open,
-            browser::browser_send,
-            browser::browser_place,
-            browser::browser_close,
-            browser::browser_take,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_start,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_open,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_send,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_place,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_close,
+            #[cfg(target_os = "macos")]
+            mac::browser::browser_take,
+            #[cfg(target_os = "linux")]
+            linux::window::window_press,
+            #[cfg(target_os = "linux")]
+            linux::notices::notifying,
+            #[cfg(target_os = "linux")]
+            linux::notices::notify,
+            #[cfg(target_os = "linux")]
+            linux::notices::withdraw,
+            #[cfg(target_os = "linux")]
+            linux::updates::update_found,
+            #[cfg(target_os = "linux")]
+            linux::updates::update_install,
+            #[cfg(target_os = "linux")]
+            linux::updates::start_again,
             terminals::terminal_shell,
             terminals::terminal_open,
             terminals::terminal_write,
@@ -104,47 +125,24 @@ fn main() {
             terminals::terminal_close,
         ])
         .setup(|app| {
-            std::thread::spawn(notices::clear);
             let look = look::Look::load(app.handle());
-            menu::set(app.handle(), &look)?;
+            system::before_window(app.handle(), &look)?;
             let window = look::window(app.handle())?;
-            look::corners(app.handle())?;
             look.scale(&window);
             look.color(app.handle());
             app.manage(std::sync::Mutex::new(look.clone()));
-            // The app is whole without it.
-            if let Err(error) = quick::set_up(app.handle(), &look) {
-                eprintln!("There is no item in the menu bar: {error}");
-            }
-            brought::set_up(app.handle());
+            system::after_window(app.handle(), &look)?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            system::hears(window, event);
             match event {
-                // Sessions go on without a window, and the Dock brings it back.
-                WindowEvent::CloseRequested { api, .. } if window.label() == look::MAIN => {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
                 // Making it takes long, so it is there for the next time.
                 WindowEvent::CloseRequested { api, .. } if window.label() == look::SETTINGS => {
                     api.prevent_close();
                     let _ = look::close_settings(window);
                 }
-                // Full screen begins and ends with one.
-                WindowEvent::Resized(_) => {
-                    let _ = look::corners(window.app_handle());
-                    if window.label() == look::MAIN {
-                        let _ = look::remember(window.app_handle());
-                    }
-                }
-                WindowEvent::Moved(_) if window.label() == look::MAIN => {
-                    let _ = look::remember(window.app_handle());
-                }
-                // The keys of a shortcut are pressed in the window that asks for them.
-                WindowEvent::Focused(false) => quick::records(window.label(), false),
                 WindowEvent::Destroyed => {
-                    quick::records(window.label(), false);
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());
                     std::thread::spawn(move || app.state::<servo::Servo>().close(&label));
                 }
@@ -154,13 +152,13 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => opened::hear(app, &urls),
-            RunEvent::Reopen { .. } => {
-                look::front(app);
-            }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => look::front(app),
             RunEvent::Exit => {
                 app.state::<terminals::Terminals>().end_all();
-                browser::stop();
+                system::end();
             }
             _ => {}
         });

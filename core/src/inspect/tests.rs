@@ -209,6 +209,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         rerun: false,
         agent: None,
         shell: None,
+        view: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         keyed: Vec::new(),

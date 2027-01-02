@@ -1,4 +1,5 @@
 import { type CallKind, callIn } from "./calls";
+import { hint } from "./keys";
 import type { PageId } from "./pages";
 import type { Place } from "./place";
 import { Problem } from "./server";
@@ -32,10 +33,13 @@ const MOST = 5;
 const MOST_AT_FIRST = 3;
 const WAIT = 80;
 const SETTINGS: [PageId, string, string][] = [
-  ["general", "General", "Starting, messages, commands"], ["look", "Appearance", "Theme, fonts, text size"],
+  ["general", "General", "Starting, messages, commands"], ["look", "Appearance", "Theme, colors, fonts, text size"],
+  ["keys", "Shortcuts", "The keys of every menu item"],
   ["browser", "Browser", "Sites, cookies, on and off"],
   ["models", "Models", "Defaults, backup"], ["providers", "Providers", "Keys, sign in"],
   ["permissions", "Permissions", "Rules, modes, reviewer"], ["budgets", "Budgets", "Limits on cost and turns"], ["github", "GitHub", "Sign in, repositories"],
+  ["git", "Git", "Branches, worktrees, commits"], ["skills", "Skills", "Yours, and who may start each"], ["hooks", "Hooks", "Commands that run at set moments"],
+  ["texts", "Instructions", "What every session is told"],
   ["widgets", "Widgets", "Yours, and where each stands"], ["agents", "Agents", "Yours, and how many at once"], ["plugins", "Plugins", "What is on"],
   ["mcp", "MCP servers", "Tools from other programs"], ["storage", "Storage", "Limits, largest sessions"],
 ];
@@ -123,7 +127,7 @@ export class Palette extends Store {
     }));
     return [
       sessions.map(session).filter(fits), said, text ? files : [], this.commands.filter(fits),
-      SETTINGS.filter(([page]) => page !== "browser" || desk.views).map(([page, name, note]): Hit => ({
+      SETTINGS.filter(([page]) => (page !== "browser" || desk.views) && (page !== "keys" || !!desk.host.panel)).map(([page, name, note]): Hit => ({
         id: `page ${page}`, kind: "Settings", name, note, end: "", go: () => desk.host.openSettings(page),
       })).filter(fits),
     ].flatMap((it) => it.slice(0, most));
@@ -138,17 +142,17 @@ export class Palette extends Store {
     const id = own?.session ?? "";
     const item = own && desk.item(id);
     return [
-      does("new", "New session", "", "⌘N"),
-      does("sessions", "All sessions", "Everything that runs or ran", "⇧⌘A"),
-      does("project", "New project…", "Makes an empty folder", "⇧⌘N"),
-      does("automations", "Automations", "What starts by itself", "", () => place.toPage({ is: "automations" })),
-      does("workflows", "Workflows", "Plans that several agents carry out", "", () => place.toPage({ is: "workflows" })),
-      does("folder", "Open folder…", "Adds a project", "⌘O"),
+      does("new", "New session", "", hint("new")),
+      does("sessions", "All sessions", "Everything that runs or ran", hint("sessions")),
+      does("project", "New project…", "Makes an empty folder", hint("project")),
+      does("automations", "Automations", "What starts by itself", hint("automations"), () => place.toPage({ is: "automations" })),
+      does("workflows", "Workflows", "Plans that several agents carry out", hint("workflows"), () => place.toPage({ is: "workflows" })),
+      does("folder", "Open folder…", "Adds a project", hint("folder")),
       ...(own ? [
         ...(place.canMakeProject ? [{ ...does("make", "Make this chat a project", "Its own folder, with git", "", () => place.makesProject(true)), icon: "folder" } as const] : []),
-        ...(own.isChat ? [] : [does("changes", "Show changes", "", "⌘1")]),
-        ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", "⌃`")] : []),
-        ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", "⌘5")] : []),
+        ...(own.isChat ? [] : [does("changes", "Show changes", "", hint("changes"))]),
+        ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", hint("terminal"))] : []),
+        ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", hint("pulls"))] : []),
         ...(own.isChat ? [] : [does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo())]),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),
@@ -162,9 +166,9 @@ export class Palette extends Store {
         ...(item && desk.manage.canGo(item) && !item.isArchived
           ? [does("archive", "Archive this session", "Hides it from the list", "", () => void desk.manage.archive([id]))] : []),
       ] : []),
-      does("memory", "Memory", "What Servo remembers", "", () => place.toPage({ is: "memory" })),
-      does("reflection", "Reflection", "What Servo learned from your sessions", "", () => place.toPage({ is: "reflection" })),
-      does("usage", "Usage", "See what everything cost, by day and model", "", () => place.toPage({ is: "usage" })),
+      does("memory", "Memory", "What Servo remembers", hint("memory"), () => place.toPage({ is: "memory" })),
+      does("reflection", "Reflection", "What Servo learned from your sessions", hint("reflection"), () => place.toPage({ is: "reflection" })),
+      does("usage", "Usage", "See what everything cost, by day and model", hint("usage"), () => place.toPage({ is: "usage" })),
     ];
   }
 

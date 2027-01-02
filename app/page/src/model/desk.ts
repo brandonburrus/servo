@@ -6,7 +6,7 @@ import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Dictation } from "./dictation";
 import { Edits } from "./edits";
-import type { KeptTabs } from "./files";
+import type { KeptPanel, KeptTabs } from "./files";
 import { Flows } from "./flows";
 import { Memories } from "./memories";
 import { Reflection } from "./reflection";
@@ -87,7 +87,7 @@ export class Desk extends Store implements Listener {
   /** What the owner typed into files of a project and did not save. */
   readonly edits = new Edits(() => this.server, () => this.keep("edits"));
   /** The open files of each session, the one that was changed last at the end. */
-  private tabs: Record<string, KeptTabs> = {};
+  private tabs: Record<string, KeptPanel> = {};
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
   private regrouping: ReturnType<typeof setTimeout> | null = null;
   private listing = 0;
@@ -115,7 +115,7 @@ export class Desk extends Store implements Listener {
     this.dictation = new Dictation(this.server, host, (text) => this.manage.tell(text));
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
-    this.attention = new Attention(() => this.server);
+    this.attention = new Attention(() => this.server, this.host.updates);
     this.flows = new Flows(this.server, () => this.own.roots);
     this.reflection = new Reflection(this.server, () => this.own.roots, () => this.manage, () => this.takeSettings());
     this.memories = new Memories(this.server, () => this.own.roots, () => this.manage);
@@ -157,7 +157,8 @@ export class Desk extends Store implements Listener {
     ]);
     this.drafts = drafts;
     this.edits.load(edits);
-    this.tabs = tabs;
+    // Once there were only the files, by themselves.
+    this.tabs = Object.fromEntries(Object.entries(tabs as Record<string, KeptPanel | KeptTabs>).map(([id, it]) => [id, "root" in it ? { files: it } : it]));
     this.own = own;
     this.showsTerminal = look.terminal ?? false;
     this.withBrowser(look.browser !== false);
@@ -174,6 +175,13 @@ export class Desk extends Store implements Listener {
     if (is === this.hasBrowser) return;
     this.hasBrowser = is;
     for (const it of this.conversations.values()) it.hasBrowser(is);
+    this.lends();
+  }
+  /** Have sessions that the app does not have open know whether it opens them for a command of their browser. */
+  private lends() {
+    if (this.server.state.is !== "ready" || !this.views) return;
+    // An older Servo knows no such call, and only open sessions have a browser.
+    this.server.call("browser.lend", { on: this.hasBrowser }, () => {});
   }
   get browsers(): Browser[] {
     return [...this.conversations.values()].flatMap((it) => it.browser ?? []);
@@ -263,10 +271,14 @@ export class Desk extends Store implements Listener {
   }
   private writing = new Map<StoreFile, Promise<void>>();
 
-  tabsOf = (session: string): KeptTabs | null => this.tabs[session] ?? null;
+  tabsOf = (session: string): KeptPanel => this.tabs[session] ?? {};
 
-  keepTabs(session: string, tabs: KeptTabs | null) {
-    if (JSON.stringify(this.tabsOf(session)) === JSON.stringify(tabs)) return;
+  /** Keep what `change` says, and the rest as it is. Null forgets all of it. */
+  keepTabs(session: string, change: { [Part in keyof KeptPanel]: KeptPanel[Part] | null } | null) {
+    const was = this.tabsOf(session);
+    const all = Object.entries({ ...was, ...change }).filter(([, it]) => it);
+    const tabs = change && all.length ? (Object.fromEntries(all) as KeptPanel) : null;
+    if (JSON.stringify(was) === JSON.stringify(tabs ?? {})) return;
     const { [session]: _, ...others } = this.tabs;
     this.tabs = Object.fromEntries([...Object.entries(others), ...(tabs ? [[session, tabs] as const] : [])].slice(-TABS_OF));
     this.keep("tabs");
@@ -298,6 +310,7 @@ export class Desk extends Store implements Listener {
   isReady() {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     this.notices.takeOver();
+    this.lends();
     // The owner chose these before. Servo only knows those that a session worked in.
     // Their pull requests are asked for once each is known.
     for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
@@ -331,7 +344,7 @@ export class Desk extends Store implements Listener {
   readWidgets() {
     this.server.call("widgets.list", {}, (it) => {
       this.hasWidgets = !(it instanceof Problem) && it.unavailable == null && it.widgets.some((one) => one.state === "on");
-      for (const one of this.recent) one.opensForWidgets();
+      for (const one of this.recent) one.opensForBeside();
     });
   }
 
@@ -477,8 +490,11 @@ export class Desk extends Store implements Listener {
       this.rows.set(id, { ...row, updated_at, running: null, ended: isSeen ? null : event });
     }
     const chats = change.removed.filter((id) => this.rows.get(id)?.chat);
+    const wanting = change.changed.filter((it) => it.running.wants_browser).map((it) => it.id);
+    const opens = () => wanting.forEach((id) => this.conversation(id)?.opensForBrowser());
     if (isAllKnown) this.regroupSoon();
-    else void this.list().then(() => this.looksAgain(chats));
+    else void this.list().then(() => { this.looksAgain(chats); opens(); });
+    opens();
     this.readsAfter(before);
     // A run that began, ended, or asks changes what its automation says.
     if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();

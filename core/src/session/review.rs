@@ -380,6 +380,13 @@ impl Gate {
                 as_written(&shell.changed)
             ));
         }
+        if let Some(view) = &asked.view {
+            facts.push(format!(
+                "The agent did not ask for this command. A page that the MCP server {:?} shows \
+                 the user did, and a page can press its own buttons.",
+                view.server
+            ));
+        }
         if posture.sandboxed {
             let unlisted = what
                 .hosts

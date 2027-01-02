@@ -264,6 +264,8 @@ pub(crate) struct View<'a> {
     pub(crate) behind: Option<String>,
     /// The `/sessions` screen, while it is what has the keyboard.
     pub(crate) sessions: Option<&'a crate::sessions::Screen>,
+    /// The keys of the page in front, listed over it.
+    pub(crate) listed_keys: Option<Vec<crate::page_keys::Listed>>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -629,7 +631,7 @@ impl<'a> From<&'a App> for View<'a> {
         };
         let (marks, written) = app.marked(&draft);
         let doubts = app.doubts(&draft, &marks, &written);
-        Self {
+        let mut view = Self {
             blocks: app.blocks_shown(),
             prompt,
             cursor: app.input.cursor(),
@@ -739,6 +741,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .then(|| app.asks_behind())
                 .flatten(),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
+            listed_keys: None,
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -807,7 +810,13 @@ impl<'a> From<&'a App> for View<'a> {
             transcript: app.transcript,
             turn_start: app.turn_start,
             clicks: Some(&app.clicks),
-        }
+        };
+        view.listed_keys = app.listed_keys(|| {
+            let hints = control_hints(&view).into_iter();
+            let named = |hint: Hint| (hint.keys.join("+"), hint.verb.into_owned());
+            hints.map(named).collect()
+        });
+        view
     }
 }
 
@@ -1013,6 +1022,9 @@ fn inset(area: Rect) -> Rect {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let settled = draw_all(frame, view);
+    if let Some(rows) = &view.listed_keys {
+        crate::page_keys::draw(frame, frame.area(), rows, view.palette);
+    }
     if let Some(hover) = view.hover {
         hover.paint(frame, &settled.hits, view.palette);
     }
@@ -1822,7 +1834,13 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
     let keys = control_hints(view);
     let keys = keys.iter().map(|hint| {
         let piece = hint_piece(view.palette, hint);
-        let key = Key::drawn_as(&hint.keys);
+        // A click writes the new line that the terminal has no key for.
+        let breaks = || {
+            view.keys
+                .first(KeyAction::Newline)
+                .filter(|_| hint.keys == [BREAKS])
+        };
+        let key = Key::drawn_as(&hint.keys).or_else(breaks);
         let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
         let named = hint.keys.join("+");
         let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
@@ -1978,6 +1996,21 @@ struct Hint {
     verb: Cow<'static, str>,
 }
 
+/// How the new line is taught that every terminal can send.
+const BREAKS: &str = "\\ Enter";
+
+/// The caps that teach `action`, none when it has no key. A new line has one in every
+/// terminal: `\` and then `Enter`, where none of its keys can be sent.
+fn caps_of(view: &View<'_>, action: KeyAction) -> Option<Vec<String>> {
+    let first = view.keys.first(action)?;
+    let breaks = matches!(action, KeyAction::Newline | KeyAction::QuestionNewline);
+    if !breaks {
+        return Some(first.caps());
+    }
+    let sent = view.keys.teachable(action, view.enhanced_keys);
+    Some(sent.map_or_else(|| vec![BREAKS.to_owned()], Key::caps))
+}
+
 /// `hint` with the word that the question has for what its key does, if it has one.
 fn own_word(hint: Option<Hint>, word: &Option<String>) -> Option<Hint> {
     let mut hint = hint?;
@@ -2102,8 +2135,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         return hints.collect();
     }
     let hint = |action: KeyAction, verb: &'static str| {
-        keys.first(action).map(|key| Hint {
-            keys: key.caps(),
+        caps_of(view, action).map(|keys| Hint {
+            keys,
             verb: verb.into(),
         })
     };
@@ -2147,9 +2180,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         if let Some(review) = &question.review {
             let named = |of| match of {
                 crate::reviewing::Keys::Fixed(name) => name.split('+').map(str::to_owned).collect(),
-                crate::reviewing::Keys::Of(action, _) => {
-                    keys.first(action).map(Key::caps).unwrap_or_default()
-                }
+                crate::reviewing::Keys::Of(action, _) => caps_of(view, action).unwrap_or_default(),
             };
             let hints = review.hints().into_iter().map(|(keys, verb)| Hint {
                 keys: named(keys),

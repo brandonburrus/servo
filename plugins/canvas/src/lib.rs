@@ -14,6 +14,7 @@ mod folder;
 mod gate;
 mod hub;
 mod pages;
+mod sites;
 mod store;
 mod styles;
 
@@ -27,6 +28,7 @@ use servo_agent_plugin_sdk::{
 use browser::BrowserCommand;
 use command::CanvasCommand;
 use hub::{Gates, Hub};
+use sites::Sites;
 
 pub use folder::page_in;
 
@@ -53,15 +55,16 @@ impl Plugin for Canvas {
             env!("CARGO_PKG_VERSION"),
             "Lets the model show pages and use the browser in the Servo app.",
         )
+        .with_narrow(sites::NARROW)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
-        config.expect_no_settings()?;
+        let sites = Sites::of(config)?;
         if let Some(link) = config.host().extension::<BrowserLink>() {
             registry.command(Arc::new(BrowserCommand(link.clone())));
         }
         if let Some(link) = config.host().extension::<CanvasLink>() {
-            let hub = Arc::new(Hub::new(link.clone(), Arc::clone(&self.gates)));
+            let hub = Arc::new(Hub::new(link.clone(), Arc::clone(&self.gates), sites));
             registry.service::<dyn SessionCanvases>(hub.clone());
             registry.command(Arc::new(CanvasCommand(hub)));
         }
@@ -69,7 +72,7 @@ impl Plugin for Canvas {
     }
 
     fn config_schema(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+        Some(sites::schema())
     }
 }
 

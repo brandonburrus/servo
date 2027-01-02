@@ -268,6 +268,7 @@ fn asked(line: &str) -> EventPayload {
     );
     EventPayload::from(CommittedPayload::PermissionRequested {
         shell: None,
+        view: None,
         permission_id: PermissionId::new("perm_1"),
         call_id: None,
         line: line.to_owned(),

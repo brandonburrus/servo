@@ -765,14 +765,16 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   in full and a `WARN` note, and the second runs it: a command is the one place
   where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
-  default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
+  default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline, or a `\` right before `Enter` ·
+  `Alt`, or `Ctrl`, with the arrows, and `Alt+B` and `Alt+F`, a word · `Ctrl+/` undo ·
+  `Ctrl+K` delete to the end of the line · `Ctrl+Z` the shell, until `fg` ·
   `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Alt+Up` and
   `Alt+Down` the first and the last message that waits · `Ctrl+X` drop them all ·
-  `Ctrl+C` stop.
+  `Ctrl+C` stop, and a draft that it clears is in the history.
   `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
-  With nothing running, every one of them starts a turn. The newline is the
-  shift-enter alone; `Ctrl+J` answers nothing, and neither does a modified Enter
+  With nothing running, every one of them starts a turn. The newline has no
+  other key; `Ctrl+J` answers nothing, and neither does a modified Enter
   nothing is bound to (`Ctrl+Shift+Enter`). These are the defaults of the `prompt`
   context, which `keybinds.json` can move (only `Esc` and `Ctrl+C` stay), and the
   send control reads the whole chord held with Enter against the keymap, so it shows the
@@ -803,7 +805,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   one dim row saying so, and Up/Down go on walking the history while it is
   there. The row says what happened (`no command matches`, `no skill matches`,
   `no file matches`, or `reading the workspace` while the first read of the files
-  runs) with `enter sends it as text` against the right edge. For an issue it is `no issue or PR matches`,
+  runs) with `enter sends it as text` against the right edge. A command that nothing matches
+  says `did you mean /help?` there when a name is near. For an issue it is `no issue or PR matches`,
   `Fetching from GitHub... •••` in `DIM` with the spinner, by owner decision, or why GitHub did not answer, with `enter sends it as typed`.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
@@ -1705,6 +1708,8 @@ page's box and its rules hold here, with these of its own:
 
 - **The status row teaches the actions of the row and of the page**, four at most, after moving and
   `Enter`. `Ctrl+K More` lists all of them with their keys, when some are not taught.
+- **`?` lists the keys of a full page** in a box over its middle: `ACCENT` keys, what they do in
+  `PROSE`, and the way back last, which stays on a short screen. The next key or click puts it away.
 - **`Enter` does the row's own action.** Where the details have no room beside the list, the first
   press opens them and the next one acts, so nothing is changed unread.
 - **A choice about one row is a small list** under that row, or over it at the foot of the screen.
@@ -2095,7 +2100,7 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   key-and-verb pairs, each a bright key cap and a dim verb. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
   (`↑↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
-  are not obvious (`Shift+Enter Newline` and `Ctrl+O Browse`) and adds `Ctrl+Enter`
+  are not obvious (`Shift+Enter Newline`, or `\ Enter Newline` on a terminal that cannot send it, and `Ctrl+O Browse`) and adds `Ctrl+Enter`
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,

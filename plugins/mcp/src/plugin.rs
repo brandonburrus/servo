@@ -1,14 +1,14 @@
 //! The plugin: one command per effective server, and the hooks that start and stop them.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_plugin_sdk::protocol::NoticeKind;
 use servo_agent_plugin_sdk::{
-    HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin, PluginConfig,
-    Registering, Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions,
-    joined,
+    CanvasLink, HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin,
+    PluginConfig, Registering, Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionMcpViews, SessionStartAnswer, SessionStartHook,
+    SessionStartInput, SlashCommandOptions, joined,
 };
 
 use crate::command::McpCommand;
@@ -16,6 +16,7 @@ use crate::config::{self, Resolved};
 use crate::connection::{Connections, Starter, Transports};
 use crate::prompts::PromptCommands;
 use crate::slash::McpSlash;
+use crate::views::Views;
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -23,6 +24,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Mcp {
         starter: Arc::new(Transports),
         hub: Arc::default(),
+        views: OnceLock::new(),
     })
 }
 
@@ -33,6 +35,7 @@ pub(crate) fn plugin_with(starter: Arc<dyn Starter>) -> Arc<dyn Plugin> {
     Arc::new(Mcp {
         starter,
         hub: Arc::default(),
+        views: OnceLock::new(),
     })
 }
 
@@ -42,6 +45,8 @@ struct Mcp {
     starter: Arc<dyn Starter>,
     /// The host registers the same plugin again when it reloads a session.
     hub: Arc<Hub>,
+    /// There once an app can show them.
+    views: OnceLock<Arc<Views>>,
 }
 
 /// What a session has of this plugin, from one reload to the next.
@@ -136,6 +141,20 @@ impl Plugin for Mcp {
         let (hub, next) = (Arc::clone(&self.hub), Arc::clone(&setup));
         registry.on_used(move || hub.go_by(&next));
         let connections = Arc::clone(&setup.connections);
+        let views = config.host().extension::<CanvasLink>().map(|link| {
+            connections.elicitation().shows_on(link.clone());
+            let new = || {
+                Views::new(
+                    link.clone(),
+                    Arc::clone(&self.hub),
+                    config.host().servo_home(),
+                )
+            };
+            Arc::clone(self.views.get_or_init(|| Arc::new(new())))
+        });
+        if let Some(views) = &views {
+            registry.service::<dyn SessionMcpViews>(Arc::clone(views) as _);
+        }
         for server in connections.servers() {
             if !server.entry().approved {
                 tracing::warn!(
@@ -145,10 +164,8 @@ impl Plugin for Mcp {
                 );
                 continue;
             }
-            registry.command(Arc::new(McpCommand::new(
-                Arc::clone(server),
-                Arc::clone(&connections),
-            )));
+            let command = McpCommand::new(Arc::clone(server), Arc::clone(&connections));
+            registry.command(Arc::new(command.with_views(views.clone())));
         }
         registry.service::<dyn McpSources>(Arc::new(Servers(Arc::clone(&connections))));
         registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
