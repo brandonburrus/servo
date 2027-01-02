@@ -117,6 +117,8 @@ A page that the model shows looks like the app, without any CSS of its own
 - **Plain tags are styled**: text, lists, tables, forms, buttons, `details`, `dialog`, `progress`. A few classes add cards, rows, a grid, tags, notes, and
   small charts of plain elements, and `<i class="icon-check">` is one of 34 icons. There is no script in it. `canvas style --help` lists all of it
   for the model.
+- **A page fits a panel as narrow as a phone.** What is wide never makes the page scroll sideways. Code and tables scroll in their own place, and a diagram shrinks
+  to at least 70% of its size before it does. The help asks the model for the same in its own layout.
 - **All of it is in `@layer servo`**, so any rule of the page wins. Colors are variables that hold for light and dark.
 - **Each canvas has its own copy**, made when it is first shown. A page that replaces it uses that copy, and a later version of Servo does not
   change it. The fonts are in it, cut down to western letters, so it does not follow the fonts that the owner chose for the app.

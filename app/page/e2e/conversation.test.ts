@@ -48,6 +48,77 @@ test("a card is answered with one click", () =>
     await app.says("Not made.");
   }));
 
+/** What has the keyboard: its class, and its text. */
+const keyboard = (app: App) => app.page.run(() => {
+  const on = document.activeElement as HTMLTextAreaElement;
+  return `${on.closest(".ask") ? "card" : on.closest(".fbox") ? "field" : on.tagName}${on.matches(".qcom") ? ` ${on.value}` : ""}`;
+});
+
+test("a card takes the place of the message field, and gives it back with the message in it", () =>
+  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Not made." }, { run: ["ask-user -c A -c B -- Which one?"] }, { text: "C it is." }, { run: ["touch last.txt"] }, { text: "Nothing was made." }] }, async (app) => {
+    await app.send("Make a file");
+    await app.box(".ask .cmdp");
+    await app.gone(".fbox");
+    await expect.poll(() => keyboard(app)).toBe("card");
+    // A message can come first, and the card is one line then.
+    await app.click(".ask button", "Write a message");
+    await app.box(".fbox");
+    await app.box(".qlater code", "touch made.txt");
+    await expect.poll(() => keyboard(app)).toBe("field");
+    await app.page.type("Then test it");
+    await app.click(".qlater button", "Answer");
+    await app.gone(".fbox");
+    // What is typed goes into its line, and Escape keeps that before it refuses.
+    await app.page.type("use git");
+    expect(await keyboard(app)).toBe("card use git");
+    await app.page.press("Escape");
+    expect(await keyboard(app)).toBe("card");
+    await app.page.press("Escape");
+    await app.gone(".ask");
+    await app.says("Not made.");
+    expect(app.world.requests().at(-1)).toContain("use git");
+    expect(await app.field()).toMatchObject({ text: "Then test it", hasFocus: true });
+
+    await app.page.press("Enter");
+    await app.click(".ask button", "Once");
+    await app.box(".ask .choice", "A");
+    await expect.poll(() => keyboard(app)).toBe("card");
+    await app.page.type("C");
+    await app.page.press("Enter");
+    await app.says("C it is.");
+    expect(await app.field()).toMatchObject({ text: "", hasFocus: true });
+
+    await app.send("Once more");
+    await app.box(".ask .cmdp");
+    await expect.poll(() => keyboard(app)).toBe("card");
+    await app.page.press("Escape");
+    await app.says("Nothing was made.");
+  }));
+
+test("a card that comes while the owner types is one line, and ⌘J opens it", () =>
+  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"], pause: 0.4 }, { text: "Made." }] }, async (app) => {
+    await app.send("Make a file");
+    for (let n = 0; n < 100 && !(await app.isThere(".qlater")); n += 1) await app.page.type("a");
+    await app.box(".qlater code", "touch made.txt");
+    expect(await keyboard(app)).toBe("field");
+    app.shell.menu("card");
+    await app.box(".ask .cmdp");
+    await app.until("its first button has the keyboard", () => document.activeElement?.textContent === "No");
+    await app.click(".ask button", "Once");
+    await app.says("Made.");
+    expect((await app.field()).text).toMatch(/^a+$/);
+  }));
+
+test("what is typed after a click in the conversation goes to the message field", () =>
+  inApp({ replies: [{ text: "Some words to click on." }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Some words");
+    await app.click('[role="log"] .px', "Some words");
+    expect(await keyboard(app)).toBe("BODY");
+    await app.page.type("And then");
+    expect(await app.field()).toMatchObject({ text: "And then", hasFocus: true });
+  }));
+
 /** Note where each block of the conversation stands, at every frame. One that says `other` is not the one that is meant. */
 async function watch(app: App, other = "") {
   await app.page.run((other: string) => {

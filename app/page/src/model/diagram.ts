@@ -98,10 +98,20 @@ export class Diagrams {
   }
 }
 
+/** Graphviz and PlantUML have programs of their own, each in a worker that only begins with the first of its diagrams. */
+const graphs = (name: "dot" | "plantuml") => new Diagrams(() => new Worker(new URL("./graph-worker.ts", import.meta.url), { type: "module", name }));
 const make = () => new Worker(new URL("./diagram-worker.ts", import.meta.url), { type: "module", name: "diagrams" });
 export const diagrams = new Diagrams(make);
 /** Those of canvases have a worker of their own, since a page can ask for as many as it likes. */
 export const canvasDiagrams = new Diagrams(make);
+
+const BY_LANGUAGE: Record<string, Diagrams> = {};
+for (const [by, names] of [[diagrams, "mermaid mmd"], [graphs("dot"), "dot graphviz gv"], [graphs("plantuml"), "plantuml puml uml"]] as const) for (const name of names.split(" ")) BY_LANGUAGE[name] = by;
+/** What draws the diagrams of a language. */
+export const drawerOf = (language: string | null): Diagrams | null => {
+  const name = language?.toLowerCase() ?? "";
+  return Object.hasOwn(BY_LANGUAGE, name) ? BY_LANGUAGE[name]! : null;
+};
 
 /** Whether the fence that ends `source` is closed. */
 export const isClosed = (source: string) => /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*\n*$/.test(source);

@@ -425,6 +425,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
       ],
     },
+    ...(it.host.panel ? [{
+      name: "In the Dock", rows: [{
+        id: "badge", label: "Show how many sessions need an answer", help: "As a number on the icon of Servo",
+        control: { is: "switch", on: look.badge !== false, set: (on) => prefer({ badge: on ? null : false }) },
+      } satisfies Row],
+    }] : []),
     ...(it.notices && !it.host.tellsLittle ? [{
       name: "In the notification", rows: [{
         id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",

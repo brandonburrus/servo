@@ -3,6 +3,7 @@ import type * as Servo from "servo-protocol";
 import { languageOf } from "./diff";
 import type { Server } from "./server";
 import { Store } from "./store";
+import { isOfKeys } from "./secrets";
 
 /** What a reply names as it speaks: files with their lines, commits, branches, and colors. */
 
@@ -65,7 +66,9 @@ export function fenceOf({ lang, meta }: Pick<Code, "lang" | "meta">): { language
   const within = /^(?:\d+:\d+:|([\w+#-]+):)(.+)$/.exec(said);
   const file = named?.slice(1).find(Boolean) ?? (isFile(alone) ? alone : within && isFile(within[2]!) ? within[2]! : isFile(said) ? said : null);
   const language = within && file === within[2] ? within[1] ?? null : file === said ? null : lang ?? null;
-  return { language: language ?? (file && languageOf(placeIn(file).path)), file };
+  const ofFile = file && languageOf(placeIn(file).path);
+  // The values of a file with keys are hidden, whatever the fence calls it.
+  return { language: ofFile && isOfKeys(ofFile) ? ofFile : language ?? ofFile, file };
 }
 
 /** So many lines of code show at once. */

@@ -144,7 +144,6 @@ pub(crate) struct Question {
     text: Read,
     code: Option<Code>,
     waits: Vec<PromptAdornmentSpan>,
-    phase: u8,
     /// The address that the person chose to open.
     opening: Option<String>,
     field: Option<Typed>,
@@ -234,7 +233,6 @@ impl Question {
             text: Read::of(question.text),
             code: question.code.map(Code::of),
             waits: question.waits,
-            phase: 0,
             opening: None,
             on: match field {
                 Some(_) => None,
@@ -300,8 +298,7 @@ impl Question {
     }
 
     /// Turn the sign of what it waits for. Says whether anything on it moves by itself.
-    pub(crate) fn turn(&mut self, phase: u8) -> bool {
-        self.phase = phase;
+    pub(crate) fn turn(&mut self) -> bool {
         let turning = self.waits.iter().any(|span| span.turning);
         // The last frame of a lit one is the one that puts it out.
         let code = self.code.as_mut();
@@ -696,14 +693,17 @@ impl Question {
         let mut room = width;
         let spans = self.waits.iter().map(|span| {
             let text = match span.turning {
-                true => crate::view::spinner(self.phase).to_string(),
+                true => crate::view::spinner().to_owned(),
                 false => fit(&one_line(&span.text), room),
             };
             room -= cells(&text).min(room);
-            let style = palette.style(span.role);
+            let role = if span.turning { Role::Dim } else { span.role };
+            let style = palette.style(role);
+            // A link would hide the mark from what draws the dots.
+            let link = span.link.as_deref().filter(|_| !span.turning);
             Span::styled(
                 text,
-                match span.link.as_deref().and_then(crate::links::tag) {
+                match link.and_then(crate::links::tag) {
                     Some(link) => style
                         .add_modifier(Modifier::UNDERLINED)
                         .underline_color(link),

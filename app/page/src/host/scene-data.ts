@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { LIMIT } from "./scene-files";
+import { FORMATS, GRAPHS, KEYS, LANGUAGES, PAPERS } from "./scene-formats";
 import { CALLS, DATA, MATH, PAGES, PATCH, TROUBLE } from "./scene-shown";
 
 /** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
@@ -90,7 +91,7 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
 const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
-const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
+const end = (ms: number, at?: string) => block("turn_end", { reason: "completed", took_ms: ms }, { at: at ?? null });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
 
@@ -113,7 +114,7 @@ Then the test: one server that never answers and one that answers at once. With 
 I should also say what I did not change. The timeout stays at 30 seconds, because some owners do real work before they answer.`;
 
 const RATE = [
-  user("Where do we check API keys today? I want to add a limit per key."),
+  user("Where do we check API keys today? I want to add a limit per key.", { at: ago(DAY) } as object),
   thought(2800, "They want a limit for each key, so I need the place where a key is read, and whether there is more than one."),
   command("Find where keys are checked", "rg -n api_key src"),
   command("Read auth.rs", "sed -n 1,120p src/auth.rs", {
@@ -123,8 +124,8 @@ const RATE = [
   command("Count the workers", "rg -n workers config.toml"),
   block("skill", { name: "api-style" }, { folds: true, counts: { skills: 1 }, text: "Loaded the skill api-style" }),
   reply("In one place: `auth.rs` reads the key from the request before the router runs. Nothing limits it yet, so one client can take all the workers."),
-  end(21_000),
-  user("Limit each key to 100 requests a minute, and tell the caller when to try again."),
+  end(21_000, ago(DAY)),
+  user("Limit each key to 100 requests a minute, and tell the caller when to try again.", { at: ago(0.5) } as object),
   thought(4200, "The limiter has to know whose key it is, so it can only come after the check of the key."),
   command("Read the router", "sed -n 1,80p src/router.rs"),
   command("Look for an existing limiter", "rg -n -i limit src"),
@@ -369,7 +370,7 @@ export const SCENES: Record<string, Scene> = {
       command("Take a token in one step", "git diff src/ratelimit.rs", { took_ms: 200 }),
       command("Run every test of the limits again", "cargo test -p api --test limits", { took_ms: 71_000 }),
       reply("All of them pass now. Both workers go through the same bucket, and the one that comes second waits for the next token."),
-      end(214_000),
+      end(214_000, ago(0.1)),
     ],
   },
   thought: {
@@ -574,6 +575,10 @@ export const SCENES: Record<string, Scene> = {
   data: {
     session: "hooks", cost: 0.34e12, full: 11,
     blocks: [user("What does the gateway answer, and how is it deployed?"), reply(DATA), end(21_000), user("And how does the limiter decide?"), reply(MATH), end(12_000), user("Show me the change, and how to try it."), reply(PATCH), end(9_000), user("What went wrong last night?"), reply(TROUBLE), end(9_000), user("Draw the numbers."), reply(PAGES), end(9_000), user("And the calls?"), reply(CALLS), end(9_000)],
+  },
+  formats: {
+    session: "hooks", cost: 0.34e12, full: 11,
+    blocks: [user("How does a call get to an invoice?"), reply(GRAPHS), end(21_000), user("What does the gateway need to start?"), reply(KEYS), end(12_000), user("Show me the files."), reply(FORMATS), end(9_000), user("And the paper?"), reply(PAPERS), end(9_000), user("And other languages?"), reply(LANGUAGES), end(9_000)],
   },
   names: {
     session: "hooks", cost: 0.34e12, full: 11,

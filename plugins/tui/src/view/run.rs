@@ -23,9 +23,9 @@ use servo_agent_plugin_sdk::{
 };
 
 use super::{
-    BLOCK_GAP, HINT, Ink, MARK, Showing, ThoughtStream, ansi, block_lines_stream, cells, clip,
-    elapsed, finished, labeled_lines, lead, printed_rows, prompt_lines, ran_rows, runs, spinner,
-    tool_title, turning, wrap_styled,
+    BLOCK_GAP, HINT, Ink, Showing, ThoughtStream, ansi, block_lines_stream, cells, clip, elapsed,
+    finished, gutter, labeled_lines, lead, printed_rows, prompt_lines, ran_rows, runs, spinner,
+    tool_title, wrap_styled,
 };
 use crate::app::{Block, Conversation, ToolState};
 use crate::cells;
@@ -128,7 +128,6 @@ pub struct RunOutput {
     last: Last,
     /// The widths of the rows on screen that will be taken back.
     live: Vec<usize>,
-    ticks: u64,
     thought: ThoughtStream,
     markdown: MarkdownCache,
 }
@@ -163,7 +162,6 @@ impl RunOutput {
             printed: HashMap::new(),
             last: Last::Nothing,
             live: Vec::new(),
-            ticks: 0,
             thought: ThoughtStream::default(),
             markdown: MarkdownCache::default(),
         }
@@ -313,12 +311,12 @@ impl RunOutput {
             } else {
                 let note = line.strip_prefix("servo: ");
                 goes_on &= note.is_none();
-                let room = width.saturating_sub(MARK).max(1);
+                let room = width.saturating_sub(gutter()).max(1);
                 let wrapped = prompt_lines(note.unwrap_or(line).trim_start(), room);
                 for (at, row) in wrapped.into_iter().enumerate() {
                     let mut spans = match at == 0 && !goes_on {
                         true => lead(HINT, ink.dim),
-                        false => vec![Span::raw(" ".repeat(MARK))],
+                        false => vec![Span::raw(" ".repeat(gutter()))],
                     };
                     let style = if goes_on { ink.prose } else { ink.dim };
                     spans.push(Span::styled(row, style));
@@ -335,13 +333,12 @@ impl RunOutput {
 
     /// Move the clocks and marks of what goes on.
     pub fn tick(&mut self) {
-        self.ticks = self.ticks.wrapping_add(1);
         self.conversation.clock();
         let now = Instant::now();
         if let Some(since) = self.conversation.thinking {
             self.conversation.tick_thought(now.duration_since(since));
         }
-        self.conversation.tick_calls(now, true);
+        self.conversation.tick_calls(now);
     }
 
     /// Write what is over since the last time, and what goes on below it.
@@ -475,8 +472,8 @@ impl RunOutput {
                                 _ => ink.dim,
                             };
                             let indent = match tool.shows_command(commands) {
-                                true => MARK + 2,
-                                false => MARK,
+                                true => gutter() + 2,
+                                false => gutter(),
                             };
                             let total = tool.output_lines.unwrap_or(0) as usize;
                             rows.append(&mut printed_end(
@@ -597,16 +594,6 @@ impl RunOutput {
                 if !lone && !self.adjoins(last, &piece) {
                     rows.push(Line::default());
                 }
-                if let Some(row) = piece.rows.iter_mut().find(|row| turning(row))
-                    && piece.to == To::Answer
-                    && let Some(mark) = row.spans.get_mut(1)
-                    && matches!(
-                        self.conversation.blocks.get(at),
-                        Some(Block::Reply { running: true, .. })
-                    )
-                {
-                    mark.content = spinner(self.ticks as u8).to_string().into();
-                }
                 last = after(&piece);
                 rows.append(&mut piece.rows);
             }
@@ -618,7 +605,7 @@ impl RunOutput {
         let (_, height) = self.size();
         // The cursor waits on the row under them.
         let most = usize::from(height).saturating_sub(1).max(1);
-        let rows = &rows[rows.len().saturating_sub(most)..];
+        rows.drain(..rows.len().saturating_sub(most));
         if rows.is_empty() {
             return;
         }
@@ -626,7 +613,7 @@ impl RunOutput {
             Some(_) => To::Work,
             None => To::Answer,
         };
-        self.write(to, rows);
+        self.write(to, &rows);
         self.live = rows.iter().map(Line::width).collect();
     }
 
@@ -639,8 +626,8 @@ impl RunOutput {
         let doing = status.activity()?;
         let width = self.width();
         let clock = self.conversation.turn_ms.map(elapsed).unwrap_or_default();
-        let mut spans = lead(spinner(self.ticks as u8), self.ink.accent);
-        let room = width.saturating_sub(MARK + cells(&clock) + 2);
+        let mut spans = lead(spinner(), self.ink.dim);
+        let room = width.saturating_sub(gutter() + cells(&clock) + 2);
         let doing = clip(&doing, room).to_owned();
         let left = room.saturating_sub(cells(&doing));
         spans.push(Span::styled(doing, self.ink.dim));
@@ -670,8 +657,12 @@ impl RunOutput {
 
     fn write(&mut self, to: To, rows: &[Line<'static>]) {
         let mut text = String::new();
+        let page = self.look.palette.ground();
         for row in rows {
-            escaped(&mut text, row);
+            // What is written for good can have a mark too, when the run ends in a command.
+            let mut row = row.clone();
+            crate::pictures::spinner::lit(&mut row, page);
+            escaped(&mut text, &row);
             text.push('\n');
         }
         self.put(Some(to), &text);

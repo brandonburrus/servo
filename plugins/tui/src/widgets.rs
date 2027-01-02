@@ -28,7 +28,7 @@ const GAP: usize = 2;
 pub(crate) struct Look<'a> {
     pub(crate) palette: &'a Palette,
     /// The mark that turns.
-    pub(crate) turning: char,
+    pub(crate) turning: &'static str,
     /// Servo asks something, and nothing else is to be looked at.
     pub(crate) quiet: bool,
     /// The slash commands there are, which are drawn as such.
@@ -43,9 +43,10 @@ pub(crate) fn parts(row: &WidgetRow, look: Look<'_>) -> Vec<Part> {
     let mut parts = Vec::new();
     for piece in row {
         let role = match piece {
-            WidgetPiece::Text { color, .. }
-            | WidgetPiece::Bar { color, .. }
-            | WidgetPiece::Spinner { color } => color.map_or(Role::Prose, |color| color.role()),
+            WidgetPiece::Text { color, .. } | WidgetPiece::Bar { color, .. } => {
+                color.map_or(Role::Prose, |color| color.role())
+            }
+            WidgetPiece::Spinner { color } => color.map_or(Role::Dim, |color| color.role()),
             _ => Role::Steer,
         };
         let role = if look.quiet { Role::Dim } else { role };
@@ -71,7 +72,7 @@ pub(crate) fn parts(row: &WidgetRow, look: Look<'_>) -> Vec<Part> {
                 parts.push((Span::styled("░".repeat(rest), faint), None));
             }
             WidgetPiece::Spinner { .. } => {
-                parts.push((Span::styled(look.turning.to_string(), style), None));
+                parts.push((Span::styled(look.turning, style), None));
             }
             WidgetPiece::Button { label, does } => {
                 let style = match look.quiet {

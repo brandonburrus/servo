@@ -14,6 +14,8 @@ const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
 /** The policy that the shell gives with each script of the page, for its workers. */
 const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
+/** The policy of the worker that draws Graphviz. */
+const ofGraphs = () => readFileSync(new URL("../../shell/graph-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of the frame that canvases are shown in. */
 const ofFrames = () => readFileSync(new URL("../../shell/frame-policy.txt", import.meta.url), "utf8").trim();
 /** The policy of a view, for the sites that the query names. */
@@ -93,7 +95,7 @@ function give(folder: string, path: string, response: ServerResponse, query = ""
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", path === "/frame.html" && !query ? ofFrames() : path === "/live.html" ? ofLive(query) : path === "/view.html" || path === "/frame.html" ? ofViews(query) : ofScripts());
+  response.setHeader("Content-Security-Policy", path === "/frame.html" && !query ? ofFrames() : path === "/live.html" ? ofLive(query) : path === "/view.html" || path === "/frame.html" ? ofViews(query) : path.startsWith("/assets/graph-worker-") ? ofGraphs() : ofScripts());
   createReadStream(file).pipe(response);
 }
 
@@ -409,7 +411,7 @@ export class Shell {
       // The page is drawn, so the window can show itself.
       case "drawn": return void (this.isSeen = true);
       case "settings_opened": return this.settings;
-      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press":
+      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press": case "close_window":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

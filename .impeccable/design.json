@@ -57,7 +57,7 @@
         "displayName": "Accent",
         "canonical": "#49c0b6",
         "paper": "#17756c",
-        "purpose": "`$`, the spinner, the settled reply's `\u2218`, the title row's `\u2937`, inline code, and the `?` of a note the surface is waiting on.",
+        "purpose": "`$`, the settled reply's `\u2218`, the title row's `\u2937`, inline code, and the `?` of a note the surface is waiting on.",
         "runtime": "Role::Accent (fg)",
         "contrast": {
           "darkOnPage": 7.51,
@@ -194,13 +194,10 @@
       {
         "name": "spinner",
         "frames": [
-          "\u25dc",
-          "\u25dd",
-          "\u25de",
-          "\u25df"
+          "\u2022\u2022\u2022"
         ],
-        "interval": "120ms (every other 60ms tick)",
-        "role": "Accent",
+        "interval": "33ms, 33 frames to a round",
+        "role": "Dim",
         "settlesTo": [
           "\u2713",
           "\u2717",
@@ -267,7 +264,7 @@
       "Hierarchy from weight, dim, indent and glyphs; there is no size scale.",
       "One fill for a turn, one for a selection, and no third.",
       "Fallback is designed: 24-bit, then the 16 slots, then attributes.",
-      "Motion is one 120ms wedge on a 60ms tick, and nothing else moves."
+      "Three things move: the lights around the prompt, one spinner of three dots, and text that fades."
     ]
   }
 }

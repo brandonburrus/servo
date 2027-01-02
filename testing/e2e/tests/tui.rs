@@ -809,7 +809,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     surface.type_at("ask something slow\r");
     // The turn is drawn as a sent turn while the reply is still being written,
     // which is what says it is in flight: the surface has no idle word for it.
-    surface.wait_for("\u{25c6} ask something slow");
+    surface.wait_for("\u{25c6}  ask something slow");
     // The alternate-submit key is the status row's word for a turn still running (the
     // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
     // a key hint that is up either way — `Ctrl+O Browse` is — returns before the
@@ -1104,7 +1104,7 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     );
     // The conversation is live: what the agent did next is on it without a key.
     surface.wait_for("went on");
-    surface.wait_for("\u{25c6} skip the tests");
+    surface.wait_for("\u{25c6}  skip the tests");
 
     surface.type_at("\u{1b}");
     surface.wait_for_row("Number", &["1"]);
@@ -1428,7 +1428,7 @@ fn a_resumed_session_lists_its_ended_agents_and_opens_their_transcripts() {
     surface.wait_for("the parser is fine");
     surface.type_at("\r");
     surface.wait_for("Agents \u{203a} reader  finished");
-    surface.wait_for("\u{25c6} read the parser");
+    surface.wait_for("\u{25c6}  read the parser");
     surface.wait_for("the parser is fine");
     surface.type_at("\u{1b}");
     surface.wait_for("Its answer");
@@ -1748,7 +1748,7 @@ fn a_termination_signal_interrupts_a_running_turn() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
     surface.type_at("ask something slow\r");
-    surface.wait_for("\u{25c6} ask something slow");
+    surface.wait_for("\u{25c6}  ask something slow");
     // The line is on screen before the turn that it starts.
     let give_up = Instant::now() + PATIENCE;
     while mock.requests().is_empty() {
@@ -2321,7 +2321,7 @@ fn a_line_typed_over_a_running_turn_steers_it_by_default() {
 
     surface.wait_for("the v2 api is in");
     surface.wait_until_gone("Steering Messages");
-    surface.wait_for("\u{25c6} use the v2 api");
+    surface.wait_for("\u{25c6}  use the v2 api");
     surface.wait_for(SETTLED);
     surface.wait_until_idle();
 
@@ -2509,9 +2509,9 @@ fn messages_that_wait_can_be_changed_before_the_model_reads_them() {
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
     surface.type_at("write the docs\r");
-    surface.wait_for("\u{25c6} write the docs");
+    surface.wait_for("\u{25c6}  write the docs");
     surface.type_at("write the tests\r");
-    surface.wait_for("\u{25c6} write the tests");
+    surface.wait_for("\u{25c6}  write the tests");
     surface.type_at("a draft");
     surface.wait_for("\u{2502} a draft");
 
@@ -2522,11 +2522,11 @@ fn messages_that_wait_can_be_changed_before_the_model_reads_them() {
         surface.type_at(open);
         surface.wait_for("Editing queued message");
         surface.wait_for(&format!("\u{2502} {message}"));
-        surface.wait_until_gone(&format!("\u{25c6} {message}"));
+        surface.wait_until_gone(&format!("\u{25c6}  {message}"));
         surface.type_at(change);
         surface.wait_for(&format!("\u{2502} {message}{change}"));
         surface.type_at("\r");
-        surface.wait_for(&format!("\u{25c6} {message}{change}"));
+        surface.wait_for(&format!("\u{25c6}  {message}{change}"));
         surface.wait_for("\u{2502} a draft");
         surface.wait_until_gone("Editing queued message");
     }
@@ -2562,7 +2562,7 @@ fn a_message_that_waited_at_the_quit_can_be_sent_after_a_resume() {
     surface.type_at("start the build\r");
     surface.wait_for(&alternate_key());
     surface.type_at("write the docs\r");
-    surface.wait_for("\u{25c6} write the docs");
+    surface.wait_for("\u{25c6}  write the docs");
     surface.type_at("/quit\r");
     surface.wait_for("Still running: 1 turn");
     surface.stop_and_leave();
@@ -3175,7 +3175,7 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
     surface.type_at("/permissions nope\r");
     surface.wait_for("does not take nope");
     assert!(
-        surface.screen.text().contains("share a name"),
+        surface.screen.text().contains("were not loaded"),
         "a command does not clear it:\n{}",
         surface.screen.text()
     );
@@ -3286,11 +3286,11 @@ fn a_warning_from_a_command_is_drawn_as_a_warning() {
         .find(|row| row.contains("skipped 20260101-120000-dead"))
         .expect("a row for the warning");
     assert!(
-        row.trim_start().starts_with("▲ Warning:"),
+        row.trim_start().starts_with("▲  Warning:"),
         "the warning has the warning's mark and label: {row:?}\n{screen}"
     );
     assert!(
-        screen.contains("✦ Hint: check that the session directory is readable"),
+        screen.contains("✦  Hint: check that the session directory is readable"),
         "the warning has its hint below it:\n{screen}"
     );
 
@@ -4818,7 +4818,7 @@ fn a_declined_project_with_no_config_starts_and_names_the_skipped_keys() {
     surface.wait_for("Decline and open without its config");
     surface.type_at("\u{1b}");
     surface.wait_until_ready();
-    surface.wait_for("skipped config keys");
+    surface.wait_for("skipped config");
     surface.wait_for("run servo trust grant");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -4970,7 +4970,7 @@ fn sent_early(scratch: &Path, mock: &Mock, lines: &[&str]) -> Surface {
         surface.type_at(&format!("{line}\r"));
         // The dock shows two lines and counts the rest.
         match ahead {
-            0 | 1 => surface.wait_for(&format!("\u{25c6} {line}")),
+            0 | 1 => surface.wait_for(&format!("\u{25c6}  {line}")),
             _ => surface.wait_for(&format!("+ {} more", ahead - 1)),
         }
     }
@@ -5326,7 +5326,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
     surface.wait_for("Trust this project and load its config?");
     surface.type_at("\u{1b}");
     surface.wait_until_ready();
-    surface.wait_for("skipped config keys");
+    surface.wait_for("skipped config");
     surface.type_at("ask the child\r");
     surface.wait_for("the parent answer");
     surface.wait_until_idle();
@@ -5843,7 +5843,7 @@ fn cancelling_compact_with(cancel: &str) {
     turn(&mut surface, "third question", "third answer");
     surface.type_at("/compact\r");
     wait_for_edits(&mut surface, scratch.path(), 1);
-    surface.wait_for("across 4 messages.");
+    surface.wait_for("across 4");
     turn(&mut surface, "fourth question", "fourth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -7886,7 +7886,7 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     surface.type_at("!printf 'out%s' put");
     surface.wait_for("Enter Run");
     surface.type_at("\r");
-    surface.wait_for("$ printf 'out%s' put");
+    surface.wait_for("$  printf 'out%s' put");
     surface.wait_for("output");
     // Done when its mark says so: Ctrl+C is a stop key while a command runs.
     surface.wait_for("\u{2713}");
@@ -7894,7 +7894,7 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     assert_eq!(mock.received(), 0, "a command is not a turn");
 
     surface.type_at("!sleep 30\r");
-    surface.wait_for("$ sleep 30");
+    surface.wait_for("$  sleep 30");
     surface.type_at("\u{3}");
     surface.wait_for("\u{25a0}");
     finished(&mut surface);

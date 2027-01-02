@@ -8,6 +8,7 @@ import { ShortcutSetting } from "./ShortcutSetting";
 import { GAP, edgesOf } from "./below";
 import { Icon, Line, Logo, ServerLogo, SpaceIcon, Ui } from "./icons";
 import { Segments } from "./Segments";
+import { goesThrough } from "./menu-keys";
 import { Heading, More, Search, useLit } from "./menus";
 
 /** Groups of settings, as the pages of the settings and the forms in them have them. */
@@ -277,13 +278,9 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     return () => window.removeEventListener("resize", shut);
   }, [isOpen]);
   const keys = (event: KeyboardEvent) => {
-    const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (event.key === "Escape") close();
     else if (event.key === "Enter" && event.target === search.current) list.current!.querySelector<HTMLElement>(".opt")?.click();
-    else if (by) {
-      const all = [...(search.current ? [search.current] : []), ...list.current!.querySelectorAll("button")];
-      all[Math.min(Math.max(all.indexOf(document.activeElement as HTMLButtonElement) + by, 0), all.length - 1)]?.focus();
-    } else return;
+    else return void goesThrough(event, [...(search.current ? [search.current] : []), ...list.current!.querySelectorAll("button")], false);
     event.preventDefault();
     event.stopPropagation();
   };

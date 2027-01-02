@@ -1602,8 +1602,8 @@ fn a_run_on_a_terminal_leaves_a_redirected_answer_as_the_model_wrote_it() {
     assert_eq!(writer.answer, b"so **bold**\n".to_vec());
     assert!(writer.out.is_empty(), "nothing is said twice");
     let shown = shown(&window);
-    assert!(shown.contains("$ Print a line"), "{shown}");
-    assert!(shown.contains("↳ echo hi from bash"), "{shown}");
+    assert!(shown.contains("$  Print a line"), "{shown}");
+    assert!(shown.contains("↳  echo hi from bash"), "{shown}");
     assert!(!shown.contains("bold"), "{shown}");
 }
 
@@ -1622,7 +1622,7 @@ fn a_run_on_a_terminal_draws_its_answer_and_what_is_said() {
     assert!(writer.answer.is_empty(), "the screen has the answer");
     let shown = shown(&window);
     assert!(shown.contains("\x1b[1mbold\x1b[0m"), "{shown}");
-    assert!(shown.contains("▲ Error: no network"), "{shown}");
+    assert!(shown.contains("▲  Error: no network"), "{shown}");
 }
 
 /// What only the sink words, such as a failure of the endpoint, takes the marks of the screen.
@@ -1644,7 +1644,7 @@ fn a_failure_the_sink_words_is_said_on_the_screen() {
     assert!(writer.out.is_empty(), "nothing is said beside the screen");
     let shown = shown(&window);
     assert!(
-        shown.contains("▲ Error: ") && shown.contains("cut off"),
+        shown.contains("▲  Error: ") && shown.contains("cut off"),
         "{shown}"
     );
 }
