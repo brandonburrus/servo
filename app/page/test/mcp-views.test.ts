@@ -274,6 +274,10 @@ test("one that does not come says so, and can be tried again", async () => {
   page.says({ height: 90 });
   vi.advanceTimersByTime(1500);
   expect([seat.stage, seat.height]).toEqual(["there", 90]);
+  // One that only took long to begin has what its tool gave all the same, and once.
+  page.tells("ui/notifications/initialized");
+  page.tells("ui/notifications/initialized");
+  expect(page.heard.filter((it) => it.method === "ui/notifications/tool-result")).toHaveLength(1);
   // A third load is another page, which is not the view any more.
   seat.takes(page.frame as never, LOOK);
   expect(seat.stage).toBe("there");

@@ -40,7 +40,7 @@ import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
-import { type Reader, reader } from "./reader";
+import { VIEW_OPENS, type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, type Whole, wholes } from "./Rows";
 import { Told } from "./Told";
@@ -290,7 +290,7 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
           style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
-            if (button) read.current?.keep(button);
+            if (button) read.current?.keep(button, button.matches(".mvf") ? VIEW_OPENS : undefined);
           }}
         >
           {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}

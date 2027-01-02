@@ -1346,7 +1346,8 @@ impl Served {
             }),
             AllowMcpViewSites::METHOD => {
                 self.run(id, params, |said: AllowMcpViewSites| async move {
-                    Views::of(&shared.frontend, &session)?.allow_sites(&said)
+                    let left = shared.ready().await.host;
+                    Views::of(&left.frontend, &left.session)?.allow_sites(&said)
                 })
             }
             // What a server was asked to change is in the log, also when the client has left.
@@ -1362,7 +1363,8 @@ impl Served {
                 Views::of(&shared.frontend, &session)?.fetch(asked).await
             }),
             PinMcpView::METHOD => self.run(id, params, |asked: PinMcpView| async move {
-                Views::of(&shared.frontend, &session)?.pin(&asked)
+                let left = shared.ready().await.host;
+                Views::of(&left.frontend, &left.session)?.pin(&asked)
             }),
             OfferCommands::METHOD => {
                 let (commands, link) = (Arc::clone(&self.commands), Arc::clone(&self.link));

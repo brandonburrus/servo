@@ -66,6 +66,8 @@ export class Seat extends Store {
   private told = "";
   private loads = 0;
   private saysHeight = false;
+  /** Whether it has what its tool gave. */
+  private isGiven = false;
   /** Whether it began to speak as the standard says. */
   private speaks = false;
   isOver = false;
@@ -117,7 +119,7 @@ export class Seat extends Store {
     this.stage = "coming";
     this.told = "";
     this.loads = this.takings = 0;
-    this.canFill = this.saysHeight = this.speaks = false;
+    this.canFill = this.saysHeight = this.speaks = this.isGiven = false;
     this.changed();
     void this.begins();
   }
@@ -251,7 +253,9 @@ export class Seat extends Store {
   private hears(method: string, params: Record<string, unknown>) {
     switch (method) {
       case "ui/notifications/initialized": {
-        if (!this.page || this.stage === "there") return;
+        // One that took long can be in view already.
+        if (!this.page || this.isGiven) return;
+        this.isGiven = true;
         this.post({ method: "ui/notifications/tool-input", params: { arguments: this.page.arguments ?? {} } });
         this.post({ method: "ui/notifications/tool-result", params: this.page.result ?? { content: [] } });
         // It draws what it was given first, and then says how high it is.

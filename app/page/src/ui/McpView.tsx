@@ -104,7 +104,7 @@ export function McpViewCard({ at, block }: { at: Conversation; block: Servo.Bloc
       {!isOpen ? (
         at.inside || !host.view ? <span className="mvf"><Name of={facts} /></span>
         : (
-          <button type="button" className="mvf" title={isPinned ? "It is pinned above the message field" : isNewest ? "Open this view" : "Open this older view"} onClick={() => views.presses(facts)}>
+          <button type="button" className="mvf" aria-expanded={isPinned ? undefined : false} title={isPinned ? "It is pinned above the message field" : isNewest ? "Open this view" : "Open this older view"} onClick={() => views.presses(facts)}>
             {isPinned ? <Ui of="pin" size={14} color="var(--dim)" /> : <Icon of="CHEV" />}<Name of={facts} />
           </button>
         )
