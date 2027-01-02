@@ -1,10 +1,10 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { hint } from "../model/keys";
 import { Diff, excerptOf } from "../model/diff";
 import { NONE, type Edit } from "../model/edits";
-import { type Spot, apart, isElsewhere, isHeld, isMarkdown } from "../model/files";
+import { type Spot, apart, isElsewhere, isHeld, isMarkdown, leadOf, titleAt } from "../model/files";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
@@ -24,7 +24,7 @@ import { Editor } from "./Editor";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { useLight } from "./light";
-import { Doc, Pictures } from "./Rich";
+import { Doc, Inward, Pictures } from "./Rich";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 import { Segments } from "./Segments";
 
@@ -184,6 +184,11 @@ function File({ at, opensFormatted, change }: {
   const isLight = useLight();
   const own = files.pictures;
   const pictures = useMemo(() => own && { isLight, of: (link: string) => own.of(link) }, [own, isLight]);
+  const inward = useCallback((link: string) => {
+    const from = files.contentPath;
+    const to = from === null ? null : leadOf(from, link);
+    return to && (() => void files.follow(from!, to));
+  }, [files, files.contentPath]);
   const isThere = path !== null && !!content && files.contentPath === path;
   const edit = useStore(isThere && content.is === "text" ? content.edit : NONE);
   const [comparing, setComparing] = useState<Edit["theirs"]>(null);
@@ -239,8 +244,8 @@ function File({ at, opensFormatted, change }: {
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
-          <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)} find={at.inFile} text={text.edit.text}>
-            <Pictures.Provider value={pictures}><Doc
+          <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)} find={at.inFile} text={text.edit.text} part={files.toPart?.path === shownPath ? files.toPart : null} isAtPart={() => (files.toPart = null)}>
+            <Inward.Provider value={inward}><Pictures.Provider value={pictures}><Doc
               text={text.edit.text} picked={picked}
               pick={(next, isMore) => files.pick(next && {
                 a: isMore && picked ? Math.min(picked.a, picked.b, next.a) : next.a,
@@ -248,7 +253,7 @@ function File({ at, opensFormatted, change }: {
                 side: null,
                 ...(next.words === undefined ? {} : { words: next.words }),
               })}
-            >{bar}</Doc></Pictures.Provider>
+            >{bar}</Doc></Pictures.Provider></Inward.Provider>
           </Scrolled>
         </div>
       ) : text ? (
@@ -270,7 +275,11 @@ function File({ at, opensFormatted, change }: {
 }
 
 /** A formatted file, as far down as it was left. */
-function Scrolled({ spot, find, text, children }: { spot: Spot; find: FindInFile; text: string; children: ReactNode }) {
+function Scrolled({ spot, find, text, part, isAtPart, children }: {
+  spot: Spot; find: FindInFile; text: string; children: ReactNode;
+  /** The title that a link led to, and what to do once it is in view. */
+  part: { part: string } | null; isAtPart: () => void;
+}) {
   const box = useSpot(spot);
   const { isOpen } = useStore(find);
   const down = () => {
@@ -287,6 +296,13 @@ function Scrolled({ spot, find, text, children }: { spot: Spot; find: FindInFile
       bringUp(it.getBoundingClientRect(), box.current!);
     },
   });
+  useLayoutEffect(() => {
+    if (!part) return;
+    const titles = [...box.current!.querySelectorAll<HTMLElement>("[role=heading]:not([data-loose])")];
+    const at = titleAt(titles.map((it) => it.textContent ?? ""), part.part);
+    if (at >= 0) box.current!.scrollTop += (titles[at]!.getBoundingClientRect().top - down().top) / down().scale - 14;
+    isAtPart();
+  }, [part]);
   return <div ref={box} data-sought className={`scroll md doc ${isOpen ? "fnr" : ""}`} style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>;
 }
 

@@ -372,9 +372,9 @@ test("a plan is read, put aside, sent back, and followed", async () => {
   await until("it has a tab", () => document.querySelector(".panel .tabs .sg.on .nm")?.textContent === "Plan" && document.querySelector(".plan-chip[data-on=true]")?.textContent === "PlanNeeds you");
   await until("its first tasks are under the title", () => document.querySelectorAll(".plan-text .tasks .tk").length === 7 && document.querySelector(".plan-rest")?.textContent === "Show 2 more");
   await isLevel("a plan to review");
-  await page.run(() => document.querySelector(".plan-text button.a")!.scrollIntoView({ block: "center" }));
+  await page.run(() => document.querySelector(".plan-text a.a")!.scrollIntoView({ block: "center" }));
   await wait(200);
-  await click(".plan-text button.a", "measurements");
+  await click(".plan-text a.a", "measurements");
   await until("the link leads to the other part", () => document.querySelector(".plan-top .tmt.on .cut")?.textContent === "timings.md");
   await isLevel("a file of a plan");
   await click(".plan-top .tbn", "startup.png");

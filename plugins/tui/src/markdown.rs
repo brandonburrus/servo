@@ -17,7 +17,8 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{
-    Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+    Alignment, BlockQuoteKind, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag,
+    TagEnd,
 };
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -227,6 +228,11 @@ enum Block {
         tokens: Vec<Token>,
     },
     Quote(Vec<Block>),
+    /// A quote that says what it is for, as in `> [!NOTE]`.
+    Alert {
+        kind: BlockQuoteKind,
+        blocks: Vec<Block>,
+    },
     List(ListBlock),
     Code {
         lang: String,
@@ -294,7 +300,8 @@ impl<'a> Cursor<'a> {
         let options = Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TABLES
             | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_FOOTNOTES;
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_GFM;
         let end = text.trim_end().len();
         let mut stops_in_a_fence = false;
         let (mut ranges, mut items) = (Vec::new(), Vec::new());
@@ -497,7 +504,7 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: Option<TagEnd>) -> Vec<Block> {
                 }
                 Tag::BlockQuote(kind) => {
                     let inner = parse_blocks_until(cur, Some(TagEnd::BlockQuote(kind)));
-                    blocks.push(Block::Quote(inner));
+                    blocks.push(quote(kind, inner));
                 }
                 Tag::CodeBlock(kind) => blocks.push(parse_code(cur, kind)),
                 Tag::HtmlBlock => {
@@ -520,6 +527,13 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: Option<TagEnd>) -> Vec<Block> {
         }
     }
     blocks
+}
+
+fn quote(kind: Option<BlockQuoteKind>, blocks: Vec<Block>) -> Block {
+    match kind {
+        Some(kind) => Block::Alert { kind, blocks },
+        None => Block::Quote(blocks),
+    }
 }
 
 fn parse_footnote(cur: &mut Cursor<'_>, label: &str) -> Block {
@@ -619,7 +633,7 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, Option<bool>) {
             Event::Start(Tag::BlockQuote(kind)) => {
                 cur.next();
                 let inner = parse_blocks_until(cur, Some(TagEnd::BlockQuote(kind)));
-                blocks.push(Block::Quote(inner));
+                blocks.push(quote(kind, inner));
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 cur.next();
@@ -932,6 +946,10 @@ fn normalize_blocks(blocks: Vec<Block>) -> Vec<Block> {
                 let inner = normalize_blocks(inner);
                 (!inner.is_empty()).then_some(Block::Quote(inner))
             }
+            Block::Alert { kind, blocks } => Some(Block::Alert {
+                kind,
+                blocks: normalize_blocks(blocks),
+            }),
             Block::Footnote { label, blocks } => Some(Block::Footnote {
                 label,
                 blocks: normalize_blocks(blocks),
@@ -994,7 +1012,8 @@ fn render_blocks(
                 .then(|| render_diagram(text, width, chrome, ctx))
                 .flatten()
                 .unwrap_or_else(|| render_code(lang, text, width, chrome, ctx)),
-            Block::Quote(inner) => render_quote(inner, width, chrome, ctx),
+            Block::Quote(inner) => render_quote(inner, None, width, chrome, ctx),
+            Block::Alert { kind, blocks } => render_quote(blocks, Some(*kind), width, chrome, ctx),
             Block::List(list) => render_list(list, width, chrome, ctx),
             Block::Table(table) => render_table(table, width, chrome, ctx),
             Block::Footnote { label, blocks } => {
@@ -1802,8 +1821,22 @@ pub(crate) fn styled_spans(
     spans
 }
 
+/// What an alert is called and the tone that tells it from the others.
+fn alert_look(kind: BlockQuoteKind, chrome: Chrome) -> (&'static str, Style) {
+    match kind {
+        BlockQuoteKind::Note => ("Note", chrome.steer),
+        BlockQuoteKind::Tip => ("Tip", chrome.heading),
+        BlockQuoteKind::Important => ("Important", chrome.agent),
+        BlockQuoteKind::Warning => ("Warning", chrome.warn),
+        BlockQuoteKind::Caution => ("Caution", chrome.alert),
+    }
+}
+
+/// A quote behind its spine. An alert also has its name on top, and its prose stands upright,
+/// because nobody is quoted.
 fn render_quote(
     blocks: &[Block],
+    alert: Option<BlockQuoteKind>,
     width: usize,
     chrome: Chrome,
     ctx: RenderContext,
@@ -1816,24 +1849,32 @@ fn render_quote(
     let furniture = usize::from(spine) + usize::from(gap);
     let indent = indent.min(max_prefix - furniture);
     let inner_width = width - (indent + furniture);
+    let alert = alert.map(|kind| alert_look(kind, chrome));
+    let tone = alert.map_or(chrome.faint, |(_, tone)| tone);
+    let title = alert.map(|(name, tone)| Logical {
+        indent: 0,
+        spans: vec![Span::styled(name, tone.add_modifier(Modifier::BOLD))],
+        literal: false,
+        hangs: None,
+    });
     let inner = render_blocks(
         blocks,
         inner_width,
         chrome,
         RenderContext {
             indent: 0,
-            italic_prose: true,
+            italic_prose: alert.is_none(),
             right_margin: ctx.right_margin,
         },
     );
     let mut out = Vec::new();
-    for line in inner {
+    for line in title.into_iter().chain(inner) {
         let mut spans = Vec::new();
         if let Some(spaces) = spaces_span(indent) {
             spans.push(spaces);
         }
         if spine {
-            spans.push(Span::styled("│", chrome.faint));
+            spans.push(Span::styled("│", tone));
         }
         if gap {
             spans.push(Span::raw(" "));
@@ -3014,6 +3055,7 @@ impl Parsed {
                 Block::Paragraph(_)
                 | Block::Heading { .. }
                 | Block::Quote(_)
+                | Block::Alert { .. }
                 | Block::Table(_)
                 | Block::Rule,
             ) => true,

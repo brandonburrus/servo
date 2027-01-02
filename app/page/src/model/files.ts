@@ -117,6 +117,50 @@ export function linked(from: string, link: string): string | null {
   return names.join("/") || null;
 }
 
+/** What a link in a Markdown file leads to: a file or folder of the project, a part of one, or lines of it. */
+export interface Lead {
+  path: string;
+  /** Whether the link itself says that it is one. */
+  isFolder: boolean;
+  /** The title that it names, as GitHub writes that in an address. */
+  part: string | null;
+  lines: [first: number, last: number] | null;
+}
+
+export function leadOf(from: string, link: string): Lead | null {
+  const [, own, , hash = ""] = /^([^?#]*)(\?[^#]*)?(?:#(.*))?$/s.exec(link) ?? [];
+  const path = own ? linked(from, own) : hash ? from : null;
+  if (!path) return null;
+  const lines = /^L(\d{1,7})(?:C\d+)?(?:-L?(\d{1,7})(?:C\d+)?)?$/.exec(hash);
+  const first = lines ? Math.max(1, Number(lines[1])) : 0;
+  return {
+    path, isFolder: !!own && /(?:^|\/)(?:\.{1,2})?$/.test(own), part: lines || !hash ? null : decodedOf(hash),
+    lines: lines ? [first, Math.max(first, Number(lines[2] ?? first))] : null,
+  };
+}
+function decodedOf(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Which of `titles` the address part `part` names, or -1. GitHub makes the parts from the titles this way. */
+export function titleAt(titles: string[], part: string): number {
+  const seen = new Map<string, number>();
+  return titles.map((it) => {
+    const own = it.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
+    let name = own;
+    while (seen.has(name)) {
+      seen.set(own, seen.get(own)! + 1);
+      name = `${own}-${seen.get(own)}`;
+    }
+    seen.set(name, 0);
+    return name;
+  }).indexOf(part.toLowerCase());
+}
+
 /** The pictures of the project that a Markdown file shows, each read once. None comes from the network. */
 export class Shown {
   private readonly known = new Map<string, Promise<string | null>>();
@@ -176,6 +220,8 @@ export class Files extends Store {
   private wanted: { path: string; lines?: [first: number, last: number] | null; isFolder?: boolean } | null = null;
   /** The lines of a file that a message names, for the editor to show once. */
   hit: { path: string; lines: [first: number, last: number]; isShown: boolean } | null = null;
+  /** The title that a link names, for the formatted file to show once. */
+  toPart: { path: string; part: string } | null = null;
   /** The row that the tree brings into view. */
   toRow: { path: string; isFolder: boolean } | null = null;
   /** The folder that a message named last. It is shown also where Git ignores it. */
@@ -364,6 +410,7 @@ export class Files extends Store {
       if (loose) this.leave(loose.path);
     }
     this.path = path;
+    if (this.toPart?.path !== path) this.toPart = null;
     this.picked = null;
     this.hash = null;
     if (path !== null) return;
@@ -510,6 +557,24 @@ export class Files extends Store {
     this.shownAt = performance.now();
     this.wanted = { path, lines, isFolder };
     this.touch();
+  }
+
+  /** Go where a link in the file at `from` leads. That file keeps its tab, so there is a way back. */
+  async follow(from: string, { path, part, lines, isFolder }: Lead) {
+    this.toPart = part === null ? null : { path, part };
+    // Only the formatted file has titles.
+    if (part !== null && isMarkdown(path)) this.asSource.set(path, false);
+    if (path === from && !lines) return this.changed();
+    this.keep(from);
+    const { root } = this;
+    if (root === null) return;
+    const at = path.lastIndexOf("/");
+    const above = path.slice(0, Math.max(0, at));
+    // Only the folder around it knows whether it is one. When that takes long, it opens as a file, which most links name.
+    let around = this.folders.get(above);
+    if (!isFolder && !around) await soonOr(this.list(above).then((it) => void (around = it), () => {}));
+    if (this.root !== root || this.path !== from) return;
+    this.goTo(`${root}/${path}`, lines, isFolder || around?.entries.find((it) => it.name === path.slice(at + 1))?.kind === "folder");
   }
 
   /** Show something that has no path. The same `id` is the same thing. */
