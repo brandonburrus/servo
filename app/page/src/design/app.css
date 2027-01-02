@@ -73,6 +73,7 @@ header>.narrow{display:none!important}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
 /* The settings are a window of their own, which macOS draws the edge of. */
 .setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;box-shadow:none}
+.setn{flex:1;min-height:0;margin:-12px -8px;padding:12px 8px;scroll-padding:12px;overflow:auto;display:flex;flex-direction:column;gap:12px;-webkit-mask-image:linear-gradient(transparent,#000 12px);mask-image:linear-gradient(transparent,#000 12px)}.setn>*{flex:none}
 .setw .row.pg:hover:not(.on){background:var(--hov)}
 .sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
 .sets h3{margin:0 14px;font-size:13px;font-weight:600}

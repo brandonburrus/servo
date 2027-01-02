@@ -628,7 +628,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "skills", name: "Skills", icon: "scroll-text", groups: skillsPage(it) },
     { id: "hooks", name: "Hooks", icon: "square-arrow-right-exit", groups: hooksPage(it) },
     { id: "texts", name: "Instructions", icon: "files", groups: textsPage(it, as) },
-    { id: "plugins", name: "Plugins", icon: "cpu", groups: pluginsPage(it, as) },
+    { id: "plugins", name: "Plugins", icon: "toy-brick", groups: pluginsPage(it, as) },
     { id: "mcp", name: "MCP servers", icon: "cpu", logo: "MCP", groups: serversPage(it) },
     { id: "storage", name: "Storage", icon: "hard-drive", isApart: true, groups: storagePage(it, as) },
   ];
