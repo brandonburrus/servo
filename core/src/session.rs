@@ -1728,6 +1728,7 @@ impl Session {
             self.place.tree.clone(),
             self.settings.session_id.clone(),
         )
+        .keeping_in(self.settings.session_dir.as_deref())
     }
 
     /// Record what is used from here on with `meter`, that of the session whose side
