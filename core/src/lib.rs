@@ -100,6 +100,7 @@ mod session;
 mod shell;
 mod side_request;
 mod socket;
+pub use socket::private_listener;
 mod spending;
 mod steer;
 pub mod storage;
