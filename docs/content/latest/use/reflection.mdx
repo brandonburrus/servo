@@ -94,6 +94,11 @@ at that time.
 Reflection does this only for commands that change files by themselves. The model never sees what the hook prints, so
 "always run the tests" stays a line in the instructions.
 
+You don't always have to say it first. When the instructions of the project already have a rule like "make sure that the
+code is formatted", reflection can suggest a hook for it after it [looks them over](#keep-the-instructions-short). It picks a
+command that the project has, such as `make fmt` or `cargo fmt`. The rule stays where it is, and the page shows it
+under `Why`.
+
 ### Work you direct by hand
 
 Say you ask for a review, then for fixes, then for another review, until nothing is left to fix. Reflection writes a
@@ -266,7 +271,8 @@ model in `/reflect setup`, its provider receives every session that is read.
 [Secrets that Servo knows](/docs/customize/secrets/) are removed first. It can't recognize a password that you typed
 and never stored.
 
-When the instructions are looked over, only their text is sent. It goes to the model you chose, or else to one of the
+When the instructions are looked over, their text is sent, with the commands a hook could run and how the project's scripts
+define them. It goes to the model you chose, or else to one of the
 provider that you use in the open session.
 
 ## If nothing is learned
@@ -290,7 +296,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - `/reflect here` reads the session you are in at once, also while reflection is off.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
 - An accepted suggestion goes to a new branch, and `p` opens a pull request for it.
-- A command that should run every time can become a hook.
+- A command that should run every time can become a hook, also when only the instructions ask for it.
 - Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.
 - A ticket that you corrected can be updated through its MCP server, which asks you before anything is sent.
 - It also suggests what to remove from the project's instructions, at most once a week.

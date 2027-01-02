@@ -200,8 +200,8 @@ impl Settings {
         Ok(Self { handlers })
     }
 
-    /// The programs that run whatever the event is about.
-    pub(crate) fn programs(&self) -> Vec<CommandHook> {
+    /// The programs that run whatever the event is about, and with `matched` also the others.
+    pub(crate) fn programs(&self, matched: bool) -> Vec<CommandHook> {
         let run = self.handlers.iter().filter_map(|entry| {
             let Transport::Command { command, args, .. } = &entry.transport else {
                 return None;
@@ -209,7 +209,7 @@ impl Settings {
             let named = entry.event.as_str();
             let command = command.to_string_lossy();
             let hook = CommandHook::new(named, command, args.clone());
-            entry.matcher.is_none().then_some(hook)
+            (matched || entry.matcher.is_none()).then_some(hook)
         });
         run.collect()
     }

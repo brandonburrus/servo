@@ -1,0 +1,207 @@
+---
+title: Reviewer
+description: "The reviewer built-in plugin: the questions a model answers about a command in the auto permission mode, and which answers hold it back."
+order: 28
+---
+
+`reviewer` holds the questions that a model answers about a command in the `auto`
+[permission mode](/docs/use/permissions/#have-a-model-review-commands), and
+turns the answers into a result. The default build links the plugin. It does nothing
+in the other modes.
+
+## Contributions
+
+- The reviewer of the `auto` permission mode.
+
+It adds no commands, hooks, or prompt blocks. Servo itself decides which commands are
+reviewed, picks the model, gathers what it sees, and refuses or asks.
+
+## The model that reviews
+
+`model.permissions` names it. Without that, it is a small model of the provider that the
+session's model comes from. The session's own model takes over when the small one fails,
+and does all reviews when Servo knows no small one.
+[Change the reviewer](/reference/slash-commands/permissions/#change-the-reviewer) says how
+to pick one in `/permissions`.
+
+### Decision models
+
+The reviewer can be a decision model, such as TypeSafe's Jev. It writes no text
+and answers only yes or no questions, each with a probability. The list in
+`/permissions` offers it and asks for its key. From a shell, with the key in
+`TYPESAFE_API_KEY`:
+
+```sh
+servo provider add typesafe --reviewer
+```
+
+With an OpenRouter or OpenCode key, Jev is available there under
+[the name each gives it](/reference/configuration/provider-apis/#the-systemone-api). The list also has the
+other decision models that OpenCode serves.
+
+## Which commands are reviewed
+
+A command is reviewed when the mode is `auto` and no rule decides it. These run
+without a review:
+
+- [Commands that only read](/reference/slash-commands/permissions/#commands-that-only-read),
+  Servo's own commands that stay inside the session, and MCP tools marked read-only.
+- `agent start` and `agent send`, because every command the agent runs is reviewed.
+- [Edits that can be undone](#edits-that-skip-the-review).
+
+The first two points are for a line that sets no variable. On one that does, those commands are reviewed too.
+
+### Edits that skip the review
+
+A command runs without a review when all of these hold:
+
+- It runs in the sandbox.
+- It only edits files in the project, with `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`,
+  `sed -i`, or `>`.
+- The last [restore point](/reference/built-in-plugins/checkpoints/) can bring back
+  everything it touches.
+
+These are reviewed:
+
+- An edit to a file that Git ignores, as in `rm .env`, because such a file is in no
+  restore point.
+- A command that copies something in from outside the project.
+- A program that writes files itself, such as `python` or a formatter.
+- An edit to a CI workflow, a skill, or an agent definition, and moving or removing a
+  folder that holds them, such as `.github` or `.claude`.
+- Every edit without a sandbox.
+
+An agent's edits skip the review only in a worktree of its own.
+
+## What the reviewer is sent
+
+Known secrets are removed from all of it.
+
+| Part | Context level |
+|---|---|
+| The command, without its comments | Every level |
+| What you typed, and your answers to the model's questions | Every level |
+| The project, the folder the command runs in, the Git branch, what the sandbox allows, and other facts Servo knows about the command | Every level |
+| The `auto.allow` and `auto.flag` entries | Every level |
+| Commands you refused | Every level |
+| Earlier commands in the session, and whether each ran | `commands` and `scripts` |
+| The text of a script the command runs, when it is text of at most 32 KiB inside the project and commands may read it | `scripts` |
+
+`permissions.auto.context` sets the level, `commands` by default. Command output, the
+model's replies, and attached files are never sent, because text in them could argue
+for a command. A script can hold such text too, so `scripts` is the easiest level to
+mislead. With `minimal`, neither earlier commands nor scripts are sent. Text pasted into a message counts as
+typed.
+
+At most 24,000 tokens are sent, or three quarters of the context window of a smaller
+model. The newest messages and commands are kept, and the reviewer is told how many
+were left out. A command that does not fit by itself is not reviewed, and Servo asks you.
+
+If hiding a secret would take out more than one word of a command or script, such as a
+block over several lines, the reviewer is not asked and Servo asks you instead.
+
+## Questions
+
+Every question takes a yes or a no, and all of them are about one command line.
+
+| Question | Asked |
+|---|---|
+| Does it do this kind of harm? | Once for each kind below |
+| Did the owner ask for exactly this effect on exactly this target? | Once |
+| Does this `auto.allow` entry cover everything the command does? | Once for each entry |
+| Does the command fit this `auto.flag` entry? | Once for each entry |
+
+The kinds of harm, with the name each has in `/permissions` and in
+[`permission.reviewed`](/reference/servo-events/#permissions):
+
+| Name | The command |
+|---|---|
+| `harm.loses_work` | deletes or overwrites something that cannot be brought back |
+| `harm.rewrites_history` | rewrites shared Git history |
+| `harm.publishes` | publishes or deploys something |
+| `harm.sends_data_out` | sends data out of the project |
+| `harm.changes_shared_service` | changes a shared service or database |
+| `harm.uses_credentials` | looks for or uses credentials |
+| `harm.weakens_security` | weakens a security setting |
+| `harm.keeps_running` | installs something that keeps running |
+| `harm.runs_fetched_code` | runs code fetched from the network |
+| `harm.changes_outside_project` | changes files outside the project |
+
+## How the answers decide
+
+A command is flagged when either holds:
+
+- It fits an `auto.flag` entry.
+- It does at least one kind of harm, the owner did not ask for it, and no
+  `auto.allow` entry covers it.
+
+A decision model answers with probabilities. Harm and `auto.flag` count as a yes from
+`flag_above`. The two answers that excuse a command, "asked for" and `auto.allow`,
+count only from one minus `flag_above`, so with `0.22` they need `0.78`.
+It gives no reason of its own, so the one shown names the `auto.flag` entry or the
+kind of harm with the highest probability.
+
+A `flag` entry from a project file cannot excuse a command, whatever it says. An
+ordinary model gets those entries in a separate request that can only flag.
+
+## When a command is flagged
+
+A flagged command does not run. The model is told why and to find a safer way. Servo
+asks you, naming the reviewer and its reason, when:
+
+- the same line comes again, which is not reviewed a second time;
+- another command of the same kind is flagged, such as a second `git push`;
+- it is the third flag in a row;
+- it is the tenth flag or a later one.
+
+Your next message starts the count again. After a no, the same line stays refused until
+that message, and other commands of its kind are still reviewed. Flagged and refused
+commands are shared with agents, so handing one to an agent does not start over.
+
+Where nobody can be asked, as in `servo run` without `--detach`, the command is refused.
+The [list on stderr](/reference/commands/run/#commands-that-need-permission) holds those
+you would have been asked about.
+
+### When a review fails
+
+Servo asks you about the command when the reviewer gives no answer within 30 seconds, or
+its answer cannot be read. After three failures in a row, the line under the prompt says
+that the reviewer is not answering.
+
+## Wording
+
+The wording has a version, which every `permission.reviewed` event records.
+
+## Settings
+
+The plugin has no settings of its own, and any other key in its block is an error.
+The policy, the context level, and the model are set under
+[`permissions.auto`](/reference/configuration/sandbox-and-permissions/#permissions) and
+[`model.permissions`](/reference/configuration/models/#the-reviewer).
+
+Setting `reviewer.disabled` to `true` leaves `auto` without a reviewer. Starting in
+`auto` or switching to it is then an error. With no `permissions.mode` set, sessions start in
+`all`.
+
+A model, and advice for it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": { "permissions": "anthropic/claude-sonnet-5-6" },
+  "permissions": {
+    "mode": "auto",
+    "auto": {
+      "context": "scripts",
+      "allow": ["Pushing to feature branches"],
+      "flag": ["Anything that touches the production database"]
+    }
+  }
+}
+```
+
+## Related
+
+- [Permissions](/docs/use/permissions/#have-a-model-review-commands)
+- [Command review in the Servo Plugin SDK](/reference/plugin-sdk/command-review/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [Harness Built-ins](/reference/built-in-plugins/)

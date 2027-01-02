@@ -32,6 +32,9 @@ impl CommandHook {
 pub trait HookSources: Send + Sync + 'static {
     /// The programs that run, but for those of Agent Plugins and those with a matcher.
     fn find(&self) -> Vec<CommandHook>;
+
+    /// The same with those that have a matcher, which run only for some of their events.
+    fn find_all(&self) -> Vec<CommandHook>;
 }
 
 crate::service::services!(dyn HookSources => "a finder of hooks");

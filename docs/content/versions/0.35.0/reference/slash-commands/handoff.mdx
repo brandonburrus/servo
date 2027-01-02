@@ -1,0 +1,102 @@
+---
+title: /handoff
+description: "Start a fresh session, an agent, or a workflow with a message that this session's model writes and you edit."
+order: 12
+---
+
+`/handoff` moves the next piece of work out of a long session. The model writes a message for
+someone who knows nothing about the conversation, and you edit it in the prompt before anything
+gets it. Then a new session, an agent, or a workflow starts with that message and nothing else.
+
+```text
+/handoff [@agent | /workflow] [what comes next]
+```
+
+| Form | What it does |
+|---|---|
+| `/handoff` | Writes the message about what is left to do. |
+| `/handoff build the refund page` | Writes it for that next step. |
+| `/handoff @reviewer check the tests` | Chooses the agent `reviewer` from the start. |
+| `/handoff /build-and-review` | Chooses the workflow `build-and-review` from the start. |
+
+Three commands move work along, and they differ in what the model still knows afterward:
+
+| | [`/compact`](/reference/slash-commands/compact/) | [`/fork`](/reference/slash-commands/fork/) | `/handoff` |
+|---|---|---|---|
+| Conversation | The same one, shortened | A copy | One message |
+| Suits | Going on with the same work | Trying another way | Starting the next piece of work |
+
+## The message
+
+The model says what the goal is, what is done, what was decided and why, and what failed. It names
+the files that matter and ends with the task. It is asked for at most 1,000 words. If it reaches
+its output limit, a line says that the end is missing.
+
+The message counts as pasted text, so a `!`, `/`, or `@` that the model wrote does nothing. A file
+or skill that you name with `@` while you edit works as in any prompt.
+
+| Key | Action |
+|---|---|
+| `Enter` | Send the message. |
+| `Tab` | Choose [who gets it](#who-gets-it). |
+| `Esc` | Go back and drop the message. While the model still writes, stop it. |
+
+`Enter` and `Tab` do nothing in the first half second. Until you send the message, no session,
+agent, or workflow starts. If it can't be sent, it stays in the prompt and a line says why.
+
+## Who gets it
+
+A message goes to a new session on the same model and effort unless you choose something else.
+Servo doesn't remember the choice for the next handoff.
+
+| Choice | What happens |
+|---|---|
+| A new session | You go on there, in the same folder and permission mode. The list has the models that [`/model`](/reference/slash-commands/model/) offers. |
+| An [agent](/reference/built-in-plugins/agents/) | The message is its task. You stay in this session, and the agent reports back here. |
+| A [workflow](/reference/built-in-plugins/workflows/) | The message fills its text input. Servo asks which one when there are several, and asks for the other inputs. |
+
+`@claude-code` and `@codex` are in the list when you have [them installed](/docs/use/agents/#use-claude-code-or-codex-as-an-agent).
+They choose their model and effort by their own settings.
+
+In the list, `Left` and `Right` change the effort of a session or an agent, and `/` searches. A
+workflow without a text input can't take a message. Only a new session takes files that you attach.
+
+The model is told who gets the message before it writes. Choosing someone else afterward doesn't
+write it again.
+
+## The session you leave
+
+After a handoff to a new session, the earlier one stays as it was. Its jobs and agents keep
+running there, and a line above the message names them.
+[`/sessions`](/reference/slash-commands/sessions/) and [`/inspect`](/reference/slash-commands/inspect/)
+say of each session which one it was handed off to or from.
+
+Approvals, the [goal](/reference/slash-commands/goal/), pinned messages, and attachments stay
+behind. A [plan](/docs/use/plans/) that is worked on goes along, with its files and tasks. [Budget](/docs/use/budgets/) limits start again in the new session.
+
+## What counts as your word
+
+The model wrote the message, so it doesn't permit anything on your behalf. In
+[`auto` mode](/docs/use/permissions/#have-a-model-review-commands), the reviewer gets what you
+typed after `/handoff` as yours, and not the message. "Push it when it is done" in the message
+allows no push.
+
+## What it costs
+
+The message is one request on the session's model with the whole conversation, which a provider that
+caches the start of a conversation reads from its cache. [`/cost`](/reference/slash-commands/cost/)
+includes its tokens and cost, and does not count it as a request. The message itself is not in the
+log of the session that wrote it.
+
+## Errors
+
+`/handoff` is refused while a turn runs and in a session with no finished turn. When the model
+can't be reached, a line says why and you are still in the same session. If the conversation is too
+long for the model, run [`/compact`](/reference/slash-commands/compact/) first.
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [Handoffs](/docs/use/handoff/)
+- [Context and Compaction](/docs/use/context-management/)
+- [Agents plugin](/reference/built-in-plugins/agents/)

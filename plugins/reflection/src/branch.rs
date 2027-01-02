@@ -178,7 +178,11 @@ pub(crate) fn body(does: &Does) -> String {
         Does::Workflow(flow) => flow.about.clone(),
         Does::Agent(helper) => helper.about.clone(),
         Does::Skill(skill) => skill.about.clone(),
-        Does::Rule { .. } | Does::Hook { .. } | Does::Correct(_) => String::new(),
+        Does::Hook { .. } => match does.why() {
+            Some((why, Some(entry))) => format!("{why}\n\n{entry}"),
+            _ => String::new(),
+        },
+        Does::Rule { .. } | Does::Correct(_) => String::new(),
     }
 }
 
