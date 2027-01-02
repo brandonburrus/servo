@@ -1,0 +1,139 @@
+---
+title: TUI
+description: "Arrange the first and last line of the terminal interface, and set its width, model names, and tips."
+order: 44
+---
+
+You can choose what the first and the last line of the terminal interface show, such
+as the branch, the cost, or your own script's output. The same page of settings
+holds the width of the conversation and a few things you may want to turn off.
+
+<Video name="customize/tui" title="TUI" length="0:38" />
+
+This example puts the permission mode at the end of the last line's left side:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "components": {
+      "statusline": {
+        "left": ["{model}", "{effort}", "{permission_mode} permissions"]
+      }
+    }
+  }
+}
+```
+
+Type `/reload` in an open session. The line now reads something like
+`Opus 5.6  High  Manual permissions`, and its right side is as it was.
+
+## Write a template
+
+`titleline` is the first line and `statusline` is the last. Each has a `left`, a
+`center`, and a `right` list. A list you leave out keeps its default, and `[]`
+empties it.
+
+An entry is a template: words, with values in braces. A template whose values are all
+empty disappears with its words, so `{context.percent} context` is not shown before
+the first reply. Add a color after a colon, as in `{branch:green}`. The colors are
+`bright`, `dim`, `faint`, `green`, `red`, `amber`, `blue`, and `cyan`, in the tones
+of your [theme](/docs/customize/themes/).
+
+These are the values you are most likely to want:
+
+| Value | Example |
+|---|---|
+| `{cwd}`, `{branch}` | `~/servo`, `⤷ main` |
+| `{title}` | `Fix the parser` |
+| `{model}`, `{effort}` | `Opus 5.6`, `High` |
+| `{permission_mode}` | `All`, `Manual`, or `Auto` |
+| `{context.percent}` | `24%` |
+| `{jobs}`, `{agents}` | `2 jobs`, `1 agent` |
+| `{hints}` | The keys that work now |
+
+The [`tui` reference](/reference/configuration/terminal/#title-line-and-status-line)
+lists all of them, with the limits.
+
+## Use a script
+
+When a template can't say it, use a program. Servo gives it the same values as
+environment variables and shows the first line it prints.
+
+1. Save this script as `/usr/local/bin/servo-line` and make it executable with
+   `chmod +x`:
+
+   ```sh
+   #!/bin/sh
+   if [ "${SERVO_LINE_CONTEXT_PERCENT:-0}" -ge 60 ]; then
+     printf '\033[33mcompact soon\033[0m\n'
+   else
+     date +%H:%M
+   fi
+   ```
+
+2. Add it to a list, with its absolute path:
+
+   ```jsonc title="~/.servo/config.json"
+   {
+     "tui": {
+       "components": {
+         "titleline": {
+           "right": [
+             { "command": "/usr/local/bin/servo-line", "every_s": 30 },
+             "{context.percent} context"
+           ]
+         }
+       }
+     }
+   }
+   ```
+
+3. Type `/reload`. The time appears beside the context, and turns into an amber
+   `compact soon` from 60%.
+
+Servo runs the script again when one of its values changes. `every_s` also runs it on
+a timer, which a clock needs. To hand a whole line to one program, write `command` in
+place of the three lists.
+
+A script runs outside the [sandbox](/docs/use/sandbox/), as you. Only
+your own config can name one. A project's `.servo.json` can arrange templates and
+nothing else.
+
+## Change the width and the names
+
+| Setting | What it does |
+|---|---|
+| `tui.max_width` | The conversation is at most 120 columns wide and stands in the middle of a wider terminal. Set another number from 60 up, or `"full"`. |
+| `tui.thinking_verbosity` | While the model thinks, one line shows the start of its newest thought. `"block"` shows the last rows of the thought. |
+| `tui.max_completions` | The completion list shows at most 8 rows. Set up to 32, or `0` to turn the list off. |
+| `tui.key_names` | A Mac shows keys as symbols, such as `⌃O`, and other systems as words, such as `Ctrl+O`. Set `"symbols"` or `"words"` to choose yourself. |
+| `tui.tips` | `false` turns off the tip in an empty conversation. |
+
+Servo calls models by a short name such as `Opus 5.6`. To choose your own, set
+`display_name` on the provider or the model:
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "work": {
+      "display_name": "Work gateway",
+      "models": { "qwen3-coder": { "display_name": "Qwen Coder" } }
+    }
+  }
+}
+```
+
+Commands, flags, and config keep using the ID, `work/qwen3-coder`.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| Servo stops at the start and names a key in `tui.components` | A template has a value Servo does not know. The message says which. |
+| `Warning: /usr/local/bin/servo-line exited with 1` | The script failed three times in a row and is off. Run it in a shell, fix it, and type `/reload`. |
+| A piece is missing on a narrow terminal | What does not fit is left out whole, the center first, then the right side from its first entry. The title line shortens a long folder and branch before that. Put what matters most at the end of the right side. |
+
+## Next
+
+- [Themes](/docs/customize/themes/)
+- [`tui` settings](/reference/configuration/terminal/#tui)

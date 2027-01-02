@@ -1657,8 +1657,8 @@ fn render_code(
         None => frame.top(lang, chrome.dim),
     };
     if chrome.tags_code
-        && top.spans.len() > 4
-        && let Some(label) = top.spans.iter_mut().rev().nth(3)
+        && top.spans.len() > 5
+        && let Some(label) = top.spans.iter_mut().rev().nth(4)
     {
         let (r, g, b) = code_tag(text);
         label.style = label
@@ -1735,6 +1735,7 @@ impl CodeBox {
             top.push(self.border(&"─".repeat(inner)));
             top.push(self.border("╮"));
         }
+        top.push(crate::rows::edge());
         final_line(top)
     }
 
@@ -1747,35 +1748,47 @@ impl CodeBox {
             "╰{}╯",
             "─".repeat(self.box_width.saturating_sub(2))
         )));
+        bottom.push(crate::rows::edge());
         final_line(bottom)
     }
 
-    fn row(&self, content: Vec<Span<'static>>) -> Logical {
+    /// A row with `content`, and the mark of what it goes on with.
+    fn row(&self, content: Vec<Span<'static>>, goes_on: Option<Span<'static>>) -> Logical {
         let mut spans = Vec::new();
         if let Some(spaces) = spaces_span(self.box_left) {
             spans.push(spaces);
         }
         spans.push(self.border("│"));
         spans.push(Span::raw(" "));
+        spans.push(crate::rows::begins());
         let content_width_drawn = spans_width(&content);
         spans.extend(content);
+        spans.push(crate::rows::ends());
         let pad = self.content_width.saturating_sub(content_width_drawn);
         if pad > 0 {
             spans.push(Span::raw(" ".repeat(pad)));
         }
         spans.push(Span::raw(" "));
         spans.push(self.border("│"));
+        spans.extend(goes_on);
         final_line(spans)
     }
 
     fn rows(&self, spans: &[Span<'static>]) -> Vec<Logical> {
         if spans.is_empty() {
-            return vec![self.row(Vec::new())];
+            return vec![self.row(Vec::new(), None)];
         }
-        split_spans_by_cells(spans, self.content_width)
+        let mut chunks = split_spans_by_cells(spans, self.content_width)
             .into_iter()
-            .map(|chunk| self.row(chunk))
-            .collect()
+            .peekable();
+        let text = |chunk: &[Span<'_>]| chunk.iter().map(|span| &*span.content).collect::<String>();
+        let mut rows = Vec::new();
+        while let Some(chunk) = chunks.next() {
+            let next = chunks.peek().map(|next| text(next));
+            let goes_on = next.map(|next| crate::rows::goes_on_to(&text(&chunk), &next));
+            rows.push(self.row(chunk, goes_on));
+        }
+        rows
     }
 }
 
@@ -1879,6 +1892,7 @@ fn render_quote(
         if gap {
             spans.push(Span::raw(" "));
         }
+        spans.push(crate::rows::begins());
         spans.extend(line.spans);
         out.push(Logical {
             indent: 0,
@@ -2368,8 +2382,12 @@ fn wrap_spans_to_cell(spans: &[Span<'static>], col_width: usize) -> Vec<Vec<Span
         hangs: Some(0),
     };
     let rows = wrap(vec![logical], col_width.max(1));
+    // A cell is not the end of its row, so it says nothing of the next.
     rows.into_iter()
-        .map(|row| trim_spans_start(&trim_spans_end(&row.spans)))
+        .map(|mut row| {
+            row.spans.retain(|span| !crate::rows::is_mark(span));
+            trim_spans_start(&trim_spans_end(&row.spans))
+        })
         .collect()
 }
 
@@ -3219,7 +3237,7 @@ fn place(row: &mut Row<'_>, gap: &mut Vec<Span<'static>>, word: Word) {
     let gap_width = width_of(gap.iter().map(|span| span.content.as_ref()));
     if text_width > 0 {
         if row.used > 0 && row.used + gap_width + text_width > row.room {
-            row.break_row();
+            row.break_row(gap_width);
         } else {
             row.used += gap_width;
             row.current.append(gap);
@@ -3364,8 +3382,10 @@ impl Row<'_> {
     }
 
     /// Start the next row where the line said its rows go on, which is where
-    /// this one started unless the line named a column.
-    fn break_row(&mut self) {
+    /// this one started unless the line named a column. `gap` is how many spaces are not
+    /// drawn for it.
+    fn break_row(&mut self, gap: usize) {
+        self.current.push(crate::rows::goes_on(gap));
         self.out.push(Logical {
             indent: self.hang.min(MAX_INDENT),
             spans: std::mem::take(&mut self.current),
@@ -3394,7 +3414,7 @@ impl Row<'_> {
                     self.current
                         .push(Span::styled(std::mem::take(&mut piece), style));
                 }
-                self.break_row();
+                self.break_row(0);
             }
             piece.push(ch);
             self.used += width;

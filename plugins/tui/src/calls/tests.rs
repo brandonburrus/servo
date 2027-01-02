@@ -1132,6 +1132,7 @@ async fn asking_to_leave_is_decided_without_holding_the_loop() {
     let session = Arc::clone(desk.host.session());
     session.turn.send_replace(true);
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     let began = Instant::now();
     desk.is_live("half").await;
     let took_ms = began.elapsed();
@@ -1151,6 +1152,7 @@ async fn a_session_that_comes_to_rest_in_time_is_left_without_a_question() {
     let session = Arc::clone(desk.host.session());
     session.turn.send_replace(true);
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!desk.shared.gone());
     session.turn.send_replace(false);
@@ -1166,6 +1168,7 @@ async fn a_line_sent_after_asking_to_leave_comes_back_with_the_question() {
     let session = Arc::clone(desk.host.session());
     session.turn.send_replace(true);
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     desk.sends("one more thing");
     desk.shows(ASKED).await;
     assert_eq!(desk.shared.app().input.text(), "one more thing");
@@ -1180,6 +1183,7 @@ async fn a_line_sent_after_asking_to_leave_comes_back_with_the_question() {
 async fn a_signal_leaves_at_once_whatever_the_session_is_doing() {
     let desk = resting().await;
     desk.host.session().turn.send_replace(true);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     tokio::time::sleep(Duration::from_millis(50)).await;
     let began = Instant::now();
@@ -1234,6 +1238,7 @@ async fn closing_the_previous_session_outlives_the_switch_but_not_the_surface() 
     next.finish_turn(TurnReason::Completed);
     desk.shows(CLOSING).await;
 
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     desk.until("gone", |desk| desk.shared.gone()).await;
     settled().await;

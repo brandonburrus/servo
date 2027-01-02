@@ -90,8 +90,12 @@ Each key does the first of these that applies.
 1. Puts back a waiting message that is open.
 2. Interrupts a running turn.
 3. When idle, clears the draft. `Up` brings it back.
-4. Exits Servo if the prompt is empty. If anything is still running,
+4. With an empty prompt, asks for a second press. `Ctrl+C` within three seconds then
+   exits Servo, so a press too many does not. If anything is still running,
    [Servo asks first](#question-before-leaving).
+
+While text [you selected](#select-and-copy-text) is lit up, `Ctrl+C` copies it and does
+nothing else.
 
 While a slash command runs, both keys
 [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs), and
@@ -284,8 +288,22 @@ In a terminal that reports the mouse, a click does what the keys do:
 In a conversation, what takes a click lights up when the mouse is over it, and the
 status line says what the click does, such as `Click Open`.
 
-While Servo holds the mouse, most terminals still let you select text with `Shift` held
-(`Option` on some macOS terminals). `/copy` copies the last reply without selecting.
+A click is taken when you let go of the button.
+
+### Select and copy text
+
+Drag the mouse over text to select it. Servo copies it when you let go, and it stays lit
+up until you press a key or click. You need no extra key, and it works over `ssh` in a
+terminal that lets programs use the clipboard.
+
+- In the conversation, drag to its top or bottom edge, or turn the wheel, to select more
+  than the screen shows. The conversation stands still until you let go.
+- You get the text as it was written. A line that was too long for the screen is one line
+  again, and the frame of a code block and the marks at the left are left out.
+- In a box, such as the prompt or a question, the selection stays inside the box.
+
+Your terminal's own selection still works with `Shift` held (`Option` in iTerm2, `Fn` in
+Terminal on macOS). `/copy` copies the last reply without selecting.
 
 ### Open a link
 
@@ -588,7 +606,7 @@ each action. The question closes on its own if the last running job settles.
 
 ## Question before leaving
 
-`/quit`, or `Ctrl+C` on an idle empty prompt, ends the session at once when nothing is
+`/quit`, or `Ctrl+C` twice on an idle empty prompt, ends the session at once when nothing is
 running. While a turn, a `!` command, an agent, or a background job is still
 going, Servo names them and asks first:
 
@@ -946,7 +964,7 @@ changed: naming it in the file is a warning.
 | `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `sessions` | `ctrl+g` | | Open the list of sessions. |
 | `suspend` | `ctrl+z` | | Go back to the shell until `fg`. |
-| `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
+| `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit with a second press on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or close everything you opened in the conversation when idle. |
 
 #### `transcript`

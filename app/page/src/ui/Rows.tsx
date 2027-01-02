@@ -11,7 +11,7 @@ import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
 import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
-import { endedAs, printed } from "../model/said";
+import { endedAs, printed, sandboxed } from "../model/said";
 import { output, spelled } from "../model/seen";
 import { clock, ended, hourOf, type Kind, took, whenFully } from "../model/words";
 import { BeganCard } from "./Began";
@@ -30,7 +30,7 @@ import { Counts } from "./Changes";
 import { Lines } from "./Lines";
 import { filesOf } from "../model/undo";
 import { SaidText } from "./Mention";
-import { Grow, Pane, useCopy } from "./Parts";
+import { Grow, Pane, useCopy, useSought } from "./Parts";
 import { Rich } from "./Rich";
 import { Coded, Told } from "./Told";
 
@@ -136,8 +136,8 @@ const Thought = ({ text, isLive }: { text: string; isLive: boolean }) => (
 );
 
 /** What a command printed, with a way to all of it where the middle was left out. */
-function Printed({ it, at, hasEnd = false }: { it: Servo.CommandBlock; at: Conversation; hasEnd?: boolean }) {
-  const { start, end } = printed(it);
+function Printed({ it, at, hasEnd = false, text = printed(it) }: { it: Servo.CommandBlock; at: Conversation; hasEnd?: boolean; text?: { start: string; end: string } }) {
+  const { start, end } = text;
   const last = hasEnd ? endedAs(it) : (it.problem?.message ?? "");
   const isCut = !!it.output?.more || !!start;
   return (
@@ -441,11 +441,31 @@ const Note = ({ text, hint, order, icon, isWarning = false }: {
   </div>
 );
 
+/** That the sandbox refused something, in one line that opens to all of it. */
+function Refusals({ says, note }: { says: string; note: string }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [isOpen, setOpen] = useState(false);
+  const [isSought, setSought] = useState(false);
+  useSought(own, setSought);
+  const shows = isOpen || isSought;
+  return (
+    <div className="shfo" ref={own} data-seek>
+      {/* The search counts the words of the note and not these. */}
+      <button type="button" className="tx" aria-expanded={shows} onClick={() => setOpen(!shows)}><Ui of="shield" size={14} /><span>{says}</span><Arrow isOn={shows} /></button>
+      <Grow show={shows}><p>{spelled(note)}</p></Grow>
+    </div>
+  );
+}
+
 /** A command that the owner ran, with what it printed. */
 function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Conversation; order: number; isLive: boolean; since: string | null | undefined }) {
   const said = it.output?.end || it.output?.start || it.output?.binary || it.problem;
   const [isDone, copy] = useCopy(() => output([it.output?.start, it.output?.end].filter(Boolean).join("\n\n…\n\n")));
   const failed = failedAs(it);
+  const whole = printed(it);
+  const { says, note, rest } = sandboxed(whole.start || whole.end);
+  const text = whole.start ? { start: rest, end: whole.end } : { start: "", end: rest };
+  const hasText = text.start || text.end || it.output?.more || it.problem;
   return (
     <section className="shl in" aria-label="A command you ran" data-b={order}>
       <header>
@@ -457,7 +477,8 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
         {failed && !isLive && <span style={{ color: "var(--bad)" }}>{failed}</span>}
         {isLive ? <><Icon of="SPIN" /><Clock since={since} /></> : it.took_ms != null && <span className="t">{took(it.took_ms)}</span>}
       </header>
-      {said && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} at={at} /></div></Pane></div>}
+      {says && <Refusals says={says} note={note} />}
+      {hasText && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} at={at} text={text} /></div></Pane></div>}
     </section>
   );
 }

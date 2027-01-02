@@ -322,7 +322,38 @@ return Ok(left);
 ---
 Then ~~ship it~~ show me.`;
 
+/** What `servo doctor` printed for the owner, after the sandbox had refused some of it. */
+const DOCTOR = `[sandbox denied: ${["7XC8ZT0H78D7S1BY57Y82T", "74AW74QS5R2QB6KQ4MYG84", "74PQYT9BP600DTM8NE6DYD"].map((it) => `file-read-metadata /Users/sam/.servo/sessions/01MB${it}/turn.lock`).join(", ")}, and 60 more. This is the result of running the whole command a second time with no sandbox.]
+Servo doctor: fail
+version: 0.34.0 (aarch64-apple-darwin)
+
+install      PASS  servo 0.34.0 is readable at ~/.local/bin/servo
+config       PASS  ~/.servo/config.toml has no problems
+sessions     PASS  65 sessions, 212 MB
+git          PASS  git 2.50.1
+sandbox      PASS  commands run in the sandbox
+providers    PASS  anthropic, openai
+mcp          FAIL  linear does not answer
+    fix: sign in again with servo mcp login linear
+skills       PASS  14 skills
+updates      PASS  the newest release is 0.34.0
+
+1 of 9 checks failed`;
+const ran = (command: string, end: string, more: Partial<Servo.CommandBlock> = {}) =>
+  block("shell", { command, ran: more.exit_code ? "failed" : "ok", output: { end } as Servo.CommandOutput, ...more }, { text: command });
+
 export const SCENES: Record<string, Scene> = {
+  /** Commands that the owner ran with `!`. */
+  ran: {
+    session: "hooks", blocks: [
+      user("The Linear server stopped answering. Can you see why?"),
+      reply("I can't tell from here. `servo doctor` checks each server and says what to do."),
+      end(6_000),
+      ran("git switch -q main", "", { took_ms: 38 }),
+      ran("servo docto", "Error: docto is not a command\nHint: run servo --help to see the commands", { exit_code: 2, took_ms: 51 }),
+      ran("servo doctor", DOCTOR, { exit_code: 1, took_ms: 145 }),
+    ],
+  },
   /** Messages that name several skills or agents. */
   several: {
     session: "hooks", blocks: [
