@@ -340,6 +340,11 @@ impl App {
         input: impl AsyncRead + Unpin,
         output: impl AsyncWrite + Unpin,
     ) -> Result<(), Fail> {
+        if crate::update::is_of_the_app() {
+            // An update of the package puts another program in its place, while this one goes on.
+            let hosts = Arc::clone(&self.hosts);
+            tokio::spawn(async move { hosts.keep_program().await });
+        }
         let mut writing = std::pin::pin!(self.out.write_to(output));
         let read = tokio::select! {
             read = self.read(Reader::new(input, MESSAGE_MOST)) => Some(read),

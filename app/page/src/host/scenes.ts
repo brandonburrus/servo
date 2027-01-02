@@ -2,7 +2,7 @@ import { Problem } from "../model/server";
 import * as Servo from "servo-protocol";
 import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
-import type { Host, Standing, StoreFile } from "../model/host";
+import { type Host, type OwnWindow, type Press, type Standing, type StoreFile, closes } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import type { Asked as Said, Known, PanelHost, Shows, Told } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
@@ -34,6 +34,12 @@ interface Asked {
   answer?: unknown;
 }
 
+function ownWindow(layout: string): OwnWindow {
+  const [left, right] = layout.split(":").map((it) => it.split(",").filter(Boolean) as Press[]);
+  const own: OwnWindow = { left: left!, right: right!, press: (it) => console.info(it), grows: () => {} };
+  return new URLSearchParams(location.search).has("settings") ? closes(own) : own;
+}
+
 /**
  * A stand-in for `servo rpc` that plays the scenes of the design, so that a browser can draw the page
  * beside the design's own boards. `?scene=` names one. It is not in the app.
@@ -44,12 +50,25 @@ export class SceneHost implements Host {
   private readonly scene: Scene;
 
   /** Whoever draws the scene can lend a browser. */
-  readonly chromium = (window as { chromium?: Chromium }).chromium!;
+  readonly chromium = this.at.has("linux") ? undefined! : (window as { chromium?: Chromium }).chromium!;
 
   readonly shells = shells;
 
-  readonly frame = "/frame.html";
-  readonly view = viewAt("/view.html");
+  readonly frame = this.at.has("linux") ? undefined! : "/frame.html";
+  readonly view = this.at.has("linux") ? undefined! : viewAt("/view.html");
+
+  readonly microphoneSettings = this.at.has("linux") ? undefined! : () => {};
+  /** An update as `?attention=update` has it, which takes a moment to install. */
+  readonly updates = this.at.has("linux") ? {
+    found: async () => (this.waitsFor("update") || this.waitsFor("update-failed") ? "1.2.0" : null),
+    install: async () => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      if (this.waitsFor("update-failed")) throw "apt did not install Servo 1.2.0";
+      return true;
+    },
+  } : undefined!;
+  /** `&linux` shows the window of Linux, and `&linux=close:` one whose desktop has only that button, and on the left. */
+  readonly window = this.at.has("linux") ? ownWindow(this.at.get("linux") || ":minimize,maximize,close") : undefined!;
 
   constructor() {
     // A test can say anything that `servo rpc` could.
@@ -170,7 +189,7 @@ export class SceneHost implements Host {
       }
     }
   }
-  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup. */
+  /** `?attention=` names what waits for the owner: memories, suggestions, automations, reviewer, backup, and with `&linux` update, or update-failed. */
   private waitsFor = (what: string) => !!this.at.get("attention")?.split(",").includes(what);
   private widgets = widgets(this.at);
   private mcpViews = mcpViews(this.at, (method, params) => this.tell(method, params));
@@ -310,7 +329,7 @@ export class SceneHost implements Host {
   quit() {}
 
   /** `?quick=quick` and `?quick=menu` open the panel. `trust` refuses what is sent, and `calm` has no session. */
-  readonly panel: PanelHost = {
+  readonly panel: PanelHost = this.at.has("linux") ? undefined! : {
     tell: (said) => {
       const it = said as Said;
       const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);

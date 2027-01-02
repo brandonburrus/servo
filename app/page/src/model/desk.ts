@@ -115,7 +115,7 @@ export class Desk extends Store implements Listener {
     this.dictation = new Dictation(this.server, host, (text) => this.manage.tell(text));
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
-    this.attention = new Attention(() => this.server);
+    this.attention = new Attention(() => this.server, this.host.updates);
     this.flows = new Flows(this.server, () => this.own.roots);
     this.reflection = new Reflection(this.server, () => this.own.roots, () => this.manage, () => this.takeSettings());
     this.memories = new Memories(this.server, () => this.own.roots, () => this.manage);

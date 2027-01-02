@@ -19,6 +19,12 @@ ignore = [
   # plugin's OAuth login) needs, and is flagged unmaintained-only: no vulnerability
   # and no upgrade exists. It only parses and compares token expiry timestamps.
   "RUSTSEC-2026-0543",
+  # The Linux app's `tauri-plugin-single-instance` uses `zbus` 5, whose helper
+  # crates are flagged unmaintained-only, because `zbus` 6 has them built in.
+  # The plugin has no version with that yet.
+  "RUSTSEC-2026-0370",
+  "RUSTSEC-2026-0371",
+  "RUSTSEC-2026-0372",
 ]
 
 [bans]

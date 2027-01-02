@@ -1,6 +1,6 @@
 //! The `servo rpc` of each window, which its page talks to, one message to a line.
 
-use crate::shell_env;
+use crate::{shell_env, system};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -49,9 +49,8 @@ impl Servo {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Start it, in place of one that runs. It says whether the login shell answered.
-    pub fn start(&self, window: &str, heard: Channel<Said>) -> Result<bool, String> {
-        self.end(window);
+    /// The `servo` of the app, in the environment of the owner's login shell and in their home folder.
+    pub fn command(&self) -> Result<Command, String> {
         let shell = self.shell.get_or_init(shell_env::read);
         let path = shell
             .environment
@@ -61,14 +60,19 @@ impl Servo {
         let program = program(path)
             .ok_or("Servo was not found. Install it from getservo.dev, then open the app again.")?;
         let mut command = Command::new(program);
-        command
-            .arg("rpc")
-            .env_clear()
-            .envs(shell.environment.iter().cloned());
+        command.env_clear().envs(shell.environment.iter().cloned());
         if let Some(home) = std::env::home_dir() {
             command.current_dir(home);
         }
-        let mut child = command
+        Ok(command)
+    }
+
+    /// Start it, in place of one that runs. It says whether the login shell answered.
+    pub fn start(&self, window: &str, heard: Channel<Said>) -> Result<bool, String> {
+        self.end(window);
+        let mut child = self
+            .command()?
+            .arg("rpc")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -104,7 +108,7 @@ impl Servo {
             }
             let _ = heard.send(Said::Over(said.join().unwrap_or_default()));
         });
-        Ok(shell.is_of_shell)
+        Ok(self.shell.get().is_some_and(|it| it.is_of_shell))
     }
 
     pub fn send(&self, window: &str, line: &str) -> io::Result<()> {
@@ -161,11 +165,7 @@ fn stop(mut child: Child, most: Duration) {
 
 /// The one in the app, or else the one that a terminal would find.
 fn program(path: Option<&str>) -> Option<PathBuf> {
-    let own = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .parent()?
-        .join("Helpers/servo");
+    let own = system::own_servo(&std::env::current_exe().ok()?)?;
     if own.is_file() {
         return Some(own);
     }

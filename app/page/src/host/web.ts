@@ -3,6 +3,7 @@ import type { Host, StoreFile } from "../model/host";
 import type { Given } from "../model/attach";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
+import { hasCommand } from "../model/system";
 import { type Asked, connects, forget, keep, kept, type Kept, signsIn } from "./key";
 import type { SignedIn } from "../model/browsers";
 import { nameOfBrowser, pickOf } from "./browser";
@@ -397,11 +398,10 @@ export class WebHost implements Host {
     if (/^(https?|mailto):/i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
   }
   picks(heard: (name: string) => void) {
-    const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
     const { signal } = this.stops;
     if (!this.isSettings)
       window.addEventListener("keydown", (it) => {
-        const name = pickOf(it, isMac);
+        const name = pickOf(it, hasCommand);
         // The page under the settings has none of the keys, and the browser's own settings stay closed.
         if (!name || (hasSettings() && name !== "settings")) return;
         it.preventDefault();

@@ -16,6 +16,7 @@ import { FlowDiagram, KindIcon } from "./FlowDiagram";
 import { Icon, SpaceIcon } from "./icons";
 import { type Fact, Facts, FlowIcon, Numbered, Page, Wrong, once } from "./OwnPages";
 import { Segments } from "./Segments";
+import { isCommand } from "../model/system";
 
 /** `$10, or after 2h`: what ends a run early. */
 export function stopsAt({ cost_micros, tokens, requests, time_ms }: Servo.WorkflowLimits = {}): string | null {
@@ -228,7 +229,7 @@ function Form({ it, desk, place }: { it: Servo.OwnWorkflow; desk: Desk; place: P
                 className="well garea" rows={one.takes === "several" ? 3 : 4} data-first={one.name === first || undefined}
                 placeholder={one.takes === "several" ? `${one.about ? `${sentence(one.about)}. ` : ""}One on each line` : sentence(one.about || hint(one))} value={(values[one.name] ?? []).join("\n")}
                 onChange={(event) => set(one.name, one.takes === "several" ? event.target.value.split("\n") : [event.target.value])}
-                onKeyDown={(event) => event.key === "Enter" && event.metaKey && start()}
+                onKeyDown={(event) => event.key === "Enter" && isCommand(event) && start()}
               />
             </label>
           ))}

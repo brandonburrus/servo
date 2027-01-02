@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, askOf, hasMore } from "./ask";
 import { kindOf } from "./calls";
+import type { Look, LookChange } from "./look";
 import type { Desk } from "./desk";
 import type { Host, Notice, NoticeAct, Standing } from "./host";
 import { waits } from "./rows";
@@ -146,7 +147,7 @@ export class Notices extends Store {
     await this.read();
   }
   private takes(look: { previews?: boolean; tells?: boolean }) {
-    this.showsText = look.previews !== false;
+    this.showsText = look.previews !== false && !this.host.tellsLittle;
     this.wasDeclined = look.tells === false;
   }
 
@@ -268,6 +269,7 @@ export class Notices extends Store {
     if (event.kind === "needs_you" && row.running.state !== "needs_you") return;
     this.withdraw(session);
     const said = saidOf({ title: row.title ?? null, running: row.running }, event, ask, this.showsText);
+    if (this.host.tellsLittle) said.acts = said.acts.filter((it) => it.id === "open" || it.id === "no");
     const given: Given = { at: event.at, kind: event.kind, line: row.running.line ?? null, posted: this.now(), said };
     this.given.set(session, given);
     this.post(session, given, event.kind === "needs_you");
@@ -341,6 +343,13 @@ export class Notices extends Store {
   private says(session: string, body: string) {
     const title = cut(oneLine(this.desk.row(session)?.title ?? ""), MOST_TITLE) || "New session";
     this.host.notify({ id: nameOf(session, "said"), title, body, isLoud: false, acts: [{ id: open.id, name: open.name }] });
+  }
+
+  /** The window closes while sessions work. The first time, say that they don't end with it. */
+  goesOn(looks: { now: Look; set(change: LookChange): void }) {
+    if (looks.now.toldGoesOn || this.standing !== "on" || !this.desk.working.length) return;
+    looks.set({ toldGoesOn: true });
+    this.host.notify({ id: "goes-on", title: "Your sessions go on", body: "They work without the window. Open Servo to see them again.", isLoud: false, acts: [] });
   }
 
   /** Take every notice away, because nothing would hear an answer. */

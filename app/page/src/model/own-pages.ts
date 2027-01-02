@@ -6,6 +6,7 @@ import { type Choice, type Control, type Group, type Row, type RowsOf, modelName
 import { short, spelled } from "./seen";
 import type { Json, Settings } from "./settings";
 import { effortName, sentence, told } from "./words";
+import { SHOW_FILE } from "./system";
 
 /** A page for one agent, server or Agent Plugin, of the owner or of the project at `root`. Without a name it is for a new one. */
 export interface Part {
@@ -77,7 +78,7 @@ export function agentRows(it: Settings, root: string | null): Row[] {
       text: [one.model && modelName(it, one.model), one.effort && effortName(one.effort)].filter(Boolean).join(", ") || undefined,
       // One in a folder of another tool is that tool's.
       ...(one.editable ? { act: { name: "Edit", go: partAt("agent", one.name, root) } }
-        : it.host.isAway ? {} : { act: { name: "Show in Finder", run: () => it.host.reveal(one.path) } }),
+        : it.host.isAway ? {} : { act: { name: SHOW_FILE, run: () => it.host.reveal(one.path) } }),
     })),
     ...failed("agents", "Agents", agents.problem(root)), ...warned(agents.warnings(root)),
     {

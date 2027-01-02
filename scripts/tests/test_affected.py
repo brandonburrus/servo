@@ -101,6 +101,10 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(self.plan("Taskfile.yml")["app"])
         # The app reads and answers the pages of `/undo` in a view of its own.
         self.assertTrue(self.plan("plugins/checkpoints/src/undo.rs")["app"])
+        # The Linux app's package has a servo that the app asks for updates.
+        for path in ("scripts/linux-package.py", "cli/src/mac_app.rs", "cli/src/update/daily.rs"):
+            with self.subTest(path=path):
+                self.assertTrue(self.plan(path)["app"])
         for path in ("Cargo.lock", "core/src/lib.rs"):
             with self.subTest(path=path):
                 self.assertFalse(self.plan(path)["app"])
