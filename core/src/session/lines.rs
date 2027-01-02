@@ -128,6 +128,7 @@ impl LineHost {
             around,
             subject: Subject::Line,
             answers,
+            view: line.view.clone(),
         };
         match self.gate.settle(asked, cancel).await {
             Settled::Runs(_) if cancel.is_cancelled() => Ok(LineOutcome::Cancelled),
@@ -201,6 +202,7 @@ impl LineHost {
                 Subject::Once
             },
             answers,
+            view: None,
         };
         match self.gate.settle(asked, cancel).await {
             Settled::Runs(_) => Ok(()),

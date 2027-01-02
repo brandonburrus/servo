@@ -37,13 +37,112 @@ test("the model shows a page, hears how it went, replaces it, and reads what it 
     await app.send("Change it");
     await app.says("I changed it.");
     expect(heard(app)).toMatch(/line 3|page:3/);
-    await app.box(".cve", "1 error");
+    await app.box(".cvb .tx", "1 error");
 
     await app.click('aside button[aria-label="Close Costs"]');
     await app.gone(".cv.on iframe");
     await app.click('aside button[aria-label="Open a tab"]');
     await app.click('aside .pop [role="menuitem"]', "Costs");
     await app.box(".cv.on iframe");
+  }));
+
+/** What the last message of the owner's came with. */
+const sent = (app: App) => {
+  const { messages } = JSON.parse(app.world.requests().at(-1)!) as { messages: { role: string; content: unknown }[] };
+  return messages.filter((it) => it.role === "user").map((it) => JSON.stringify(it.content)).slice(-3).join("\n");
+};
+
+const FAR = `<!doctype html><title>Chart</title><h1>Chart</h1><p id="at">waits</p><img src="https://pictures.servo-test.invalid/a.png">
+<script>fetch("https://data.servo-test.invalid/rows.json").then(() => "came", () => "did not come").then((it) => (document.getElementById("at").textContent = it));</script>`;
+test("a page loads from a site once the owner allows it, below the page or when Servo asks", { timeout: 60_000 }, () =>
+  inApp({
+    files: { "chart.html": FAR }, mode: "manual",
+    replies: [
+      { run: ["canvas show chart.html --site data.servo-test.invalid"] }, { text: "Here it is." },
+      { run: ["canvas read chart"] }, { text: "I read it." },
+    ],
+  }, async (app) => {
+    await app.send("Show the chart");
+    await app.box(".ask", "Let “Chart” load");
+    await app.click(".ask button", "Yes, for this page");
+    await app.says("Here it is.");
+    expect(heard(app)).toContain("It may load from data.servo-test.invalid.");
+    expect(heard(app)).toContain("The page may not load from pictures.servo-test.invalid.");
+    await app.click(".cvb .tx", "1 site");
+    await app.box(".cvo", "pictures.servo-test.invalid");
+    await app.click(".cvo button", "Allow");
+    await app.gone(".cvo");
+    // It is loaded again, and now the picture is only not there.
+    await app.click(".cvb .tx", "1 error");
+    await app.box(".cvr", "img could not be loaded: https://pictures.servo-test.invalid");
+  }));
+
+test("the owner points at something on a page, and what they say about it goes with their message", { timeout: 60_000 }, () =>
+  inApp({
+    files: { "bars.html": '<!doctype html><title>Bars</title><style>body{margin:0}button{position:absolute;left:20px;top:20px;width:200px;height:60px}#far{position:absolute;top:3000px}</style><button id="save" onclick="document.title=1;servo.save(1);this.textContent=\'pressed\'">Save it</button><p id="far">Far</p>' },
+    replies: [{ run: ["canvas show bars.html"] }, { text: "Here it is." }, { text: "I made it green." }, { run: ["canvas read bars"] }, { text: "Read." }],
+  }, async (app) => {
+    await app.send("Show the bars");
+    await app.says("Here it is.");
+    await app.click(".cvb .wcm", "Annotate");
+    await app.box(".wmk");
+    const frame = await app.box(".cv.on iframe");
+    await app.page.move({ x: frame.left + 60, y: frame.top + 50 });
+    await app.box(".whov", "Button");
+    await app.page.click({ x: frame.left + 60, y: frame.top + 50 });
+    await app.box(".wbox .cut", "Save it");
+    await app.page.type("Make this green");
+    await app.click(".wbox button", "Add");
+    await app.box(".att .cut", "Make this green");
+    // Its number is on the page, where a click on it opens the note again.
+    await app.click(".wdot");
+    await app.box(".wbox");
+    await app.click('.wbox button[aria-label="Close"]');
+    await app.click(".cvb button", "Done");
+    await app.gone(".wmk");
+    await app.send("As I said");
+    await app.says("I made it green.");
+    expect(sent(app)).toContain("1. #save-it: Make this green");
+    expect(sent(app)).toMatch(/text from canvas begins/);
+    expect(sent(app)).toMatch(/canvas\W+bars/);
+    expect(sent(app)).toMatch(/selector\W+#save/);
+    await app.box(".cvb [role=status]", "1 annotation done");
+    await app.click(".cvb button", "Clear");
+    await app.gone(".cvb [role=status]", "1 annotation done");
+    await app.send("Read it");
+    await app.says("Read.");
+    // The click was not the page's.
+    expect(heard(app)).toContain("Save it");
+  }));
+
+test("canvases that were open are there again when the app is, and one that was closed opens from the conversation", { timeout: 60_000 }, () =>
+  inApp({
+    files: { "costs.html": "<title>Costs</title><button onclick=\"servo.save(9)\">Save</button><p id=at></p><script>at.textContent = 'kept ' + servo.saved; servo.save(7)</script>", "plan.html": "<title>Plan</title><h1>Plan</h1>" },
+    replies: [{ run: ["canvas show plan.html; canvas show costs.html"] }, { text: "Here they are." }, { run: ["canvas read costs"] }, { text: "Read." }],
+  }, async (app) => {
+    const tabs = () => app.page.run(() => [...document.querySelectorAll<HTMLElement>("aside .tabs .sg")].map((it) => `${it.innerText.trim()}${it.matches(".on") ? " <" : ""}`));
+    await app.send("Show them");
+    await app.says("Here they are.");
+    await app.click("aside .tabs .sg", "Costs");
+    await app.box(".cv.on iframe");
+    await app.again();
+    await app.says("Here they are.");
+    await expect.poll(tabs).toEqual(["Files", "Plan", "Costs <"]);
+    // Nobody has written anything yet.
+    await app.until("the page is drawn", () => !!document.querySelector(".cv.on iframe") && !document.querySelector(".cv .soon"));
+    await app.click('aside button[aria-label="Close Costs"]');
+    await app.click("aside .tabs .sg", "Plan");
+    await app.click('aside button[aria-label="Close Plan"]');
+    await app.again();
+    await app.says("Here they are.");
+    await new Promise((done) => setTimeout(done, 1000));
+    expect(await app.isThere(".cv.on")).toBe(false);
+    await app.click(".cvk", "Costs");
+    await app.box("aside .tabs .sg.on", "Costs");
+    await app.until("the page is drawn", () => !!document.querySelector(".cv.on iframe") && !document.querySelector(".cv .soon"));
+    await app.send("Read it");
+    await app.says("Read.");
+    expect(heard(app)).toContain("kept 7");
   }));
 
 const LOOK = `<!doctype html><title>Plan</title><h1 id="head">Plan</h1><pre class="mermaid" id="one">flowchart LR
@@ -322,6 +421,12 @@ test("the page of a plugin's own server is live, and reaches that server and not
       await app.box("aside .segs .sg.on", "Live web");
       const frame = await app.box(".cv.on iframe");
       await app.page.click({ x: frame.left + 60, y: frame.top + 60 });
+      // What the owner points at is found in such a page too.
+      await app.click(".cvb .wcm", "Annotate");
+      await app.box(".wmk");
+      await app.page.move({ x: frame.left + 60, y: frame.top + 30 });
+      await app.box(".whov");
+      await app.click(".cvb button", "Done");
       await app.send("Add to it");
       await app.says("Two.");
       for (const it of added) expect(heard(app)).toContain(it);

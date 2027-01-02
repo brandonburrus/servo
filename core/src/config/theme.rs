@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_plugin_sdk::palette::{Code, Rgb, Role, Theme, is_theme_name, parse_hex};
+use servo_agent_plugin_sdk::palette::{
+    Code, Ground, Rgb, Role, Theme, hex, is_theme_name, parse_hex,
+};
+use servo_agent_plugin_sdk::protocol::rpc::{ThemeColors, ThemeFiles};
 use servo_agent_plugin_sdk::{ThemeEntry, ThemeList};
 
 use super::Sources;
@@ -17,7 +20,89 @@ use super::error::ConfigError;
 use super::files::{parse_file, user_themes_dir};
 
 /// The keys a theme file takes.
-const KEYS: [&str; 4] = ["extends", "page", "roles", "code"];
+const KEYS: [&str; 5] = ["extends", "page", "roles", "code", "app"];
+
+/// The colors of `app`, which the terminal has no use for. `app/page/src/model/themes.ts` says
+/// what each is.
+const APP: [&str; 21] = [
+    "window",
+    "card",
+    "raised",
+    "menu",
+    "selected",
+    "border",
+    "text",
+    "quiet",
+    "accent",
+    "link",
+    "message",
+    "button",
+    "button_text",
+    "selection",
+    "warn",
+    "good",
+    "bad",
+    "added",
+    "removed",
+    // One color for these is their background.
+    "sidebar",
+    "panel",
+];
+
+const PART: [&str; 7] = [
+    "background",
+    "raised",
+    "selected",
+    "border",
+    "text",
+    "quiet",
+    "accent",
+];
+
+/// The parts of `app` that are objects with colors of their own.
+const APP_PARTS: [(&str, &[&str]); 5] = [
+    ("sidebar", &PART),
+    ("panel", &PART),
+    (
+        "field",
+        &[
+            "background",
+            "raised",
+            "selected",
+            "border",
+            "text",
+            "quiet",
+            "accent",
+            "lights",
+        ],
+    ),
+    ("code", &["background", "text", "numbers"]),
+    (
+        "terminal",
+        &[
+            "background",
+            "text",
+            "cursor",
+            "selection",
+            "black",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white",
+            "bright_black",
+            "bright_red",
+            "bright_green",
+            "bright_yellow",
+            "bright_blue",
+            "bright_magenta",
+            "bright_cyan",
+            "bright_white",
+        ],
+    ),
+];
 
 /// The theme called `name`: a built-in, else the file of that name in the user
 /// themes directory. `Ok(None)` means there is no such theme.
@@ -72,6 +157,128 @@ pub fn list_themes(sources: &Sources) -> ThemeList {
 
 /// What decides the theme above the user config file: the last `-c theme`, else
 /// a non-empty `SERVO_THEME`.
+/// The themes that change the colors of an app: the built-in ones with high contrast, and the
+/// files. The app draws `dark` and `light` itself, so a file that extends one of them has only
+/// what it says.
+#[must_use]
+pub fn theme_files(sources: &Sources) -> ThemeFiles {
+    let strong = ["dark-high-contrast", "light-high-contrast"];
+    let built_ins = strong.iter().filter_map(|name| Theme::builtin(name));
+    let built_ins = built_ins.map(|theme| colors(&theme, &Map::new()));
+    let files = user_files(&sources.env)
+        .into_iter()
+        .filter(|(name, _)| Theme::builtin(name).is_none())
+        .map(|(name, path)| {
+            let read = find(&sources.env, &name).and_then(|theme| Ok(theme.zip(read(&path)?)));
+            let listed = match read {
+                Ok(Some((theme, file))) => colors(&theme, &file),
+                Ok(None) => ThemeColors::new(name),
+                Err(error) => ThemeColors::new(name).with_error(Some(error.problem().to_owned())),
+            };
+            listed.with_path(Some(path))
+        });
+    ThemeFiles::new(
+        user_themes_dir(&sources.env),
+        built_ins.chain(files).collect(),
+    )
+}
+
+fn read(path: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
+    Ok(parse_file(path)?.and_then(|file| file.as_object().cloned()))
+}
+
+/// What `theme` has for an app, where `file` is what its file says, or nothing for a built-in.
+fn colors(theme: &Theme, file: &Map<String, Value>) -> ThemeColors {
+    let base = file.get("extends").and_then(Value::as_str);
+    let is_whole = base.is_none_or(|base| base.ends_with("-high-contrast"));
+    let says = |block: &str, key: &str| {
+        let entry = file.get(block).and_then(|block| block.get(key));
+        is_whole || entry.is_some()
+    };
+    let roles = Role::TONED
+        .into_iter()
+        .filter(|role| says("roles", role.name()))
+        .filter_map(|role| Some((role.name().to_owned(), hex(theme.role(role)?))));
+    let code = Code::ALL
+        .into_iter()
+        .filter(|group| says("code", group.name()))
+        .map(|group| (group.name().to_owned(), hex(theme.code(group))));
+    let page = theme
+        .page()
+        .filter(|_| is_whole || file.contains_key("page"));
+    ThemeColors::new(theme.name())
+        .with_light(theme.ground() == Ground::Paper)
+        .with_page(page.map(hex))
+        .with_roles(roles.collect())
+        .with_code(code.collect())
+        .with_app(app(Path::new(""), file).unwrap_or_default())
+}
+
+/// The colors of `app`, where one of a part is called such as `sidebar.text`.
+fn app(path: &Path, file: &Map<String, Value>) -> Result<BTreeMap<String, String>, ConfigError> {
+    let all: Vec<&str> = APP
+        .into_iter()
+        .chain(APP_PARTS.map(|(part, _)| part))
+        .collect();
+    let mut found = BTreeMap::new();
+    for (key, value) in object(path, file, "app")? {
+        let at = format!("app.{key}");
+        let part = APP_PARTS.iter().find(|(part, _)| part == key);
+        if let (Some((part, names)), Some(entries)) = (part, value.as_object()) {
+            for (name, value) in entries {
+                let at = format!("{at}.{name}");
+                if !names.contains(&name.as_str()) {
+                    return Err(unknown(path, &at, names));
+                }
+                found.insert(format!("{part}.{name}"), hex(tone(path, &at, value)?));
+            }
+        } else if APP.contains(&key.as_str()) {
+            let name = match part {
+                Some((part, _)) => format!("{part}.background"),
+                None => key.clone(),
+            };
+            found.insert(name, hex(tone(path, &at, value)?));
+        } else if part.is_some() {
+            return Err(not_an_object(path, &at, value));
+        } else {
+            let mut names = all.clone();
+            names.sort_unstable();
+            names.dedup();
+            return Err(unknown(path, &at, &names));
+        }
+    }
+    Ok(found)
+}
+
+fn object<'a>(
+    path: &Path,
+    file: &'a Map<String, Value>,
+    block: &str,
+) -> Result<impl Iterator<Item = (&'a String, &'a Value)>, ConfigError> {
+    let entries = match file.get(block) {
+        None => None,
+        Some(Value::Object(entries)) => Some(entries),
+        Some(value) => return Err(not_an_object(path, block, value)),
+    };
+    Ok(entries.into_iter().flatten())
+}
+
+fn not_an_object(path: &Path, block: &str, value: &Value) -> ConfigError {
+    ConfigError::file(
+        path,
+        format!("sets {block} to {value}, which is not an object"),
+        format!("write {block} as an object of #rrggbb colours"),
+    )
+}
+
+fn unknown(path: &Path, at: &str, names: &[&str]) -> ConfigError {
+    ConfigError::file(
+        path,
+        format!("sets {at}, which this build does not read"),
+        format!("use one of: {}", names.join(", ")),
+    )
+}
+
 fn overridden_by(sources: &Sources) -> Option<String> {
     if let Some(item) = sources
         .overrides
@@ -149,6 +356,8 @@ fn build(path: &Path, name: &str, file: &Map<String, Value>) -> Result<Theme, Co
     for (group, tone) in tones(path, file, "code", &Code::ALL, Code::name)? {
         theme = theme.with_code(group, tone);
     }
+    // The terminal has no use for them, but a mistake in them should not wait for the app.
+    app(path, file)?;
     Ok(theme.named(name))
 }
 
@@ -221,18 +430,7 @@ fn tones<T: Copy>(
     all: &[T],
     name: fn(T) -> &'static str,
 ) -> Result<Vec<(T, Rgb)>, ConfigError> {
-    let Some(value) = file.get(block) else {
-        return Ok(Vec::new());
-    };
-    let Some(entries) = value.as_object() else {
-        return Err(ConfigError::file(
-            path,
-            format!("sets {block} to {value}, which is not an object"),
-            format!("write {block} as an object of #rrggbb colours"),
-        ));
-    };
-    entries
-        .iter()
+    object(path, file, block)?
         .map(|(key, value)| {
             let at = format!("{block}.{key}");
             let Some(&entry) = all.iter().find(|entry| name(**entry) == key) else {
@@ -242,7 +440,7 @@ fn tones<T: Copy>(
                         .to_owned()
                 } else {
                     let names = all.iter().map(|entry| name(*entry)).collect::<Vec<_>>();
-                    format!("use one of: {}", names.join(", "))
+                    return Err(unknown(path, &at, &names));
                 };
                 return Err(ConfigError::file(
                     path,

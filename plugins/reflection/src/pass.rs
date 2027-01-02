@@ -319,9 +319,10 @@ fn placing(input: String) -> OwnRequest {
         .with_max_output_tokens(ANSWER)
 }
 
-fn looking_over(input: String) -> OwnRequest {
-    OwnRequest::new(PURPOSE, upkeep::INSTRUCTIONS, input)
-        .with_schema(Some(upkeep::schema()))
+fn looking_over(hooks: bool, input: String) -> OwnRequest {
+    let more = if hooks { upkeep::COULD_RUN } else { "" };
+    OwnRequest::new(PURPOSE, format!("{}{more}", upkeep::INSTRUCTIONS), input)
+        .with_schema(Some(upkeep::schema(hooks)))
         .with_max_output_tokens(ANSWER)
 }
 
@@ -572,7 +573,11 @@ impl Reflection {
                         true => sorted.dropped.push("a hook runs it already"),
                         false => {
                             let command = command.clone();
-                            sorted.suggest(session, Does::Hook { command }, &outcome.from);
+                            let hook = Does::Hook {
+                                command,
+                                from: None,
+                            };
+                            sorted.suggest(session, hook, &outcome.from);
                         }
                     }
                 }
@@ -1189,7 +1194,9 @@ impl Reflection {
         if (0..WEEK).contains(&(now - last.at)) {
             return Ok(false);
         }
-        let over = tokio::task::spawn_blocking(move || Over::of(&project));
+        let run = self.hooks.get().filter(|_| self.may(Change::Hooks));
+        let run = run.map(|sources| sources.find_all());
+        let over = tokio::task::spawn_blocking(move || Over::of(&project, run.as_deref()));
         let over = over.await.map_err(failed)?;
         let (at, before) = (now, last.clone());
         let is_new = last.read == 0 || last.digest != over.digest;
@@ -1212,7 +1219,8 @@ impl Reflection {
         };
         let model = self.model(session, past)?;
         let _shows = Shows::files(&self.hub);
-        let asked = self.ask(model.as_ref(), looking_over(input)).await;
+        let request = looking_over(over.has_commands(), input);
+        let asked = self.ask(model.as_ref(), request).await;
         let found = asked.and_then(|(said, cost)| {
             let found = over.read(&said).ok_or(NotRead::NoUse)?;
             Ok((found, cost))

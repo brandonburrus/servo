@@ -100,6 +100,7 @@ How later features map onto the API (validation of "zero loop changes"):
   run/hosts/<ulid>.json           # what the process of a running session is and does,
                                   # locked while it lives (detached-sessions.md)
   run/teller.lock                 # held by each app that tells the owner in place of the hosts
+  run/browser.lock                # held by each app that has a browser for any session
   run/programs/<version>-<key>.lock  # held by whoever uses that copy of the program
   programs/<version>-<key>/       # the copies of the program that hosts run from,
                                   # removed once nothing uses them

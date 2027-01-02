@@ -32,16 +32,18 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   calls it for listings and throws the registry away.
 - `connection.rs` owns one connection per server: started on first use by default
   (`mcp.<name>.start = "eager"` warms it from `SessionStart`), tool list
-  cached until the server says it changed, reconnect with bounded retries on start,
+  cached until the server says it changed or its `ttlMs` is over, reconnect with bounded retries on start,
   never a repeat of a tool call that may already have taken effect. A server's
   `timeout_s` bounds a tool call and raises the SSE idle limit with it; the config key
   tree in core's `schema.rs` names it too. A `Starter` makes
   connections so tests can serve MCP from inside the process.
 - `client.rs` is the handshake every transport shares (`server/discover`, falling back
-  to `initialize`). `stdio.rs`, `remote.rs`, `http.rs`, `sse.rs` are the transports;
+  to `initialize`, also for a server that `OlderToo` finds to know only older versions), and
+  `listen`, which opens the stream for list changes that `2026-07-28` needs. `stdio.rs`, `remote.rs`, `http.rs`, `sse.rs` are the transports;
   `oauth.rs` is the login flow and the credential store.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
-  generated from the tool's input schema, and result printing with exit codes.
+  generated from the tool's input schema, and result printing with exit codes. The server's
+  instructions are in every listing, and once beside the output of any other first run (`untold`).
 - A read-only session (`Invocation::read_only`) may call only a tool its server tags
   `readOnlyHint: true` and not destructive (`unfit` in `command.rs`), or one without a
   `readOnlyHint` that the owner spelled out in an `allow` entry
@@ -54,6 +56,11 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   the call does not use, so it only spares a question and refuses nothing. For the others it
   says `CommandEffect::Writes`, so core asks nobody in a read-only session, and `run` has to
   refuse there.
+- `views.rs` has the pages that tools bring (MCP Apps), for an app that shows them; the contract is
+  `spec/tech/canvases.md#views-of-mcp-servers`. A call from a view is a line like the model's own, which core decides, and
+  the command knows it by a token in its environment that is good once. So never trust the line alone for what
+  only a view may do. `views/apps.rs` reads what a server declares, and a site that it lets through goes into the
+  policy of a frame: what is not plainly a public host name is dropped. `views/store.rs` keeps them in the session's folder.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid
@@ -90,16 +97,16 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   neutral directory or use project scope.
 - **`roots` is advisory.** When a project root is known, `Handler` advertises
   the roots capability and answers `roots/list` with a `file://` URI for that
-  root. rmcp's roots helpers are deprecated by SEP-2577 and server-to-client
-  requests are not supported on `2026-07-28+`; keep roots logic in
-  `client.rs` and test it directly rather than relying on live fixture calls.
+  root. A server of `2026-07-28` asks for them as input that a request needs, which
+  `Server::settle` in `connection.rs` answers from the same `client::roots`. rmcp's roots
+  helpers are deprecated by SEP-2577.
 - **No TLS feature of rmcp is enabled.** HTTP and OAuth run on the workspace `reqwest`
   0.12 through rmcp's `StreamableHttpClient` and `OAuthHttpClient` traits, so aws-lc and
   OpenSSL stay out of the build. `rmcp`'s `auth` feature still compiles its own
   `reqwest` 0.13 without TLS; nothing calls it. Do not use rmcp's reqwest-typed
   constructors (`OAuthState::new`, `AuthorizationManager::new`).
 - `http.rs` is adapted from rmcp 3.16.0 (Apache-2.0); keep the attribution at its top.
-- rmcp is pinned exactly (`=3.17.0`): the protocol moves with each release, and
+- rmcp is pinned exactly (`=3.17.1`): the protocol moves with each release, and
   `preferred_versions` must not be empty or rmcp panics.
 - Servers run on the host, outside the executor. Never log or print a resolved secret,
   token, authorization code, or verifier; rmcp logs the code at DEBUG, so keep its target
@@ -121,7 +128,9 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - The shared fixture server lives in `tests/fixture/` and is included by `#[path]` into
   the example binary (`examples/mcp_fixture.rs`), `src/testing.rs`, and `tests/stdio.rs`,
   so unit and integration tests run identical server code. Examples are built by
-  `cargo nextest run -p servo-agent-plugin-mcp`; `cargo test --test stdio` alone can run
+  `cargo nextest run -p servo-agent-plugin-mcp`. Like a real server, it tells a client of
+  `2026-07-28` of a change only on a stream that the client opened, and `speaking` makes it as
+  old as any one version; `cargo test --test stdio` alone can run
   a stale example.
 - Tests of retries, timeouts, and probe limits use `#[tokio::test(start_paused = true)]`.
   Real-process tests run in real time (the group-kill test takes about three seconds).

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { FIELD, inApp, wait } from "./app";
+import { FIELD, inAppWithKeys as inApp, wait } from "./app";
 
 /** The message field, whose typing WebKit does in its own way. */
 test("is as before once all that was typed is gone", () =>
@@ -78,7 +78,7 @@ test("keeps a draft until the app is opened again", () =>
     await app.until("the draft is back", (css) => document.querySelector<HTMLElement>(css)!.innerText.trim() === "not sent yet", FIELD);
   }));
 
-/** Where each letter in the field begins. */
+/** Where each letter in the field that is seen begins. */
 const letters = (css: string) => {
   const walk = document.createTreeWalker(document.querySelector(css)!, NodeFilter.SHOW_TEXT);
   const found: [letter: string, left: number][] = [];
@@ -92,6 +92,7 @@ const letters = (css: string) => {
   return found;
 };
 
+// Only marks that come or go move what is behind them. No last mark is typed here.
 test("moves no letter sideways while more is typed", () =>
   inApp({ files: { "notes.md": "one\n" } }, async (app) => {
     const { page } = app;
@@ -101,21 +102,21 @@ test("moves no letter sideways while more is typed", () =>
       document.querySelector<HTMLElement>(css)!.style.cssText += `;zoom:${zoom};position:fixed;left:10px;top:10px;width:310px;z-index:99`;
     }, FIELD, size);
     const all = [
-      "AVATAR To, fi ->  yes ", "use `code` now", "``a b`` c", "a **bold** one", "an *old* _one_", "***both*** ~~no~~", "# Title **b**", "## _x_ `d` e",
-      "1. one", "- two", "> three", "```rust", "a*b snake_case", "/help me", "see @notes.md",
+      "AVATAR To, fi ->  yes ", "use `code now", "``a b` c", "a **bold one, two", "an *old _one", "~~no", "one, two", "snake_case a*b*c", "```rust", "/help me", "see @notes.md",
     ];
-    for (const words of all) {
+    for (const begin of ["", "# ", "- ", "1. ", "> "]) for (const words of begin ? ["AVATAR **bo"] : all) {
       await page.press("Control", "a");
       await page.press("Backspace");
-      let before: [string, number][] = [];
+      await page.type(begin);
+      let before: [string, number][] = (await page.run(letters, FIELD));
       for (const key of words) {
         await page.type(key);
         const now = await page.run(letters, FIELD);
         const moved = before.flatMap(([letter, left], at) => {
           const by = (now[at]![1] - left) / size;
-          return letter.trim() && Math.abs(by) > 0.3 ? [`${letter} by ${by}`] : [];
+          return !/[\s`*]/.test(letter) && Math.abs(by) > 0.3 ? [`${letter} by ${by}`] : [];
         });
-        expect(moved, `"${key}" of ${words}`).toEqual([]);
+        expect(moved, `"${key}" of ${begin}${words}`).toEqual([]);
         before = now;
       }
     }
@@ -184,10 +185,196 @@ test("typing leaves what is there as it is", () =>
       own.redrawn = 0;
       new MutationObserver((all) => { for (const it of all) own.redrawn += it.addedNodes.length + it.removedNodes.length; }).observe(document.querySelector(css)!, { childList: true, subtree: true });
     }, FIELD);
-    await page.type("and more, with *some* `code`");
+    await page.type("and more, with *some* `code` ");
     await page.run(() => ((window as never as { redrawn: number }).redrawn = 0));
-    await page.type(" and then only words that go on for a while");
-    // The first letter gets a place of its own behind the code.
+    await page.type("and then only words that go on for a while");
     expect(await page.run(() => (window as never as { redrawn: number }).redrawn)).toBeLessThan(5);
     expect((await app.field()).text).toBe("Some words and more, with *some* `code` and then only words that go on for a while");
+  }));
+
+/** What is seen in the field: its marks that are not folded, and no text of those that are. */
+const seen = (css: string) => {
+  const clone = document.querySelector(css)!.cloneNode(true) as HTMLElement;
+  for (const it of clone.querySelectorAll(".hid")) it.remove();
+  return [...clone.querySelectorAll(".cm-line,[data-line]")].map((it) => it.textContent).join("\n");
+};
+
+test("a mark is seen only while the caret is at what it styles", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const sees = (text: string, why: string) => expect.poll(() => page.run(seen, FIELD), { message: why }).toBe(text);
+    await page.type("a **bold**");
+    await sees("a **bold**", "right behind it");
+    await page.type(" b");
+    await sees("a bold b", "past it");
+    expect((await app.field()).text).toBe("a **bold** b");
+    await page.press("Left");
+    await page.press("Left");
+    await sees("a **bold** b", "back at it");
+    for (let n = 0; n < 8; n += 1) await page.press("Left");
+    await sees("a **bold** b", "before it");
+    await page.press("Left");
+    await sees("a bold b", "before that");
+    // The text stays under the pointer until the button is let go.
+    const word = await app.box(`${FIELD} .mb`);
+    await page.click({ x: word.x, y: word.y });
+    await sees("a **bold** b", "after a click on it");
+    await page.press("Control", "a");
+    await page.press("Backspace");
+    await page.type("see `c` and [docs](https://x.y) ok");
+    await sees("see c and docs ok", "code and a link");
+    await app.click("button.send");
+    await app.says("see `c` and [docs](https://x.y) ok");
+  }));
+
+test("lists, titles, quotes, and code look so as they are typed, and go on by themselves", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const line = () => page.press("Shift", "Enter");
+    const text = async () => (await app.field()).text;
+    await page.type("# Title");
+    expect(await page.run(seen, FIELD)).toBe("Title");
+    await line();
+    await page.type("- one");
+    await line();
+    await page.type("two");
+    await line();
+    await page.press("Tab");
+    await page.type("in");
+    expect(await text()).toBe("# Title\n- one\n- two\n  - in");
+    await line();
+    await page.press("Shift", "Tab");
+    await line();
+    expect(await text()).toBe("# Title\n- one\n- two\n  - in\n");
+    await page.type("- [ ] do it");
+    await app.click(".mbxb");
+    expect(await text()).toMatch(/- \[x\] do it$/);
+    await line();
+    await line();
+    await page.type("```ts");
+    await line();
+    await page.type("const a = 1;");
+    await app.until("the code has its colors", (css) => !!document.querySelector(`${css} .cl [style*="--kk"]`), FIELD);
+    await line();
+    await page.type("```");
+    await line();
+    await page.type("> so");
+    expect(await text()).toBe("# Title\n- one\n- two\n  - in\n- [x] do it\n```ts\nconst a = 1;\n```\n> so");
+    // At its start, the key that deletes takes the style away first.
+    await page.press("Home");
+    await page.press("Backspace");
+    expect(await text()).toMatch(/```\nso$/);
+  }));
+
+test("keys style what is selected, and take it back", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    await page.type("one two");
+    for (let n = 0; n < 3; n += 1) await page.press("Shift", "Left");
+    await page.press("Control", "b");
+    expect(await text()).toBe("one **two**");
+    await page.press("Control", "b");
+    expect(await text()).toBe("one two");
+    await page.press("Control", "e");
+    expect(await text()).toBe("one `two`");
+    await page.press("Right");
+    await page.press("Right");
+    await page.type(" ");
+    await page.press("Control", "i");
+    await page.type("x");
+    expect(await text()).toBe("one `two` *x*");
+    // At the end of what is styled, the key ends the style.
+    await page.press("Control", "i");
+    await page.type(" y");
+    expect(await text()).toBe("one `two` *x* y");
+  }));
+
+test("keys style what has only its first mark, and each line on its own", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    const empty = async () => { await page.press("Control", "a"); await page.press("Backspace"); };
+    const line = () => page.press("Shift", "Enter");
+    await page.type("a **hello");
+    await page.press("Control", "b");
+    expect(await text()).toBe("a **hello**");
+    await page.type(" x");
+    expect(await text()).toBe("a **hello** x");
+    await empty();
+    await page.type("- a");
+    await line();
+    await page.type("b c");
+    await line();
+    await line();
+    await page.type("d");
+    await page.press("Control", "a");
+    await page.press("Control", "b");
+    expect(await text()).toBe("- **a**\n- **b c**\n**d**");
+    await page.press("Control", "b");
+    expect(await text()).toBe("- a\n- b c\nd");
+  }));
+
+test("the caret stays out of what begins a line", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    await page.type("up");
+    await page.press("Shift", "Enter");
+    await page.type("- item");
+    await page.press("Home");
+    await page.press("Home");
+    await page.type("x");
+    expect(await text()).toBe("up\n- xitem");
+    await page.press("Left");
+    await page.press("Left");
+    await page.type("y");
+    expect(await text()).toBe("upy\n- xitem");
+  }));
+
+test("copying and cutting take nothing when nothing is selected", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    await page.type("one two");
+    await page.press("Control", "x");
+    expect((await app.field()).text).toBe("one two");
+    expect(await page.run((css) => {
+      const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+      document.querySelector(css)!.dispatchEvent(event);
+      return event.clipboardData!.getData("text/plain");
+    }, FIELD)).toBe("");
+  }));
+
+test("a card of a command keeps the lines of what was typed", () =>
+  inApp({ replies: [{ text: "One." }] }, async (app) => {
+    const { page } = app;
+    await page.type("/goal the tests pass");
+    await page.press("Shift", "Enter");
+    await page.type("- with a **real** database");
+    await page.press("Enter");
+    await app.box(".sym .syt .ml");
+    expect(await page.run(seen, ".sym .syt")).toBe("The tests pass\nwith a real database");
+    const [first, second] = [await app.box(".sym .syt [data-line]"), await app.box(".sym .syt .ml")];
+    expect(second.y).toBeGreaterThan(first.y + 10);
+  }));
+
+test("a sent message looks as it did in the field, and is copied as it was typed", () =>
+  inApp({ replies: [{ text: "One." }] }, async (app) => {
+    const { page } = app;
+    await page.type("## Title **b**");
+    for (const line of ["- one `c`", "two", "", "```ts", "const a = 1;", "```", "see https://x.y/z now"]) {
+      await page.press("Shift", "Enter");
+      await page.type(line);
+    }
+    const draft = await page.run(seen, FIELD);
+    await page.press("Enter");
+    await app.says("One.");
+    expect(await page.run(seen, ".me")).toBe(draft);
+    expect(draft).toBe("Title b\none c\ntwo\n\nconst a = 1;\n\nsee https://x.y/z now");
+    expect(await page.run(() => {
+      getSelection()!.selectAllChildren(document.querySelector(".me")!);
+      return getSelection()!.toString().trim();
+    })).toBe("## Title **b**\n- one `c`\n- two\n```ts\nconst a = 1;\n```\nsee https://x.y/z now");
+    await app.box('.me .cl [style*="--kk"]', "const");
+    await app.box(".me a", "https://x.y/z");
   }));

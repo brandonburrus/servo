@@ -5,14 +5,15 @@ use async_trait::async_trait;
 use futures::stream;
 use servo_agent_plugin_sdk::protocol::connection::{
     AGENT_CALLS, CALLS, CanvasCalled, CanvasData, CanvasFacts, CanvasPage, Canvases, DrawCanvas,
-    KeepDrawing, KeepForCanvas, LookAtCanvas, SetCanvasIcon,
+    KeepDrawing, KeepForCanvas, LookAtCanvas, McpViewAnswered, McpViewFacts, McpViewPage, McpViews,
+    SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_plugin_sdk::{
     CallId, CanvasLink, ChildSpec, ConfigApplied, CreateOpts, Event, ModelInfo, QueueId,
-    ReloadReport, SessionCanvases, SessionCtx, SessionDriver, SessionOps, SessionRef,
-    SessionSnapshot, SessionState, SessionSurfaces, Sessions, Spawned, TransientPayload, TurnId,
-    TurnOutcome,
+    ReloadReport, SessionCanvases, SessionCtx, SessionDriver, SessionMcpViews, SessionOps,
+    SessionRef, SessionSnapshot, SessionState, SessionSurfaces, Sessions, Spawned,
+    TransientPayload, TurnId, TurnOutcome,
 };
 use tokio::io::{AsyncReadExt as _, ReadBuf};
 
@@ -536,6 +537,9 @@ impl SessionSurfaces for Offers {
     ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionCanvases>> {
         self.note()
     }
+    fn mcp_views(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionMcpViews>> {
+        self.note()
+    }
 }
 
 /// Moves a session to the one that this holds.
@@ -578,7 +582,11 @@ fn sample(method: &str) -> serde_json::Value {
         "auto_merge.merge" => json!({"number": 1, "head": "abc"}),
         "jobs.stop" => json!({"id": "1"}),
         "workflow.repair" => json!({"step": "Test"}),
+        "canvas.allow" => json!({"name": "board", "site": "cdn.example"}),
         "canvas.call" => json!({"name": "board", "action": "add"}),
+        "mcp_view.sites" => json!({"id": "v", "is_allowed": true}),
+        "mcp_view.call" => json!({"id": "v", "tool": "resolve"}),
+        "mcp_view.pin" => json!({"id": "v", "is_pinned": true}),
         "widget.press" => json!({"widget": "it", "id": "1"}),
         _ => json!({}),
     }
@@ -660,6 +668,9 @@ impl SessionCanvases for Board {
     fn set_icon(&self, _: &SessionCtx, asked: SetCanvasIcon) -> Result<()> {
         self.hears(&asked.name, format!("looks like {:?}", asked.icon))
     }
+    fn allow(&self, _: &SessionCtx, asked: AllowCanvasSite) -> Result<()> {
+        self.hears(&asked.name, format!("loads from {}", asked.site))
+    }
     fn keep_drawing(&self, _: &SessionCtx, kept: KeepDrawing) -> Result<()> {
         self.hears(&kept.name, format!("keeps {} as {}", kept.text, kept.svg))
     }
@@ -685,6 +696,78 @@ impl SessionSurfaces for HasBoard {
     fn canvases(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionCanvases>> {
         Some(Arc::clone(&self.0) as Arc<dyn SessionCanvases>)
     }
+}
+
+/// Keeps the views of MCP servers, and says back what it was asked.
+struct HasViews;
+
+impl SessionSurfaces for HasViews {
+    fn mcp_views(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionMcpViews>> {
+        Some(Arc::new(Self))
+    }
+}
+
+#[async_trait]
+impl SessionMcpViews for HasViews {
+    fn list(&self, ctx: &SessionCtx) -> Result<McpViews> {
+        let of = ctx.session_id().to_string();
+        Ok(McpViews::new(vec![McpViewFacts::new(
+            "v", "errors", "list", of,
+        )]))
+    }
+    async fn read(&self, _: &SessionCtx, asked: ReadMcpView) -> Result<McpViewPage> {
+        let mut page = McpViewPage::default();
+        page.html = asked.id;
+        Ok(page)
+    }
+    fn allow_sites(&self, _: &SessionCtx, said: &AllowMcpViewSites) -> Result<()> {
+        assert!(said.is_allowed);
+        Ok(())
+    }
+    async fn call(&self, _: &SessionCtx, call: CallFromMcpView) -> Result<McpViewAnswered> {
+        if call.tool == "no" {
+            return Err(Error::Invalid("the user said no".to_owned()));
+        }
+        Ok(McpViewAnswered::new(call.arguments.into()))
+    }
+    async fn fetch(&self, _: &SessionCtx, asked: ReadForMcpView) -> Result<McpViewAnswered> {
+        Ok(McpViewAnswered::new(asked.uri.into()))
+    }
+    fn pin(&self, _: &SessionCtx, asked: &PinMcpView) -> Result<()> {
+        assert!(asked.is_pinned);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_app_uses_the_views_of_the_mcp_servers_of_its_session() {
+    use serde_json::json;
+    let ctx = SessionState::default().ctx(&"one".into(), std::path::Path::new("/w"), "mcp");
+    let session = Arc::new(Noted {
+        id: "one",
+        asked: Arc::default(),
+        ctx: Some(ctx),
+    });
+    let sessions = Arc::new(FakeManager::new(crate::fold)) as Arc<dyn Sessions>;
+    let frontend = FrontendHost::new(sessions).with_surfaces(Arc::new(HasViews));
+    let mut app = served(Server::new(session, frontend, "1.2.3").shared);
+    let listed = answer(&mut app, "mcp_view.list", json!({})).await.unwrap();
+    assert_eq!(listed["pinned"][0]["title"], "one", "{listed}");
+    let page = answer(&mut app, "mcp_view.get", json!({"id": "v"})).await;
+    assert_eq!(page.unwrap()["html"], "v");
+    let sites = json!({"id": "v", "is_allowed": true});
+    answer(&mut app, "mcp_view.sites", sites).await.unwrap();
+    let pin = json!({"id": "v", "is_pinned": true});
+    answer(&mut app, "mcp_view.pin", pin).await.unwrap();
+    let read = json!({"id": "v", "uri": "ui://a"});
+    let read = answer(&mut app, "mcp_view.read", read).await.unwrap();
+    assert_eq!(read["result"], "ui://a");
+    let call = |tool: &str| json!({"id": "v", "tool": tool, "arguments": {"by": 2}});
+    let called = answer(&mut app, "mcp_view.call", call("add")).await;
+    assert_eq!(called.unwrap()["result"], json!({"by": 2}));
+    let refused = answer(&mut app, "mcp_view.call", call("no")).await;
+    assert!(refused.unwrap_err().contains("the user said no"));
+    assert!(answer(&mut app, "mcp_view.call", json!({})).await.is_err());
 }
 
 /// A client of a session that has a [`Board`] when `has` says so.
@@ -742,6 +825,8 @@ async fn an_app_uses_the_canvases_of_its_session() {
     kept.unwrap();
     let icon = json!({"name": "board", "icon": "star"});
     answer(&mut app, "canvas.set_icon", icon).await.unwrap();
+    let site = json!({"name": "board", "site": "cdn.example"});
+    answer(&mut app, "canvas.allow", site).await.unwrap();
     let call = json!({"name": "board", "action": "add", "input": {"by": 2}});
     let called = answer(&mut app, "canvas.call", call).await.unwrap();
     assert_eq!(called["result"], json!({"by": 2}));
@@ -758,6 +843,7 @@ async fn an_app_uses_the_canvases_of_its_session() {
             "board keeps Some(Number(3))",
             "board keeps pie as <svg/>",
             "board looks like Some(\"star\")",
+            "board loads from cdn.example",
             "board add",
             "board opens with {}",
             "other opens with {}",

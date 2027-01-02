@@ -207,7 +207,7 @@ their contents.
 | `servo update --check` | Reports the running and the newest version and changes nothing. Exits `0` when it is current and `7` when there is a newer one |
 | `servo update --version <v>` | Installs exactly that release, a release candidate included. An older one asks first |
 | `--yes` | Answers that question for a script |
-| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated`. It never asks, so an older version needs `--yes` |
+| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, `app`, or `source`), and `updated`. It never asks, so an older version needs `--yes` |
 
 `--check` with `--version` is a usage error.
 
@@ -239,7 +239,7 @@ their contents.
 |---|---|---|
 | Cargo | The folder above the binary's has a `.crates.toml` that lists `servo-agent` | `Servo was installed with cargo. Update it with: cargo install servo-agent --locked`. The command names `--version` when one was given, and `--root` when the folder is not Cargo's own. A second line says to repeat any feature options used before |
 | The [Mac app](mac-app.md#carrying-servo) (planned) | The file that the links lead to is inside the app. Changing it would break the app's signature | `This servo belongs to the Servo app. Update the app` |
-| The [Linux app](linux-app.md) (planned) | It is in the app's folder | `This servo belongs to the Servo app. Update the app` |
+| The [Linux app](linux-app.md)'s package | It is `bin/servo` beside the package's updater in `lib` | `This servo belongs to the Servo app, and is updated with it`. A second line has the command that does, `sudo /usr/lib/servo-agent-app/update` |
 | A build from source, or a copy of what Cargo installed | No release mark | `This servo was built from source, so there is nothing to update` |
 | Anything, in a folder Servo cannot write | The folder refuses a temporary file | `Servo cannot write to <folder>. Update it the way it was installed` |
 

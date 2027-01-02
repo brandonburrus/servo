@@ -41,10 +41,13 @@ mod inspecting;
 mod library;
 mod mcp;
 mod memories;
+mod named;
 mod packages;
 mod pulls;
 mod reflection;
 mod settings;
+mod skills;
+mod themes;
 mod voice;
 mod widgets;
 mod workflows;
@@ -71,7 +74,7 @@ pub use branches::{
 pub use browser::{
     AdmitBrowser, BrowserAdmitted, BrowserConfigSite, BrowserProject, BrowserProjects,
     BrowserRefusal, BrowserRefused, BrowserSite, BrowserTab, BrowserTabs, ClearBrowser,
-    ForgetBrowserSite, JobPort, KeepBrowserTabs, ReadBrowserProjects, ReadBrowserTabs,
+    ForgetBrowserSite, JobPort, KeepBrowserTabs, LendBrowser, ReadBrowserProjects, ReadBrowserTabs,
     TakeDownload, TakenDownload,
 };
 pub use described::{
@@ -98,6 +101,7 @@ pub use mcp::{
 pub use memories::{
     ChangeMemory, ListMemories, MemoryAuthor, MemoryTo, OwnMemories, OwnMemory, WaitingMemory,
 };
+pub use named::{FindNamed, FoundNamed, Named, NamedBranch, NamedChange, NamedCommit, NamedThing};
 pub use packages::{
     ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
@@ -120,9 +124,15 @@ pub use settings::{
     ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote,
     ReleaseNotes, RunDoctor, SetSetting, Settings, UnsetSetting,
 };
+pub use skills::{
+    DefinedSkill, DefinedSkills, DeleteSkill, ListSkills, ReadSkill, SkillStarts, SkillText,
+    SkillWritten, WriteSkill,
+};
+pub use themes::{ListThemes, ThemeColors, ThemeFiles};
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
-    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
+    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceReady, VoiceState, VoiceText,
+    VoiceWarned,
 };
 pub use widgets::{
     ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,
@@ -256,6 +266,7 @@ methods! {
         ListPulls => "workspaces.pulls" -> BranchPulls,
         ListBranches => "workspaces.branches" -> Branches,
         SwitchBranch => "workspaces.switch" -> Branches,
+        FindNamed => "workspaces.named" -> FoundNamed,
         ReadUncommitted => "workspaces.changes" -> ChangeSet,
         ReadUncommittedFile => "workspaces.file_changes" -> FileDiff,
         ListOpenPulls => "pulls.list" -> OpenPulls,
@@ -304,6 +315,7 @@ methods! {
         ReadBrowserTabs => "browser.tabs" -> BrowserTabs,
         KeepBrowserTabs => "browser.keep" -> EmptyResult,
         TakeDownload => "browser.take" -> TakenDownload,
+        LendBrowser => "browser.lend" -> EmptyResult,
         ReadBrowserProjects => "browser.projects" -> BrowserProjects,
         ForgetBrowserSite => "browser.forget" -> EmptyResult,
         ClearBrowser => "browser.clear" -> EmptyResult,
@@ -311,6 +323,11 @@ methods! {
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
         DeleteAgent => "agents.delete" -> EmptyResult,
+        ListSkills => "skills.list" -> DefinedSkills,
+        ReadSkill => "skills.read" -> SkillText,
+        WriteSkill => "skills.write" -> SkillWritten,
+        DeleteSkill => "skills.delete" -> EmptyResult,
+        ListThemes => "themes.list" -> ThemeFiles,
         ListPackages => "packages.list" -> InstalledPackages,
         FindPackage => "packages.find" -> PackageFinding,
         FindPackageUpdate => "packages.find_update" -> PackageUpdateFinding,
@@ -627,6 +644,9 @@ pub struct Now {
     /// The last thing its owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<LastEvent>,
+    /// Whether a command of it waits for an app with a browser to open it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_browser: bool,
 }
 
 impl Now {
@@ -640,6 +660,7 @@ impl Now {
             surfaces: 0,
             attended: false,
             event: None,
+            wants_browser: false,
         }
     }
 
@@ -649,6 +670,7 @@ impl Now {
         with_surfaces => surfaces: u32,
         with_attended => attended: bool,
         with_event => event: Option<LastEvent>,
+        with_wants_browser => wants_browser: bool,
     );
 }
 

@@ -1,9 +1,10 @@
-import { type CSSProperties, type KeyboardEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, type Row, numberIn } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
 import type { PanelHost } from "../model/quick";
 import { KEY_HINT } from "../model/shortcut";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
+import { ShortcutSetting } from "./ShortcutSetting";
 import { GAP, edgesOf } from "./below";
 import { Icon, Line, Logo, ServerLogo, SpaceIcon, Ui } from "./icons";
 import { Segments } from "./Segments";
@@ -47,13 +48,18 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   const { act, control } = row;
   const panel = useContext(PanelOf);
   if (control?.is === "key") return panel && <KeySetting row={row} at={control.at} panel={panel} />;
+  if (control?.is === "shortcut") return <ShortcutSetting label={row.label} panel={panel} {...control} />;
   if (control?.is === "area")
     return (
       <div className="srow">
-        <textarea
-          className="area scroll" aria-label={row.label} placeholder={control.hint} spellCheck={!control.isCode} value={control.at}
-          style={control.isCode ? { fontFamily: "var(--code)" } : undefined} onChange={(event) => control.set(event.target.value)}
-        />
+        <Kept control={control}>
+          {(field) => (
+            <textarea
+              className={`area scroll ${control.isLow ? "low" : ""}`} aria-label={row.label} placeholder={control.hint} spellCheck={!control.isCode}
+              style={control.isCode ? { fontFamily: "var(--code)" } : undefined} {...field}
+            />
+          )}
+        </Kept>
       </div>
     );
   if (control?.is === "pair") return <Pair label={row.label} {...control} />;
@@ -71,7 +77,7 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
         {row.warn && <span className="wrn">{row.warn}</span>}
         {row.bad && <span className="hp bd" role="alert">{row.bad}</span>}
       </span>
-      {row.text && <span style={{ color: row.isTextBad ? "var(--bad)" : "var(--dim)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{row.text}</span>}
+      {row.text && row.isKey ? <span className="kbd">{row.text}</span> : row.text && <span style={{ color: row.isTextBad ? "var(--bad)" : "var(--dim)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{row.text}</span>}
       {control && <Changer control={control} label={row.label} isFixed={row.isFixed === true} />}
       {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => ("go" in act ? go(act.go) : act.run())}>{act.name}</button>}
       {row.flip && <Changer control={{ is: "switch", ...row.flip }} label={row.label} isFixed={false} />}
@@ -104,17 +110,47 @@ export function Changer({ control, label, isFixed }: { control: Control; label: 
           ))}
         </Segments>
       );
-    case "key": case "area": case "pair": return null;
+    case "key": case "shortcut": case "area": case "pair": return null;
     case "text":
       return (
-        <input
-          type={control.isSecret ? "password" : "text"} className="well fld long" aria-label={label} placeholder={control.hint} spellCheck={false}
-          autoComplete="off" autoCapitalize="off" autoCorrect="off" disabled={isFixed} value={control.at} onChange={(event) => control.set(event.target.value)}
-        />
+        <Kept control={control}>
+          {(field) => (
+            <input
+              type={control.isSecret ? "password" : "text"} className={`well fld ${control.keeps ? "" : "long"}`} aria-label={label} placeholder={control.hint} spellCheck={false}
+              autoComplete="off" autoCapitalize="off" autoCorrect="off" disabled={isFixed} style={control.isCode ? { fontFamily: "var(--code)" } : undefined} {...field}
+            />
+          )}
+        </Kept>
       );
     case "number": return <NumberField {...{ control, label, isFixed }} />;
     case "menu": return <Menu {...{ control, label, isFixed }} />;
   }
+}
+
+/** What a field of text has. With `keeps` the text counts once the field is left, or the page goes. */
+function Kept({ control: { at, keeps, set }, children }: {
+  control: { at: string; keeps?: boolean; set: (text: string) => void };
+  children: (field: { value: string; onChange: (event: { target: { value: string } }) => void; onBlur?: () => void; onKeyDown?: (event: KeyboardEvent) => void }) => ReactNode;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const keep = () => {
+    if (draft !== null && draft !== at) set(draft);
+    setDraft(null);
+  };
+  const last = useRef(keep);
+  last.current = keep;
+  useEffect(() => () => last.current(), []);
+  if (!keeps) return children({ value: at, onChange: (event) => set(event.target.value) });
+  return children({
+    value: draft ?? at, onChange: (event) => setDraft(event.target.value), onBlur: keep,
+    onKeyDown: (event) => {
+      if (event.key === "Enter" && event.currentTarget.tagName === "INPUT" && !event.nativeEvent.isComposing) keep();
+      else if (event.key === "Escape" && draft !== null) setDraft(null);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  });
 }
 
 /** A header or a variable: its name, its value, and whether that is a secret. */

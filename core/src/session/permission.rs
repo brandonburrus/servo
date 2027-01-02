@@ -10,10 +10,11 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use servo_agent_plugin_sdk::{
-    Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId,
-    CommandEffect, CommandPreview, CommittedPayload, Denial, FileAccess, FileRule, HookPayload,
-    HookPoint, PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
-    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionVerdict,
+    Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, AskingView,
+    COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommandPreview, CommittedPayload, Denial,
+    FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
+    PermissionMode, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -71,6 +72,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) subject: Subject,
     /// Followed since before it was examined, so an answer given in between is seen.
     pub(crate) answers: watch::Receiver<()>,
+    /// The view of an MCP server that wants it run, and not the model.
+    pub(crate) view: Option<AskingView>,
 }
 
 /// What is looked at again while a question waits, when the owner allows something
@@ -586,6 +589,7 @@ impl Gate {
             .shell
             .as_ref()
             .map(|shell| AskingShell::new(&shell.name, dir, shell.changed.clone()));
+        let mut view = asked.view.clone();
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);
@@ -603,6 +607,10 @@ impl Gate {
                 scrub(&mut shell.dir);
                 shell.changed.iter_mut().for_each(scrub);
             }
+            if let Some(view) = &mut view {
+                scrub(&mut view.title);
+                scrub(&mut view.server);
+            }
         }
         CommittedPayload::PermissionRequested {
             permission_id: permission_id.clone(),
@@ -614,6 +622,7 @@ impl Gate {
             rerun: asked.rerun,
             agent,
             shell,
+            view,
         }
     }
 
@@ -918,6 +927,7 @@ impl Checkpoint {
                     around,
                     subject: Subject::Invoked(argv.to_vec()),
                     answers,
+                    view: None,
                 },
                 cancel,
             )
@@ -1020,6 +1030,7 @@ impl Checkpoint {
             around,
             subject: Subject::Owner,
             answers: self.gate.permissions.follow_answers(),
+            view: None,
         };
         match self.gate.settle(asked, cancel).await {
             Settled::Runs(_) => Ok(()),

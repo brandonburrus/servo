@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Browser, Leaf } from "../model/browser/browser";
 import { CHROMIUM, daysOld, isOld } from "../model/browser/age";
+import { withHint } from "../model/keys";
 import { type Download, LARGEST } from "../model/browser/downloads";
 import type { Tool } from "../model/browser/marks";
 import type { Conversation } from "../model/conversation";
@@ -18,6 +19,7 @@ import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 import { isSetOff } from "./slip";
+import { SHOW_FILE } from "../model/system";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
@@ -160,11 +162,15 @@ function More({ items, close, button }: { button: () => Element | null; items: [
 
 /** The file that the page gives, over that row. */
 function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: Download; host: Host }) {
-  const { is, name, got, size, path } = of;
-  const said = is === "large" ? `Stopped, it is larger than ${sized(LARGEST)}` : is === "done" ? `${sized(size ?? got)}, downloaded` : howFar(got, size);
+  const { is, name, got, size, path, why, isOwners } = of;
+  const said = is === "large" ? `Stopped, it is larger than ${sized(LARGEST)}`
+    : is === "failed" ? spelled(why ?? "")
+    : is === "asks" ? `${size ? `${sized(size)}. ` : ""}The page gives you this by itself`
+    : is === "done" ? `${sized(size ?? got)}, ${isOwners ? "in your Downloads folder" : "downloaded"}`
+    : howFar(got, size);
   return (
     <div className="wdl" role="group" aria-label="Download">
-      {is === "large" ? <span style={{ display: "flex", color: "var(--bad)" }}><Icon of="CROSS" /></span>
+      {is === "large" || is === "failed" ? <span style={{ display: "flex", color: "var(--bad)" }}><Icon of="CROSS" /></span>
       : is === "done" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span>
       : <Ui of="download" size={15} color="var(--dim)" />}
       <b className="cut" title={spelled(name)}>{spelled(name)}</b>
@@ -175,8 +181,10 @@ function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: 
         </span>
       ) : <span style={{ flex: 1 }} />}
       {is === "loading" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>Cancel</button>}
-      {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>Show in Finder</button>}
-      {is !== "loading" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
+      {is === "asks" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>No</button>}
+      {is === "asks" && <button type="button" className="ch sml" onClick={() => leaf.wantsFile?.(true)}>Download</button>}
+      {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>{SHOW_FILE}</button>}
+      {is !== "loading" && is !== "asks" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
     </div>
   );
 }
@@ -198,11 +206,11 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
     <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
       {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}>Share with Servo</button>}
       {canMark && (
-        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title={withHint("Annotate the page", "annotate")} onClick={() => browser.marksWith(tool ? null : "element")}>
           <Ui of="mouse-pointer-2" size={15} />Annotate
         </button>
       )}
-      {tool ? <Tools browser={browser} tool={tool} /> : it && (
+      {tool ? <Tools tool={tool} pick={(it) => browser.marksWith(it)} /> : it && (
         <>
           {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
           <span role="status" className={it.isShort ? "wsaid cut" : "wsaid"} title={it.isShort ? it.says : undefined}>{it.says}</span>
@@ -244,8 +252,9 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   }
   if (tab?.asksOwner) return { icon: "clock", says: "Servo waits for your answer", acts: [] };
   if (leaf?.blocked.length) return { says: `This page may not load from ${spelled(leaf.blocked[0]!)}, and could send there what it shows`, acts: [["Allow", () => void browser.lets(leaf)]] };
-  const { sent, isDone } = browser.marks;
-  if (isDone && !at.isWorking) return { icon: "check", says: `${countOf(sent.length)} done`, acts: [["Clear", () => browser.marks.clear()]] };
+  const { isDone } = browser.marks;
+  const sent = browser.marks.sentOn(null);
+  if (isDone && sent.length && !at.isWorking) return { icon: "check", says: `${countOf(sent.length)} done`, acts: [["Clear", () => browser.marks.clear(sent)]] };
   if (sent.length && at.isWorking && !tab?.did) return { icon: "spin", says: `Servo works on ${countOf(sent.length)}`, acts: [] };
   if (leaf && tab?.did) {
     return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
@@ -364,7 +373,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
 
   return (
     <div ref={own} className="scroll wscr">
-      {marks ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
+      {marks ? <Marking key={leaf!.id} at={at} page={leaf!.tab!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
       : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />

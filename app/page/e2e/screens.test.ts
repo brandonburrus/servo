@@ -77,6 +77,8 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
   await click('button[aria-label="Show the whole diagram"]');
   await until("the whole diagram is as large as the window lets it be", () => document.querySelector("dialog .diaw")!.getBoundingClientRect().height > innerHeight * 0.7);
   expect(await page.run(() => getComputedStyle(document.querySelector("dialog")!).backgroundColor), "it has a ground").not.toBe("rgba(0, 0, 0, 0)");
+  // It is measured once the dialog has its size, so the first picture can be smaller.
+  for (let n = 0; n < 40 && (await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)) <= drawn; n += 1) await new Promise((done) => setTimeout(done, 50));
   expect(await page.run(() => document.querySelector("dialog svg[role=img]")!.getBoundingClientRect().width)).toBeGreaterThan(drawn);
   await isLevel("the whole diagram", true);
   await click('dialog button[aria-label="Close"]');
@@ -286,6 +288,9 @@ test("the tabs of open files, and the list of all", async () => {
 
 test("the inspector, in each view, form and width", async () => {
   await open("scene=thought");
+  // A click can miss the button, since the side panel opens by itself and moves it.
+  await until("the side panel is open", () => !!document.querySelector("aside .tabs .sg"));
+  await until("it stands still", () => !document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity));
   await click("[data-room]");
   await isLevel("what fills the context", true);
   await click(".veil");
@@ -426,6 +431,8 @@ test("the sessions that call the owner: three cards, and how many more there are
   await isLevel("three cards");
   await click("nav button", "Show 3 more");
   await until("all are there", () => document.querySelectorAll(".needs .as button").length === 4);
+  // A session comes to lie under the pointer, and its card would open when this takes long.
+  await page.move({ x: 900, y: 400 });
   expect(await cards()).toBe("error,error,permission,plan,question,warning");
   await isLevel("all cards");
   await click(".needs.is-warning .nm");

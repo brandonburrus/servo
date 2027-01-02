@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use servo_agent_plugin_sdk::protocol::connection::McpViewFacts;
 use servo_agent_plugin_sdk::protocol::{
     CommandFacts, CommandNews, CriticFacts, GoalFacts, NoticeKind, PlanFacts, PlanNote, PlanState,
     WorkflowFacts, WorkflowGiven, WorkflowNews,
 };
 use servo_agent_plugin_sdk::view::{
-    BlockKind, BlockPart, BlockState, CanvasNote, CommandBlock, CommandState, NoteAbout, ReplyBlock,
+    BlockKind, BlockPart, BlockState, CanvasNote, CommandBlock, CommandState, NoteAbout, PullNote,
+    ReplyBlock,
 };
 use servo_agent_plugin_sdk::{
     ErrorKind, EventPayload, GrantRequest, MemoryDid, MemoryTouch, TurnReason, WorkflowState,
@@ -1106,6 +1108,69 @@ fn a_canvas_that_was_shown_is_a_note_with_its_name() {
     assert_eq!((canvas.name.as_str(), canvas.version), ("costs", 2));
     assert!(!canvas.title.contains('\u{202e}'), "{}", canvas.title);
     assert!(block.text.starts_with("Canvas: Costs"), "{}", block.text);
+}
+
+#[test]
+fn a_view_of_an_mcp_server_is_a_note_and_so_is_what_it_had_done() {
+    let mut script = Script::new();
+    script.says("Go");
+    let shown = McpViewFacts::new("v1", "errors", "list_errors", "Errors\u{202e}");
+    for news in [
+        json!({ "shown": shown }),
+        json!({ "called": { "title": "Errors", "server": "errors", "tool": "resolve" } }),
+        json!({ "called": {
+            "title": "Errors", "server": "errors", "tool": "resolve", "problem": "no",
+        } }),
+        json!({ "later": {} }),
+    ] {
+        script.log(json!({
+            "type": "plugin.event", "plugin": "mcp", "kind": "view", "data": news,
+        }));
+    }
+    let blocks = script.blocks();
+    let notes: Vec<_> = blocks
+        .iter()
+        .filter_map(|block| match &block.kind {
+            BlockKind::Note(note) => Some((block.text.as_str(), note.mcp_view.as_ref())),
+            _ => None,
+        })
+        .collect();
+    let [shown, called, failed] = &notes[..] else {
+        panic!("{notes:?}")
+    };
+    let view = shown.1.expect("it is of a view");
+    assert_eq!(
+        (view.id.as_str(), view.tool.as_str()),
+        ("v1", "list_errors")
+    );
+    assert!(!view.title.contains('\u{202e}'), "{}", view.title);
+    assert!(shown.0.ends_with("(mcp-errors)"), "{}", shown.0);
+    assert_eq!(called.0, "The view Errors ran mcp-errors resolve");
+    assert_eq!(
+        failed.0,
+        "The view Errors ran mcp-errors resolve, which failed: no"
+    );
+}
+
+#[test]
+fn a_pull_request_that_auto_merge_could_follow_is_a_note_with_its_number() {
+    let mut script = Script::new();
+    script.says("Go");
+    for plugin in [PullNote::PLUGIN, "other"] {
+        script.log(json!({
+            "type": "plugin.event", "plugin": plugin, "kind": PullNote::KIND,
+            "data": PullNote::new(644),
+        }));
+    }
+    let blocks = script.blocks();
+    let [_, block] = &blocks[..] else {
+        panic!("{blocks:?}")
+    };
+    let BlockKind::Note(note) = &block.kind else {
+        panic!("{block:?}")
+    };
+    assert_eq!(note.pull, Some(PullNote::new(644)));
+    assert!(block.text.starts_with("Opened #644. "), "{}", block.text);
 }
 
 #[test]

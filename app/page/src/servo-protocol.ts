@@ -326,6 +326,25 @@ export interface AgentsState {
   load: AgentLoad;
 }
 
+/**
+ * The owner lets a page load from `site`, for as long as the session exists. The page can send
+ * there whatever it holds.
+ */
+export interface AllowCanvasSite {
+  name: string;
+  /** A whole host name, such as `cdn.jsdelivr.net`. */
+  site: string;
+}
+
+/**
+ * The owner says whether a view may reach its sites. A yes holds for all views of that server,
+ * until one wants another site. A no holds for the session.
+ */
+export interface AllowMcpViewSites {
+  id: string;
+  is_allowed: boolean;
+}
+
 /** Why a line was let run. */
 export interface Allowance {
   by: AllowedBy;
@@ -659,6 +678,15 @@ export interface AskingShell {
   /** The folder the line runs in. */
   dir: string;
   name: string;
+}
+
+/**
+ * The view of an MCP server that asks for a line, and not the model. A page can press its own
+ * buttons, so nobody has to have pressed one.
+ */
+export interface AskingView {
+  server: string;
+  title: string;
 }
 
 export interface AssistantBlockText extends TextBlock {
@@ -1365,6 +1393,8 @@ export interface BrowserProject {
   config?: BrowserConfigSite[];
   /** The hosts that have cookies in it. */
   cookies?: string[];
+  /** Whether the project has no session, archived ones included, so that nobody needs it. */
+  is_unused?: boolean;
   /** The profile of its pages, as `browser.proxy` names it. */
   profile: string;
   /** As it was asked for. */
@@ -1558,6 +1588,13 @@ export interface CallCanvas {
   name: string;
 }
 
+/** A view calls a tool of its server. The owner's rules decide it as if the model had called it. */
+export interface CallFromMcpView {
+  arguments?: { [key: string]: JsonValue };
+  id: string;
+  tool: string;
+}
+
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
 
@@ -1611,6 +1648,8 @@ export interface CanvasDrawn {
   errors?: string[];
   /** Whether the session is in view, so that the owner can see it. */
   is_shown?: boolean;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** One canvas of the session, or one that a plugin can open. */
@@ -1628,6 +1667,8 @@ export interface CanvasFacts {
   is_open: boolean;
   kind?: CanvasKind;
   name: string;
+  /** The sites that the owner lets this page load from, by host. A plugin's has none. */
+  sites?: string[];
   title: string;
   /** How often its page was replaced, from 1. 0 for one that was never open. */
   version: number;
@@ -1668,6 +1709,11 @@ export interface CanvasPage {
   /** What the page kept for the next time. */
   saved?: JsonValue;
   /**
+   * The sites that it may load from: those that the owner let it, and those of the config. Each
+   * is a host, or `*.` and a name for all below it, and is reached with `https` alone.
+   */
+  sites?: string[];
+  /**
    * The canvas's own copy of Servo's styles, which go before those of the page. A page that
    * wants none, and that of a plugin, has none.
    */
@@ -1681,6 +1727,8 @@ export interface CanvasSeen {
   log?: string[];
   /** The text of the page, when it is there. */
   text?: string | null;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** The canvases of the session. It is also sent whenever one of them is not what it was. */
@@ -1850,6 +1898,13 @@ export interface ChangeViewBranch {
   kind: "branch";
 }
 
+/** What one commit changed, compared with its first parent. A source offers it in no list. */
+export interface ChangeViewCommit {
+  kind: "commit";
+  /** Its hash, or as much of it as names no other. */
+  id: string;
+}
+
 /** What an agent did in the worktree it has of its own. */
 export interface ChangeViewAgent {
   kind: "agent";
@@ -1865,6 +1920,7 @@ export type ChangeView =
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
+  | ChangeViewCommit
   | ChangeViewAgent;
 
 /** The states of the files that can be compared, in the order to offer them. */
@@ -2640,7 +2696,8 @@ export interface ContextPart {
 export interface ContextUse {
   /**
    * What the context is made of: what every request begins with, then `Conversation` and
-   * `Command output` when `used` is known. Empty when the prompt is not.
+   * `Command output` when `used` is known. What came from commands that use an
+   * MCP server is in `MCP servers` and not in `Command output`. Empty when the prompt is not.
    */
   parts?: ContextPart[];
   /**
@@ -2787,6 +2844,29 @@ export interface DefinedAgents {
   warnings?: Warning[];
 }
 
+/** What a `SKILL.md` says, but for its instructions. */
+export interface DefinedSkill {
+  /** What to type after `/<name>`. */
+  argument_hint?: string | null;
+  description: string;
+  /** Whether an app can change it. One in a folder of another tool it cannot. */
+  editable?: boolean;
+  /** How many other files its folder has. */
+  files?: number;
+  name: string;
+  /** Its `SKILL.md`. */
+  path: string;
+  scope: ConfigScope;
+  starts?: SkillStarts;
+}
+
+export interface DefinedSkills {
+  /** By name. Of two with one name, only the one that is used. */
+  skills: DefinedSkill[];
+  /** The files that could not be read. */
+  warnings?: Warning[];
+}
+
 /** Delete a definition that an app can change. */
 export interface DeleteAgent {
   cwd?: string | null;
@@ -2801,6 +2881,13 @@ export interface DeleteSession {
    * is deleted.
    */
   agreed: Deletion;
+}
+
+/** Delete the `SKILL.md` of a skill that an app can change, and its folder when nothing else is in it. */
+export interface DeleteSkill {
+  cwd?: string | null;
+  hash: Sha256Hex;
+  path: string;
 }
 
 /** A session that is deleted. */
@@ -4274,6 +4361,8 @@ export interface EventPermissionRequested {
    * once, because no glob describes it.
    */
   unreadable?: string | null;
+  /** The view of an MCP server that asks, when one does. */
+  view?: AskingView | null;
 }
 
 export interface EventPermissionResolved {
@@ -4960,6 +5049,18 @@ export interface FindInPage {
   text: string;
 }
 
+/**
+ * Find out which of `names` are files, folders, commits, or branches of the project around
+ * `folder`, as a reply writes them. Nothing that they name is read or run.
+ *
+ * `folder` is one that `ListBranches` takes.
+ */
+export interface FindNamed {
+  folder: string;
+  /** At most 200, and none with the lines of a file after it. */
+  names: string[];
+}
+
 /** Fetch what `source` names, for the owner to look at. Nothing of it runs. */
 export interface FindPackage {
   /** The folder that a source like `./mine` is in. */
@@ -5351,6 +5452,13 @@ export interface FoundLine {
   text: string;
 }
 
+/** Those of the names that are something. The others are missing. */
+export interface FoundNamed {
+  found: Named[];
+  /** The top of the project. */
+  root: string;
+}
+
 /** A session in which something matches. */
 export interface FoundRow {
   /** The title when that matches, then the newest lines first, at most three. */
@@ -5590,6 +5698,15 @@ export interface GrantRequestUpload {
   site: string;
 }
 
+/** A page that the model made may load from this site, and send there what it holds. */
+export interface GrantRequestPageSite {
+  type: "page_site";
+  /** The title of the page. */
+  page: string;
+  /** The host, which is reached with `https`. */
+  site: string;
+}
+
 /** A page of this site may put this file into the folder of the session. */
 export interface GrantRequestDownload {
   type: "download";
@@ -5607,6 +5724,7 @@ export type GrantRequest =
   | GrantRequestSite
   | GrantRequestScript
   | GrantRequestUpload
+  | GrantRequestPageSite
   | GrantRequestDownload;
 
 /** What confines the session's commands, and who approves an exception. */
@@ -6091,6 +6209,15 @@ export interface LearnedMemory {
   session: SessionId;
 }
 
+/**
+ * Say whether this app has a browser for the sessions that it does not have open. While any app
+ * does, a session that had one before keeps its command, and
+ * `wants_browser` when it needs to be opened for it.
+ */
+export interface LendBrowser {
+  on: boolean;
+}
+
 /** How many lines a file gained and lost. */
 export interface LineCounts {
   added: number;
@@ -6177,6 +6304,9 @@ export interface ListMcpServers {
   cwd?: string | null;
 }
 
+export interface ListMcpViews {
+}
+
 /** Ask for the memories of the owner and of their projects. */
 export interface ListMemories {
   /**
@@ -6260,6 +6390,16 @@ export interface ListSessions {
 export interface ListSettings {
   /** The folder that they are for. Left out, only the owner's config is read. */
   cwd?: string | null;
+}
+
+/** List the skills that a session would find in folders, without those of Agent Plugins. */
+export interface ListSkills {
+  /** The folder that the session would be in. Left out, only the owner's are listed. */
+  cwd?: string | null;
+}
+
+/** List the themes that change the colors of an app. */
+export interface ListThemes {
 }
 
 /** Ask which widgets the owner has. None is started. */
@@ -6464,6 +6604,60 @@ export interface McpTool {
   description?: string | null;
   name: string;
   title?: string | null;
+}
+
+/** What the server answered a view: a `CallToolResult` or a `ReadResourceResult`. */
+export interface McpViewAnswered {
+  result?: JsonValue;
+}
+
+/** A view that stands above the message field: the newest page of one tool. */
+export interface McpViewFacts {
+  id: string;
+  /** What the server is called. */
+  server: string;
+  title: string;
+  /** The tool that it came with. */
+  tool: string;
+}
+
+/**
+ * The page of a view and what it is given, as the server sent them. It runs only in a frame that
+ * reaches nothing but the sites that the owner allowed.
+ */
+export interface McpViewPage {
+  /** What the tool was called with. */
+  arguments?: { [key: string]: JsonValue };
+  html: string;
+  /** Whether the page wants an edge and a ground around it. The app decides when it is absent. */
+  prefers_border?: boolean | null;
+  /** The `CallToolResult` of it. */
+  result?: JsonValue;
+  /** What it wants to load from elsewhere, when it does. */
+  sites?: McpViewSites | null;
+  /** The `Tool` as the server lists it. */
+  tool?: JsonValue;
+}
+
+/**
+ * The sites that a view needs, each as a source in a content security policy, such as
+ * `https://*.example.com`.
+ */
+export interface McpViewSites {
+  /** Those that its scripts talk to. */
+  connect?: string[];
+  /** What the owner said, and nothing as long as they have to be asked. */
+  is_allowed?: boolean | null;
+  /** Those that it has pictures, scripts, styles, and fonts from. */
+  resources?: string[];
+}
+
+/**
+ * The views that the owner pinned, in that order. It is also sent whenever they are not what
+ * they were.
+ */
+export interface McpViews {
+  pinned: McpViewFacts[];
 }
 
 /** Who wrote a memory. */
@@ -6728,6 +6922,49 @@ export interface MovedToWorktree {
 /** Identifies a message in the transcript. */
 export type MsgId = string;
 
+/** One name, and what it is. */
+export interface Named {
+  /** As it was asked about. */
+  name: string;
+  thing: NamedThing;
+}
+
+/** Where a branch stands. */
+export interface NamedBranch {
+  /** When that was made, in RFC 3339. */
+  at: string;
+  /** Whether the folder is on it. */
+  current?: boolean;
+  /** Whether there is one here. */
+  local?: boolean;
+  /** Whether `origin` had one when it was last asked. */
+  pushed?: boolean;
+  /** The first line of its last commit's message. */
+  title: string;
+}
+
+/** How much a commit changed. */
+export interface NamedChange {
+  /** How many lines. */
+  added: number;
+  /** How many files. */
+  files: number;
+  removed: number;
+}
+
+/** What a commit is about. */
+export interface NamedCommit {
+  /** When it was made, in RFC 3339. */
+  at: string;
+  author: string;
+  /** What it changed, compared with its first parent. Missing when that is not known. */
+  changed?: NamedChange | null;
+  /** Its whole hash. */
+  id: string;
+  /** The first line of its message. */
+  title: string;
+}
+
 /** Something that a message names and that was sent with it. */
 export interface NamedFile {
   kind?: MentionKind;
@@ -6744,6 +6981,32 @@ export interface NamedFile {
   state?: GithubState | null;
   title?: string | null;
 }
+
+/** A file of the project, by its path from the top of it on. */
+export interface NamedThingFile {
+  is: "file";
+  path: string;
+}
+
+export interface NamedThingFolder {
+  is: "folder";
+  path: string;
+}
+
+export interface NamedThingCommit extends NamedCommit {
+  is: "commit";
+}
+
+export interface NamedThingBranch extends NamedBranch {
+  is: "branch";
+}
+
+/** What a name is. */
+export type NamedThing =
+  | NamedThingFile
+  | NamedThingFolder
+  | NamedThingCommit
+  | NamedThingBranch;
 
 /** Its project is not trusted. */
 export interface NeedTrust extends TrustNeed {
@@ -6980,6 +7243,8 @@ export interface NoteBlock {
   about: NoteAbout;
   /** The canvas that was shown, when the line says that. */
   canvas?: CanvasNote | null;
+  /** The view of an MCP server that came with a call, when the line stands for that. */
+  mcp_view?: McpViewFacts | null;
   /** The models that the line names, as `provider/model`. */
   models?: string[];
   /**
@@ -6987,6 +7252,11 @@ export interface NoteBlock {
    * say about it stand apart by two spaces.
    */
   plan?: PlanNote | null;
+  /**
+   * The pull request that was opened, when the line says that and auto-merge could look
+   * after it.
+   */
+  pull?: PullNote | null;
   /**
    * What had the session go on by itself, or what it was told of while it worked, when the
    * line says that: the `kind` of the
@@ -7039,6 +7309,8 @@ export interface Now {
   state: RunState;
   /** How many surfaces show it. */
   surfaces: number;
+  /** Whether a command of it waits for an app with a browser to open it. */
+  wants_browser?: boolean;
 }
 
 /**
@@ -8237,6 +8509,8 @@ export interface PermissionBlock {
   shell?: AskingShell | null;
   /** Why the line could not be read. */
   unreadable?: string | null;
+  /** The view of an MCP server that asks, when one does. */
+  view?: AskingView | null;
 }
 
 /** An entry in config matched it. */
@@ -8539,6 +8813,15 @@ export interface Piece {
   id: number;
   /** Whether the message is whole now. */
   last?: boolean;
+}
+
+/**
+ * The owner pins a view above the message field, or takes it back. It counts for the tool, so
+ * its next page takes the place of this one. The model is told.
+ */
+export interface PinMcpView {
+  id: string;
+  is_pinned: boolean;
 }
 
 /**
@@ -9306,6 +9589,11 @@ export interface PullLeftOut {
   reviews: number;
 }
 
+/** Which pull request of the session a `NoteBlock` offers to auto-merge. */
+export interface PullNote {
+  number: number;
+}
+
 export interface PullReview {
   at?: string | null;
   author?: string | null;
@@ -9814,6 +10102,11 @@ export interface ReadBlocks {
 /** Ask what the browser holds of some projects. */
 export interface ReadBrowserProjects {
   projects: string[];
+  /**
+   * Sessions that are about to be deleted, which count as gone in
+   * `is_unused`.
+   */
+  without?: SessionId[];
 }
 
 /** Read the tabs that a session had, for when the app was started again. */
@@ -9935,6 +10228,12 @@ export interface ReadFileChanges {
   set: ChangeSet;
 }
 
+/** A view reads a resource of its server. */
+export interface ReadForMcpView {
+  id: string;
+  uri: string;
+}
+
 /** Ask what is new in a fork that has a worktree of its own. */
 export interface ReadForkChanges {
   id: SessionId;
@@ -9973,6 +10272,11 @@ export interface ReadLimits {
   paths?: string[];
   /** The `ask` and `deny` entries about reading files, as they are written. */
   rules?: ReadRule[];
+}
+
+/** Read what a view shows. */
+export interface ReadMcpView {
+  id: string;
 }
 
 /**
@@ -10076,6 +10380,13 @@ export interface ReadSessionFile {
   /** One of the files of the command. */
   file: ChangedFile;
   id: SessionId;
+}
+
+/** Read one of the `DefinedSkills`, to change it. */
+export interface ReadSkill {
+  /** As it was listed with. */
+  cwd?: string | null;
+  path: string;
 }
 
 /** Read what the session and everything below it spent. */
@@ -11812,6 +12123,29 @@ export interface SkillBlock {
   name: string;
 }
 
+/** Who can start a skill. */
+export type SkillStarts =
+  | "both"
+  | "model"
+  | "nobody"
+  /** Only a person, with `/<name>`. */
+  | "owner"
+  | NewerWord;
+
+export interface SkillText {
+  /** Of the file as it was read, for `WriteSkill` and `DeleteSkill`. */
+  hash: Sha256Hex;
+  /** What the model reads, as Markdown. */
+  instructions: string;
+  skill: DefinedSkill;
+}
+
+export interface SkillWritten {
+  /** Of the file as it is now. */
+  hash: Sha256Hex;
+  path: string;
+}
+
 /** A stored session that could not be read. */
 export interface Skipped {
   id: SessionId;
@@ -12663,7 +12997,11 @@ export type SystemRole =
 export interface TakeDownload {
   /** Its name in the folder that the browser downloads into. */
   file: string;
-  id: SessionId;
+  /**
+   * The session whose folder it goes to. Without one it is the owner's own, and goes to their
+   * downloads.
+   */
+  id?: SessionId | null;
   /** What the site calls it. */
   name: string;
 }
@@ -12828,6 +13166,29 @@ export interface TextBlock {
   /** Provider metadata for this text, returned untouched. */
   opaque?: ProviderOpaque | null;
   text: string;
+}
+
+/** The colors that a theme has beside those of `dark` or `light`, each as `#rrggbb`. */
+export interface ThemeColors {
+  /** What only an app has. */
+  app?: { [key: string]: string };
+  code?: { [key: string]: string };
+  /** Why its file cannot be used. Then it has no colors. */
+  error?: string | null;
+  /** Whether it is for a light page. */
+  light?: boolean;
+  name: string;
+  page?: string | null;
+  /** Its file, unless it is built in. */
+  path?: string | null;
+  roles?: { [key: string]: string };
+}
+
+export interface ThemeFiles {
+  /** Where the owner's theme files are, whether or not the folder is there. */
+  folder?: string | null;
+  /** The built-in ones with high contrast, then the owner's by name. */
+  themes: ThemeColors[];
 }
 
 /** How much of a thought the terminal surface shows while the model has it. */
@@ -13302,6 +13663,8 @@ export interface VoiceFiles {
 export interface VoiceLevel {
   /** From 0, silence, to 100, in even steps for the ear. */
   level: number;
+  /** Whether the model still loads. What is said is kept, and its words come after that. */
+  loading?: boolean;
 }
 
 /** How far a download is. */
@@ -13309,6 +13672,12 @@ export interface VoiceProgress {
   /** How many bytes are here. */
   bytes: number;
   total: number;
+}
+
+/** How a recording is made. */
+export interface VoiceReady {
+  /** Whether one lasts for as long as its key or button is held, as `voice.record` says. */
+  holds?: boolean;
 }
 
 /** The owner turned the `voice` plugin off. */
@@ -13332,11 +13701,11 @@ export interface VoiceStateInstalling extends VoiceProgress {
 }
 
 /** Another Servo on this machine listens, or did a moment ago. */
-export interface VoiceStateInUse {
+export interface VoiceStateInUse extends VoiceReady {
   state: "in_use";
 }
 
-export interface VoiceStateReady {
+export interface VoiceStateReady extends VoiceReady {
   state: "ready";
 }
 
@@ -13965,6 +14334,23 @@ export interface WriteHandoff {
   to?: HandoffTo;
 }
 
+/**
+ * Write the skill of this name in the owner's folder or a trusted project's. What the file
+ * says beyond these fields stays as it is.
+ */
+export interface WriteSkill {
+  argument_hint?: string | null;
+  /** A folder of the project, for `ConfigScope::Project`. */
+  cwd?: string | null;
+  description: string;
+  /** Of the file that this changes. Left out for a new one. */
+  hash?: Sha256Hex | null;
+  instructions: string;
+  name: string;
+  scope?: ConfigScope;
+  starts?: SkillStarts;
+}
+
 /** A file that was saved. */
 export interface WrittenFile {
   /** As `FileContent::sha256`, for the next time that it is saved. */
@@ -13992,6 +14378,7 @@ export interface AppCalls {
   "browser.clear": { params: ClearBrowser; reply: EmptyResult };
   "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.lend": { params: LendBrowser; reply: EmptyResult };
   "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
@@ -14089,8 +14476,13 @@ export interface AppCalls {
   "sessions.tell": { params: TellOwner; reply: EmptyResult };
   "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
+  "skills.delete": { params: DeleteSkill; reply: EmptyResult };
+  "skills.list": { params: ListSkills; reply: DefinedSkills };
+  "skills.read": { params: ReadSkill; reply: SkillText };
+  "skills.write": { params: WriteSkill; reply: SkillWritten };
   "storage": { params: ReadStorage; reply: StorageReport };
   "storage.trim": { params: TrimRequest; reply: TrimReport };
+  "themes.list": { params: ListThemes; reply: ThemeFiles };
   "usage": { params: ReadUsage; reply: UsageReport };
   "voice.cancel": { params: CancelVoice; reply: EmptyResult };
   "voice.install": { params: InstallVoice; reply: EmptyResult };
@@ -14110,6 +14502,7 @@ export interface AppCalls {
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.file_changes": { params: ReadUncommittedFile; reply: FileDiff };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
+  "workspaces.named": { params: FindNamed; reply: FoundNamed };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
@@ -14158,6 +14551,7 @@ export interface SessionCalls {
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
   "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
+  "canvas.allow": { params: AllowCanvasSite; reply: EmptyResult };
   "canvas.call": { params: CallCanvas; reply: CanvasCalled };
   "canvas.close": { params: CloseCanvas; reply: EmptyResult };
   "canvas.get": { params: ReadCanvas; reply: CanvasPage };
@@ -14180,6 +14574,12 @@ export interface SessionCalls {
   "jobs.list": { params: ReadJobs; reply: JobList };
   "jobs.log": { params: ReadJobLog; reply: JobLog };
   "jobs.stop": { params: StopJob; reply: EmptyResult };
+  "mcp_view.call": { params: CallFromMcpView; reply: McpViewAnswered };
+  "mcp_view.get": { params: ReadMcpView; reply: McpViewPage };
+  "mcp_view.list": { params: ListMcpViews; reply: McpViews };
+  "mcp_view.pin": { params: PinMcpView; reply: EmptyResult };
+  "mcp_view.read": { params: ReadForMcpView; reply: McpViewAnswered };
+  "mcp_view.sites": { params: AllowMcpViewSites; reply: EmptyResult };
   "open": { params: Open; reply: Moment };
   "output.read": { params: ReadOutput; reply: OutputPart };
   "page.act": { params: ActOnPage; reply: EmptyResult };
@@ -14246,6 +14646,7 @@ export interface SessionNotifications {
   "canvas.data": CanvasData;
   "command.cancel": CancelCommand;
   "event": StreamItem;
+  "mcp_view.changed": McpViews;
   "state": State;
   "ui.aside": Aside;
   "ui.fill": FillPrompt;

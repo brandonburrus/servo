@@ -31,7 +31,17 @@
 //! | `guide://logo` | a resource that is an image |
 //! | `api://{name}` | an address with a place to fill in, with suggestions |
 //!
-//! `ask` and `many` are callable without being listed: they exercise protocol
+//! One that is [viewing](Fixture::viewing) has pages for its tools:
+//!
+//! | Tool or page | What it gives the plugin |
+//! |---|---|
+//! | `list_errors` | a tool that brings a page |
+//! | `broken_view` | one whose page is not there |
+//! | `resolve` | a tool that only a page may call |
+//! | `inspect` | a tool that only the model may call |
+//! | `ui://errors` | a page that needs a site |
+//!
+//! `ask`, `again`, `sample`, `hush`, and `many` are callable without being listed: they exercise protocol
 //! responses and a hundred-tool listing without changing the server tools the
 //! user-facing help scenarios count.
 #![allow(dead_code)]
@@ -49,11 +59,11 @@ use rmcp::model::{
     GetPromptResponse, GetPromptResult, Implementation, InputRequest, InputRequests,
     InputRequiredResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
     ListToolsResult, PaginatedRequestParams, Prompt, PromptArgument, PromptMessage,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ResourceTemplate, Role, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ResourceTemplate, Role, ServerCapabilities, ServerConfig, SubscriptionFilter,
+    Tool, ToolAnnotations,
 };
-use rmcp::service::{RequestContext, RoleServer};
+use rmcp::service::{RequestContext, RoleServer, SubscriptionContext};
 use rmcp::{ErrorData, ServerHandler};
 use serde_json::{Map, Value, json};
 
@@ -65,6 +75,9 @@ pub(crate) const PIXEL: [u8; 67] = [
     0x02, 0x00, 0x01, 0x48, 0xaf, 0xa4, 0x71, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
     0x42, 0x60, 0x82,
 ];
+
+/// What ends the streams that were opened to hear of changes.
+const HUSH: u64 = u64::MAX;
 
 /// What `die` does: a process exits, an in-process server hangs up its end.
 pub(crate) type Die = Arc<dyn Fn() + Send + Sync>;
@@ -85,7 +98,16 @@ pub(crate) struct Fixture {
     tag_file: Option<PathBuf>,
     /// Whether it has prompts and resources besides its tools.
     offers: bool,
+    /// Whether some tools bring pages.
+    views: bool,
     die: Die,
+    /// Set off by a change, for the streams that were opened to hear of one.
+    changed: tokio::sync::watch::Sender<u64>,
+    /// How long it says that its tools hold, in milliseconds.
+    ttl_ms: Option<u64>,
+    instructions: Option<String>,
+    /// The one protocol version that it speaks, when that is not every one.
+    speaks: Option<ProtocolVersion>,
 }
 
 impl Fixture {
@@ -104,8 +126,51 @@ impl Fixture {
             tags: Tags::default(),
             tag_file: None,
             offers: false,
+            views: false,
             die,
+            changed: tokio::sync::watch::Sender::new(0),
+            ttl_ms: None,
+            instructions: None,
+            speaks: None,
         }
+    }
+
+    /// A fixture that tells of no change to its tools, and says how long they hold.
+    pub(crate) fn holding(mut self, ttl_ms: Option<u64>) -> Self {
+        self.ttl_ms = ttl_ms;
+        self
+    }
+
+    /// A fixture that is as old as `version`, and knows no other.
+    pub(crate) fn speaking(mut self, version: ProtocolVersion) -> Self {
+        self.speaks = Some(version);
+        self
+    }
+
+    /// A fixture that says how to use it.
+    pub(crate) fn instructing(mut self, instructions: Option<String>) -> Self {
+        self.instructions = instructions;
+        self
+    }
+
+    /// Say that the lists changed: to an older client unasked, and to one of 2026-07-28 only on
+    /// the streams that it opened.
+    async fn announce(&self, context: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let failed = |error: String| ErrorData::internal_error(error, None);
+        if context
+            .protocol_version()
+            .is_none_or(|it| it.has_initialize())
+        {
+            if self.offers {
+                let told = context.peer.notify_prompt_list_changed().await;
+                told.map_err(|error| failed(error.to_string()))?;
+            }
+            let told = context.peer.notify_tool_list_changed().await;
+            return told.map_err(|error| failed(error.to_string()));
+        }
+        self.changed
+            .send_modify(|count| *count = count.wrapping_add(1));
+        Ok(())
     }
 
     /// A fixture that does not answer `tools/list` while `stall` is set.
@@ -130,6 +195,12 @@ impl Fixture {
     /// A fixture that has prompts and resources when `offers` says so.
     pub(crate) fn offering(mut self, offers: bool) -> Self {
         self.offers = offers;
+        self
+    }
+
+    /// A fixture with tools that bring pages, when `views` says so.
+    pub(crate) fn viewing(mut self, views: bool) -> Self {
+        self.views = views;
         self
     }
 
@@ -216,6 +287,19 @@ impl Fixture {
                 }),
             ),
         ];
+        if self.views {
+            for (name, ui) in [
+                ("list_errors", json!({ "resourceUri": "ui://errors" })),
+                ("broken_view", json!({ "resourceUri": "ui://gone" })),
+                ("resolve", json!({ "visibility": ["app"] })),
+                ("inspect", json!({ "visibility": ["model"] })),
+            ] {
+                let mut tool = tool(name, "A tool of a page.", no_arguments());
+                let meta = serde_json::from_value(json!({ "ui": ui }));
+                tool.meta = Some(meta.expect("an object"));
+                tools.push(tool);
+            }
+        }
         if self.grown.load(Ordering::SeqCst) {
             tools.push(tool(
                 "grown",
@@ -258,6 +342,17 @@ fn tool(
     Tool::new(name, description, Arc::new(schema))
 }
 
+/// A question for the owner, as a prompt and a resource ask it.
+fn who() -> InputRequiredResult {
+    let params = ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: "Who asks?".to_owned(),
+        requested_schema: serde_json::from_value(no_arguments()).expect("a form"),
+    };
+    let request = InputRequest::Elicitation(ElicitRequest::new(params));
+    InputRequiredResult::from_input_requests([("who".to_owned(), request)].into())
+}
+
 fn no_arguments() -> Value {
     json!({ "type": "object", "properties": {} })
 }
@@ -284,9 +379,13 @@ impl ServerHandler for Fixture {
             .enable_tools()
             .enable_tool_list_changed()
             .build();
+        if self.ttl_ms.is_some() {
+            capabilities.tools = Some(Default::default());
+        }
         if self.offers {
             let offers = ServerCapabilities::builder()
                 .enable_prompts()
+                .enable_prompts_list_changed()
                 .enable_resources()
                 .enable_completions()
                 .build();
@@ -294,8 +393,45 @@ impl ServerHandler for Fixture {
             capabilities.resources = offers.resources;
             capabilities.completions = offers.completions;
         }
-        ServerConfig::new(capabilities)
-            .with_server_info(Implementation::new("mcp-fixture", "0.0.0"))
+        let mut config = ServerConfig::new(capabilities)
+            .with_server_info(Implementation::new("mcp-fixture", "0.0.0"));
+        config.instructions = self.instructions.clone();
+        if let Some(version) = &self.speaks {
+            config.protocol_version = version.clone();
+        }
+        config
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        match &self.speaks {
+            Some(version) => Cow::Owned(vec![version.clone()]),
+            None => Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS),
+        }
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(requested.supported_by(&self.get_info().capabilities))
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        let mut changed = self.changed.subscribe();
+        loop {
+            tokio::select! {
+                () = context.cancelled() => return Ok(()),
+                told = changed.changed() => if told.is_err() { return Ok(()) },
+            }
+            if *changed.borrow() == HUSH {
+                return Ok(());
+            }
+            let sink = context.sink();
+            let _ = sink.notify_tool_list_changed().await;
+            if self.offers {
+                let _ = sink.notify_prompt_list_changed().await;
+            }
+        }
     }
 
     async fn list_tools(
@@ -306,7 +442,9 @@ impl ServerHandler for Fixture {
         if self.stall.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
-        Ok(ListToolsResult::with_all_items(self.tools()))
+        let mut listed = ListToolsResult::with_all_items(self.tools());
+        listed.ttl_ms = self.ttl_ms;
+        Ok(listed)
     }
 
     async fn list_prompts(
@@ -345,6 +483,10 @@ impl ServerHandler for Fixture {
                 format!("Review pull request {number}. Look at {focus} most closely.")
             }
             "greet me" => "Say hello to me.".to_owned(),
+            "ask me" => match request.input_responses {
+                Some(answers) => answers["who"].to_string(),
+                None => return Ok(who().into()),
+            },
             other => {
                 let problem = format!("unknown prompt `{other}`");
                 return Err(ErrorData::invalid_params(problem, None));
@@ -381,6 +523,15 @@ impl ServerHandler for Fixture {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let uri = request.uri;
+        if uri == "guide://ask-me" {
+            return Ok(match request.input_responses {
+                Some(answers) => {
+                    let contents = ResourceContents::text(answers["who"].to_string(), &uri);
+                    ReadResourceResult::new(vec![contents]).into()
+                }
+                None => who().into(),
+            });
+        }
         let contents = match uri.as_str() {
             "guide://money" => ResourceContents::text("# Money\n\nRound once, on the total.", &uri),
             "guide://logo" => {
@@ -388,6 +539,16 @@ impl ServerHandler for Fixture {
                 let data = base64::engine::general_purpose::STANDARD.encode(PIXEL);
                 ResourceContents::blob(data, &uri).with_mime_type("image/png")
             }
+            "ui://errors" if self.views => serde_json::from_value(json!({
+                "uri": uri,
+                "mimeType": "text/html;profile=mcp-app",
+                "text": "<p>Errors, and hunter2",
+                "_meta": { "ui": {
+                    "prefersBorder": true,
+                    "csp": { "connectDomains": ["https://errors.example"] },
+                } },
+            }))
+            .expect("a resource"),
             _ => match uri.strip_prefix("api://") {
                 Some(name) => ResourceContents::text(format!("The page of {name}."), &uri),
                 None => {
@@ -426,6 +587,12 @@ impl ServerHandler for Fixture {
                 let sum = integer_argument(&arguments, "a")? + integer_argument(&arguments, "b")?;
                 Ok(text_result(sum.to_string()))
             }
+            "list_errors" | "broken_view" | "resolve" | "inspect" if self.views => {
+                let said = Value::Object(arguments);
+                let mut result = CallToolResult::success(vec![ContentBlock::text("3 errors")]);
+                result.structured_content = Some(json!({ "said": said, "by": "hunter2" }));
+                Ok(result.into())
+            }
             "fail" => Ok(CallToolResult::error(vec![ContentBlock::text(
                 "the fixture failed on purpose",
             )])
@@ -447,6 +614,9 @@ impl ServerHandler for Fixture {
                 ))
             }
             "ask" => {
+                if let Some(answers) = &request.input_responses {
+                    return Ok(text_result(answers["roots"].to_string()));
+                }
                 let requests: InputRequests = [(
                     "roots".to_owned(),
                     InputRequest::ListRoots(Default::default()),
@@ -456,6 +626,27 @@ impl ServerHandler for Fixture {
                     InputRequiredResult::from_input_requests(requests),
                 ))
             }
+            // Nothing is asked of the client but to come again, twice.
+            "again" => match request.request_state.as_deref() {
+                Some("2") => Ok(text_result("the third time")),
+                state => {
+                    let next = if state.is_none() { "1" } else { "2" };
+                    Ok(InputRequiredResult::new(None, Some(next.to_owned())).into())
+                }
+            },
+            "hush" => {
+                self.changed.send_replace(HUSH);
+                Ok(text_result("hushed"))
+            }
+            "sample" => {
+                let request = json!({
+                    "method": "sampling/createMessage",
+                    "params": { "messages": [], "maxTokens": 1 }
+                });
+                let request: InputRequest = serde_json::from_value(request).expect("a request");
+                let requests: InputRequests = [("sample".to_owned(), request)].into();
+                Ok(InputRequiredResult::from_input_requests(requests).into())
+            }
             "slow" => {
                 let ms = integer_argument(&arguments, "ms")?;
                 tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())).await;
@@ -463,20 +654,7 @@ impl ServerHandler for Fixture {
             }
             "grow" => {
                 self.grown.store(true, Ordering::SeqCst);
-                if self.offers {
-                    let told = context.peer.notify_prompt_list_changed().await;
-                    told.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-                }
-                context
-                    .peer
-                    .notify_tool_list_changed()
-                    .await
-                    .map_err(|error| {
-                        ErrorData::internal_error(
-                            format!("could not announce the new tool: {error}"),
-                            None,
-                        )
-                    })?;
+                self.announce(&context).await?;
                 Ok(text_result("grown"))
             }
             "grown" if self.grown.load(Ordering::SeqCst) => {
@@ -484,16 +662,7 @@ impl ServerHandler for Fixture {
             }
             "many" => {
                 self.many.store(true, Ordering::SeqCst);
-                context
-                    .peer
-                    .notify_tool_list_changed()
-                    .await
-                    .map_err(|error| {
-                        ErrorData::internal_error(
-                            format!("could not announce the bulk tools: {error}"),
-                            None,
-                        )
-                    })?;
+                self.announce(&context).await?;
                 Ok(text_result("many"))
             }
             name if name.starts_with("bulk-") => Ok(text_result(name.to_owned())),

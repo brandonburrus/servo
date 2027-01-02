@@ -4,6 +4,7 @@
 //! it through [`ServiceHandle`](crate::ServiceHandle). It reads, and only the repository of the project. Where
 //! Servo's own sign-in can change that repository, the reader has a [`GitHubWriter`] too.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -59,6 +60,20 @@ impl GitHubRepository {
     #[must_use]
     pub fn pull_url(&self, number: u64) -> String {
         format!("{}/pull/{number}", self.url())
+    }
+
+    /// The numbers of its pull requests whose address is in `text`.
+    #[must_use]
+    pub fn pulls_in(&self, text: &str) -> BTreeSet<u64> {
+        // All but the number.
+        let address = self.pull_url(0).to_lowercase();
+        let address = address.trim_end_matches('0');
+        let text = text.to_lowercase();
+        let numbers = text.split(address).skip(1).filter_map(|after| {
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            after[..digits].parse().ok()
+        });
+        numbers.collect()
     }
 }
 
@@ -142,7 +157,8 @@ pub trait GitHubReader: Send + Sync + 'static {
     async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
 
     /// The branches that `session` or an agent of it left a commit or a push on, or opened a
-    /// pull request for, the last one last. Also those of a worktree that a command only named.
+    /// pull request for, whatever it used for that, the last one last. Also those of a worktree
+    /// that a command only named.
     fn worked_on(&self, session: &dyn SessionRef) -> Vec<String> {
         let _ = session;
         Vec::new()

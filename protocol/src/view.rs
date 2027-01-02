@@ -11,13 +11,14 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 pub use crate::NamedFile;
+use crate::connection::McpViewFacts;
 use crate::warning::Warning;
 use crate::{
-    AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, CommandFacts, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest,
-    HookPoint, MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
-    QuestionOutcome, QuestionPage, QuestionStep, QueueId, QueuedInput, SessionId, StoppedBy,
-    TurnId, TurnReason, UnsentInput,
+    AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, AskingView,
+    BlobRef, CallId, CommandFacts, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId,
+    GrantRequest, HookPoint, MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId,
+    QuestionLook, QuestionOutcome, QuestionPage, QuestionStep, QueueId, QueuedInput, SessionId,
+    StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::{MemoryCounts, MemoryTouch, PlanFacts, PlanNote};
 
@@ -716,6 +717,9 @@ pub struct PermissionBlock {
     pub agent: Option<AskingAgent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<AskingShell>,
+    /// The view of an MCP server that asks, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<AskingView>,
     /// Absent while it waits, and when it was dropped with its turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<PermissionDecision>,
@@ -738,6 +742,7 @@ impl PermissionBlock {
             rerun: false,
             agent: None,
             shell: None,
+            view: None,
             answer: None,
             by: None,
             reason: None,
@@ -831,6 +836,46 @@ pub struct NoteBlock {
     /// The canvas that was shown, when the line says that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas: Option<CanvasNote>,
+    /// The view of an MCP server that came with a call, when the line stands for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_view: Option<McpViewFacts>,
+    /// The pull request that was opened, when the line says that and auto-merge could look
+    /// after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullNote>,
+}
+
+/// Which pull request of the session a [`NoteBlock`] offers to auto-merge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PullNote {
+    pub number: u64,
+}
+
+impl PullNote {
+    /// What the plugin that looks after pull requests records when it offers one.
+    pub const PLUGIN: &str = "auto_merge";
+    pub const KIND: &str = "auto_merge.offered";
+
+    #[must_use]
+    pub const fn new(number: u64) -> Self {
+        Self { number }
+    }
+
+    /// Read it from a `plugin.event`, and `None` from any other.
+    #[must_use]
+    pub fn read(plugin: &str, kind: &str, data: &serde_json::Value) -> Option<Self> {
+        let is_one = plugin == Self::PLUGIN && kind == Self::KIND;
+        is_one.then(|| Self::deserialize(data).ok())?
+    }
+
+    /// The line for a surface where commands are typed.
+    #[must_use]
+    pub fn text(self) -> String {
+        let Self { number } = self;
+        format!("Opened #{number}. To have Servo take it to the merge, run /auto-merge {number}")
+    }
 }
 
 /// Which canvas a [`NoteBlock`] is about, and how often its page had been replaced then.
@@ -865,6 +910,36 @@ impl CanvasNote {
     }
 }
 
+/// What the plugin that connects MCP servers records about their views.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum McpViewNews {
+    /// A tool was called, and this is what it shows.
+    Shown(McpViewFacts),
+    /// The view had a tool called that can change something.
+    Called {
+        title: String,
+        server: String,
+        tool: String,
+        /// Why it came to nothing, when it did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+}
+
+impl McpViewNews {
+    pub const PLUGIN: &str = "mcp";
+    pub const KIND: &str = "view";
+
+    /// Read it from a `plugin.event`, and `None` from any other.
+    #[must_use]
+    pub fn read(plugin: &str, kind: &str, data: &serde_json::Value) -> Option<Self> {
+        let is_one = plugin == Self::PLUGIN && kind == Self::KIND;
+        is_one.then(|| Self::deserialize(data).ok())?
+    }
+}
+
 impl NoteBlock {
     #[must_use]
     pub fn new(about: NoteAbout) -> Self {
@@ -875,6 +950,8 @@ impl NoteBlock {
             plan: None,
             woken_by: None,
             canvas: None,
+            mcp_view: None,
+            pull: None,
         }
     }
 
@@ -888,6 +965,8 @@ impl NoteBlock {
         with_plan => plan: Option<PlanNote>,
         with_woken_by => woken_by: Option<String>,
         with_canvas => canvas: Option<CanvasNote>,
+        with_mcp_view => mcp_view: Option<McpViewFacts>,
+        with_pull => pull: Option<PullNote>,
     );
 }
 

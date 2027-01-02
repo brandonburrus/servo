@@ -34,6 +34,7 @@ mod reading;
 mod reflection;
 mod settings;
 mod signing;
+mod skills;
 #[cfg(not(feature = "voice"))]
 #[path = "rpc/voiceless.rs"]
 mod voicing;
@@ -54,7 +55,7 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
-use servo_agent_core::host::Teller;
+use servo_agent_core::host::{BrowserLender, Teller};
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_plugin_sdk::framing::read_params;
 use servo_agent_plugin_sdk::protocol::connection::{
@@ -64,27 +65,28 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
     CancelGitHubSignIn, CancelMcpSignIn, CancelVoice, ChangeMemory, ChangePackage, ChangePull,
     CheckMcpServer, CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateAutomation,
-    CreateWorkspace, DecideSuggestion, DeleteAgent, DeleteSession, ExportSession, FindFiles,
-    FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForgetBrowserSite, ForkSession,
-    Hello, IN_SESSION, InSession, InstallVoice, KeepBrowserTabs, KeepSession, ListAgents,
-    ListAutomations, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers,
-    ListMemories, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders,
-    ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings, ListWidgets,
-    ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject, MoveToWorktree,
-    OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions,
-    ReadAgent, ReadAppSettings, ReadAttention, ReadAutomation, ReadAutomationNews,
-    ReadAutomationOf, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
-    ReadDeletion, ReadEvents, ReadFace, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
-    ReadPull, ReadRecords, ReadReflection, ReadSession, ReadSessionBlob, ReadSessionChanges,
-    ReadSessionFile, ReadStorage, ReadSuggestion, ReadUncommitted, ReadUncommittedFile, ReadUsage,
-    ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider,
-    RemoveVoice, RemoveWidget, RenameSession, RerunCheck, ReviewSuggestion, RunAutomation,
-    RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetProviderKey,
-    SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
-    SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload,
-    TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder, TurnOffAutomation,
-    TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent, WriteFile,
+    CreateWorkspace, DecideSuggestion, DeleteAgent, DeleteSession, DeleteSkill, ExportSession,
+    FindFiles, FindNamed, FindPackage, FindPackageUpdate, FindRecords, FindReferences,
+    ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, InstallVoice, KeepBrowserTabs,
+    KeepSession, LendBrowser, ListAgents, ListAutomations, ListBranches, ListChoices, ListFiles,
+    ListFolders, ListMcpServers, ListMemories, ListModels, ListOpenPulls, ListPackages,
+    ListPrompts, ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions,
+    ListSettings, ListSkills, ListThemes, ListWidgets, ListWorkflows, ListWorkspaces,
+    LookAtAutomation, LookAtWidget, MakeProject, MoveToWorktree, OpenFolder, OpenRecords,
+    OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions, ReadAgent, ReadAppSettings,
+    ReadAttention, ReadAutomation, ReadAutomationNews, ReadAutomationOf, ReadBrowserProjects,
+    ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog, ReadDeletion, ReadEvents, ReadFace,
+    ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadReflection,
+    ReadSession, ReadSessionBlob, ReadSessionChanges, ReadSessionFile, ReadSkill, ReadStorage,
+    ReadSuggestion, ReadUncommitted, ReadUncommittedFile, ReadUsage, ReadVoice, ReadWorkflow,
+    RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget,
+    RenameSession, RerunCheck, ReviewSuggestion, RunAutomation, RunDoctor, SaveMcpServer,
+    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWidget,
+    SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull,
+    StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork, TellOwner,
+    TestAutomation, TestProvider, TrustFolder, TurnOffAutomation, TurnOnAutomation, TurnOnWidget,
+    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
+    WriteSkill,
 };
 use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -247,6 +249,7 @@ struct App {
     searching: Searching,
     /// Kept while the app tells the owner what the sessions want.
     teller: Mutex<Option<Teller>>,
+    lender: Mutex<Option<BrowserLender>>,
     browsing: Browsing,
     widgets: servo_agent_plugin_widgets::Library,
     #[cfg(feature = "voice")]
@@ -313,6 +316,7 @@ impl App {
             inspecting: Inspecting::default(),
             searching: Searching::default(),
             teller: Mutex::default(),
+            lender: Mutex::default(),
             browsing: Browsing::default(),
             widgets: servo_agent_plugin_widgets::Library::new(Arc::new(
                 crate::widgets::Host::default(),
@@ -338,6 +342,11 @@ impl App {
         input: impl AsyncRead + Unpin,
         output: impl AsyncWrite + Unpin,
     ) -> Result<(), Fail> {
+        if crate::update::is_of_the_app() {
+            // An update of the package puts another program in its place, while this one goes on.
+            let hosts = Arc::clone(&self.hosts);
+            tokio::spawn(async move { hosts.keep_program().await });
+        }
         let mut writing = std::pin::pin!(self.out.write_to(output));
         let read = tokio::select! {
             read = self.read(Reader::new(input, MESSAGE_MOST)) => Some(read),
@@ -372,6 +381,10 @@ impl App {
         #[cfg(feature = "voice")]
         self.voicing.end_all();
         self.teller
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.lender
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
@@ -543,6 +556,7 @@ impl App {
                 SignOutOfGitHub => signing::sign_out,
                 ListBranches => branching::list,
                 SwitchBranch => branching::switch,
+                FindNamed => branching::named,
                 ReadUncommitted => branching::changes,
                 ReadUncommittedFile => branching::file_changes,
                 ListFolders => workspaces::folders,
@@ -579,6 +593,7 @@ impl App {
                 ReadBrowserTabs => browsing::tabs::read,
                 KeepBrowserTabs => browsing::tabs::keep,
                 TakeDownload => browsing::downloads::take,
+                LendBrowser => browsing::lend,
                 ReadBrowserProjects => browsing::profiles::read,
                 ForgetBrowserSite => browsing::profiles::forget,
                 ClearBrowser => browsing::profiles::clear,
@@ -586,6 +601,11 @@ impl App {
                 ReadAgent => agents::read,
                 WriteAgent => agents::write,
                 DeleteAgent => agents::delete,
+                ListSkills => skills::list,
+                ReadSkill => skills::read,
+                WriteSkill => skills::write,
+                DeleteSkill => skills::delete,
+                ListThemes => settings::themes,
                 ListPackages => packing::list,
                 FindPackage => packing::find,
                 FindPackageUpdate => packing::find_update,

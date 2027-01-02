@@ -8,6 +8,12 @@ export default defineConfig({
   plugins: [
     react(),
     {
+      // Each of its letters comes in three forms, and WebKit needs only the first.
+      name: "formula-letters",
+      enforce: "pre",
+      transform: (code, id) => (/katex[\\/]dist[\\/]katex(?:\.min)?\.css/.test(id) ? { code: code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\([^)]*\)/g, ""), map: null } : null),
+    },
+    {
       // highlight.js as its makers bundle it: a plain script, so it exports nothing.
       name: "highlighter",
       transform: (code, id) =>
@@ -22,5 +28,5 @@ export default defineConfig({
   },
   server: { port: 5199, strictPort: true },
   build: { target: "safari26", assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },
-  test: { include: ["test/*.test.ts"], globalSetup: "test/program.ts" },
+  test: { include: ["test/*.test.ts"], globalSetup: "test/program.ts", setupFiles: "test/mac.ts" },
 } as never);

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-again"
+description = "Enables the start_again command without any pre-configured scope."
+commands.allow = ["start_again"]
+
+[[permission]]
+identifier = "deny-start-again"
+description = "Denies the start_again command without any pre-configured scope."
+commands.deny = ["start_again"]

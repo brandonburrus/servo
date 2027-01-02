@@ -262,6 +262,8 @@ pub enum NarrowCheck {
     /// A setting only the owner may make. A project that sets it, to whatever
     /// value, is refused.
     UserOnly,
+    /// A map from names to `"allow"` or `"deny"`. A project may deny, and do nothing else.
+    DenyOnly,
     /// A setting only a project may make, because it is about that project. A user layer
     /// that sets it, to whatever value, is refused.
     ProjectOnly,
@@ -321,6 +323,16 @@ impl NarrowRule {
         Self {
             key: Cow::Borrowed(key),
             check: NarrowCheck::UserOnly,
+            default: None,
+        }
+    }
+
+    /// A map from names to `"allow"` or `"deny"`, in which a project may only deny.
+    #[must_use]
+    pub const fn deny_only(key: &'static str) -> Self {
+        Self {
+            key: Cow::Borrowed(key),
+            check: NarrowCheck::DenyOnly,
             default: None,
         }
     }

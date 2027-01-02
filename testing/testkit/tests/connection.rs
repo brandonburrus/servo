@@ -283,7 +283,9 @@ impl SessionOps for Hosted {
     async fn context(&self) -> Result<ContextInfo> {
         Ok(ContextInfo::default()
             .with_entries(vec![
-                ContextEntry::new("msg_1", "assistant", 45).with_output_bytes(40),
+                ContextEntry::new("msg_1", "assistant", 45)
+                    .with_output_bytes(60)
+                    .with_mcp_bytes(20),
             ])
             .with_last_input_tokens(Some(1234))
             .with_limit(Some(200_000)))
@@ -1683,9 +1685,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 9, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 10, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 9, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 10, "{welcome}");
     }
 }
 
@@ -1983,7 +1985,7 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(1, "send", serde_json::json!({"text": "go"})).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     raw.greet().await;
-    let again = serde_json::json!({"protocol": 9, "version": "x", "client": "script"});
+    let again = serde_json::json!({"protocol": 10, "version": "x", "client": "script"});
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
@@ -2078,7 +2080,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 9")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 10")),
         "{refused:?}"
     );
     client

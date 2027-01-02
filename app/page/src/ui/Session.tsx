@@ -1,10 +1,12 @@
 import { Bar, Coming } from "./Coming";
+import { McpDock, McpLink, SitesCard } from "./McpView";
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
+import { withHint } from "../model/keys";
 import type { Desk } from "../model/desk";
 import { type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
@@ -26,10 +28,12 @@ import { AskCard, LaterCard, NeedCard } from "./Cards";
 import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
+import { DictationDialog, Microphone, useDictation } from "./Dictate";
 import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
-import { PullCard, PullsNear } from "./PullLinks";
+import { LinkCard } from "./LinkCard";
+import { PullsNear } from "./PullLinks";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -39,7 +43,7 @@ import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
-import { type Reader, reader } from "./reader";
+import { VIEW_OPENS, type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, type Whole, wholes } from "./Rows";
 import { Told } from "./Told";
@@ -49,6 +53,7 @@ import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
 import { tipOf } from "../model/tips";
 import { heightOf } from "../model/widgets";
+import { isCommand, keyed } from "../model/system";
 
 const NONE: never[] = [];
 const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
@@ -84,7 +89,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
 
   const widgets = useStore(at.widgets);
   const hasWidgets = !at.inside && !at.isBlank;
-  const isQuiet = !!(need || ask);
+  // What a view asks for comes after what the session does.
+  const hasSites = !!useStore(home.mcpViews).asks && !need && !ask;
+  const isQuiet = !!(need || ask || hasSites);
   const line = <AttentionLine at={home} place={place} hasSide={hasSide} offers={offers} isHidden={isQuiet || !!place.inspector} />;
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
@@ -122,12 +129,13 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
+            : hasSites ? <SitesCard views={home.mcpViews} />
             : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : null}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
-          {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
+          {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} settings={at.noticeSettings} />}
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
@@ -143,8 +151,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
               </h2>
             </div>
           )}
+          {!at.inside && !at.isBlank && <McpDock at={at} isAsking={isQuiet} />}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} isCovered={isRead || !!place.inspector} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} isReading={!offers && !hasAsked} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
@@ -154,11 +163,13 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
       <Sheets at={home} />
+      <McpLink at={home} />
+      <DictationDialog dictation={desk.dictation} host={desk.host} />
     </>
   );
 }
 
-const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => {
+const Notice = ({ problem, act, press, settings }: { problem: Problem; act: string; press: () => void; settings?: (() => void) | null }) => {
   const isDone = problem.code === "done";
   const isError = !isDone && problem.code !== "warning";
   return (
@@ -167,6 +178,7 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
       : <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color={isError ? "var(--bad)" : "var(--need)"} /></span>}
       {isDone ? <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem.message)}{problem.hint && <span style={{ display: "block", color: "var(--dim)" }}>{spelled(problem.hint)}</span>}</span>
       : <Told isError={isError} text={problem.message} hint={problem.hint} />}
+      {settings && <button type="button" className="tx tink" onClick={settings}>Open System Settings</button>}
       <button type="button" className="tx" onClick={press}>{act}</button>
     </div>
   );
@@ -210,7 +222,7 @@ function SaidLine({ at }: { at: Conversation }) {
 const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: `var(${{ Now: "--steer", Next: "--queue" }[what] ?? "--need"})`, fontWeight: 600 }}>{what}</span>
-    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} /></span>}
+    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} isLine /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
@@ -277,14 +289,16 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const near = useMemo(() => ({ at, desk }), [at, desk]);
   return (
     <PullsNear.Provider value={near}>
-      <PullCard me={at.me} />
+      <LinkCard />
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
           style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
-            if (button) read.current?.keep(button);
+            // Code opens above its button, and then its first lines are what stays.
+            const held = button?.matches(".cbm[aria-expanded=false]") ? button.parentElement : button;
+            if (held) read.current?.keep(held, button?.matches(".mvf") ? VIEW_OPENS : undefined);
           }}
         >
           {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}
@@ -372,8 +386,8 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, desk, place, offers, isAsking, hasPlan }: {
-  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean;
+function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean; isCovered: boolean;
 }) {
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
@@ -382,6 +396,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
+  const dictation = useStore(desk.dictation);
+  const { press: dictate, isSaying } = useDictation(at, dictation, field, isCovered);
   const home = at.inside?.of ?? at;
   const isBang = isShell(draft) && !at.inside;
   const answers = home.answering;
@@ -394,7 +410,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
@@ -418,10 +434,12 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
     at.toField = () => field.current?.focus();
+    at.dictates = dictate;
     const stop = desk.host.drops((files) => at.attach(files), setOver);
     return () => {
       at.putsNames = null;
       at.toField = null;
+      at.dictates = null;
       setOver(false);
       stop();
     };
@@ -443,10 +461,16 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     };
   }, []);
   useEffect(() => lamp.current?.kick(), [mode, isEmpty]);
+  // The owner is asked something else than what they were saying.
+  useEffect(() => {
+    if (isAsking) dictation.stop();
+  }, [isAsking]);
 
   const hour = new Date();
   const hint =
-    answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
+    dictation.phase === "settles" ? "Finishing the last words"
+    : dictation.isOn ? (dictation.isLoading ? "Loading the model, keep talking" : "Listening")
+    : answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
     : hasPlan ? "Ask about the plan"
     : at.isBlank && at.isChat ? Words.curious(pick)
@@ -454,6 +478,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
   const send = (way?: "steer" | "queue") => {
+    // The last words can be read first.
+    if (dictation.isOn) return dictation.stop();
     if (isEmpty) return;
     if (answers) {
       home.replyWith(answers, draft);
@@ -465,12 +491,12 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   const isHeld = useCommandKey();
   /** What the message does while a turn runs, which the button shows by its color. */
   const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
-  const help =
-    stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
+  const help = keyed(
+    stops ? withHint(at.inside ? "Stop this agent" : "Stop", "stop")
     : isBang ? "Run  ⏎"
     : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
-    : "Send after this turn  ⏎, or into it  ⌘⏎";
+    : "Send after this turn  ⏎, or into it  ⌘⏎");
   return (
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
@@ -494,6 +520,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
             named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {
+              if (!isSaying.current) dictation.stop();
               typedAt.current = performance.now();
               lamp.current?.kick();
               if (how === "pasted") finder.got(text);
@@ -503,6 +530,10 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
             press={(event) => {
               if (finder.press(event)) return true;
               if (event.key === "Escape") {
+                if (dictation.isOn) {
+                  dictation.cancel();
+                  return true;
+                }
                 if (at.notice) at.say(null);
                 else if (at.slash.said && !at.slash.said.isWorking) at.slash.hush();
                 else at.stop();
@@ -513,13 +544,14 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
               if (by && !answers && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
                 return field.current!.isOnEdge(by, at.isRecalled) && at.recalls(by);
               if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
-              send(event.metaKey ? otherWay(at.usualWay) : undefined);
+              send(isCommand(event) ? otherWay(at.usualWay) : undefined);
               return true;
             }}
           />
+          <Microphone dictation={dictation} press={dictate} isEmpty={!draft} />
           <button
             type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
-            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}
+            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(isCommand(event) ? otherWay(at.usualWay) : undefined))}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
           </button>
@@ -529,13 +561,13 @@ function Box({ at, desk, place, offers, isAsking, hasPlan }: {
   );
 }
 
-/** Whether Command is held. */
+/** Whether the key is held that shortcuts have. */
 function useCommandKey(): boolean {
   const [isHeld, setHeld] = useState(false);
   useEffect(() => {
     // The key can also go up while another app is in front.
     const look = (event: Event) => {
-      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && event.metaKey);
+      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && isCommand(event));
     };
     const all = ["keydown", "keyup", "blur"];
     for (const it of all) window.addEventListener(it, look, true);

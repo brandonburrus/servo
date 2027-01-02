@@ -2,6 +2,7 @@ import type { Blockquote, Nodes, Paragraph, PhrasingContent, Root } from "mdast"
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { formulas, formulasFromMarkdown, withoutUnended } from "./formula";
 import { nest } from "./html";
 
 /** Deeper than this, a reader could not follow it, and reading it would take too much stack. */
@@ -17,7 +18,7 @@ export function parse(markdown: string): Root {
     const text = { type: "text", value: markdown } as const;
     return { type: "root", children: [{ type: "paragraph", children: [text] }] };
   }
-  return nest(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }), decode);
+  return nest(fromMarkdown(markdown, { extensions: [gfm(), formulas], mdastExtensions: [gfmFromMarkdown(), formulasFromMarkdown] }), decode);
 }
 
 /**
@@ -61,11 +62,11 @@ export function nesting(markdown: string): number {
 }
 
 /**
- * `markdown` without what is still written at its end: a tag, which would show as text until it is whole, and an
- * address at GitHub, which would name another pull request with each digit.
+ * `markdown` without what is still written at its end: a tag or a formula, which would show as text until it is whole, and
+ * an address at GitHub, which would name another pull request with each digit.
  */
 export const settled = (markdown: string): string =>
-  markdown.replace(/https:\/\/github\.com\/[^\s()<>]*$/, "").replace(/<\/?(?:[a-z][a-z\d]*(?:\s+[a-z]+=(?:"[^"]*"?)?)*\s*)?$/i, "");
+  withoutUnended(markdown).replace(/https:\/\/github\.com\/[^\s()<>]*$/, "").replace(/<\/?(?:[a-z][a-z\d]*(?:\s+[a-z]+=(?:"[^"]*"?)?)*\s*)?$/i, "");
 
 /** Whether it is a line that is only bold, as models often write a title. */
 export function isTitle(it: Paragraph): boolean {

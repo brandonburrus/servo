@@ -727,6 +727,22 @@
       ],
       "type": "object"
     },
+    "AskingView": {
+      "description": "The view of an MCP server that asks for a line, and not the model. A page can press its own\nbuttons, so nobody has to have pressed one.",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "server"
+      ],
+      "type": "object"
+    },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
       "oneOf": [
@@ -2176,6 +2192,10 @@
           },
           "type": "array"
         },
+        "is_unused": {
+          "description": "Whether the project has no session, archived ones included, so that nobody needs it.",
+          "type": "boolean"
+        },
         "profile": {
           "description": "The profile of its pages, as `browser.proxy` names it.",
           "type": "string"
@@ -2961,6 +2981,24 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What one commit changed, compared with its first parent. A source offers it in no list.",
+          "properties": {
+            "id": {
+              "description": "Its hash, or as much of it as names no other.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "commit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
           ],
           "type": "object"
         },
@@ -4686,6 +4724,73 @@
       ],
       "type": "object"
     },
+    "DefinedSkill": {
+      "description": "What a `SKILL.md` says, but for its instructions.",
+      "properties": {
+        "argument_hint": {
+          "description": "What to type after `/<name>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "editable": {
+          "description": "Whether an app can change it. One in a folder of another tool it cannot.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "How many other files its folder has.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Its `SKILL.md`.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope"
+        },
+        "starts": {
+          "$ref": "#/$defs/SkillStarts"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DefinedSkills": {
+      "properties": {
+        "skills": {
+          "description": "By name. Of two with one name, only the one that is used.",
+          "items": {
+            "$ref": "#/$defs/DefinedSkill"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "The files that could not be read.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
+      ],
+      "type": "object"
+    },
     "DeleteAgent": {
       "description": "Delete a definition that an app can change.",
       "properties": {
@@ -4718,6 +4823,28 @@
       },
       "required": [
         "agreed"
+      ],
+      "type": "object"
+    },
+    "DeleteSkill": {
+      "description": "Delete the `SKILL.md` of a skill that an app can change, and its folder when nothing else is in it.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "hash"
       ],
       "type": "object"
     },
@@ -8178,6 +8305,17 @@
                 "string",
                 "null"
               ]
+            },
+            "view": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The view of an MCP server that asks, when one does."
             }
           },
           "required": [
@@ -9610,6 +9748,26 @@
       ],
       "type": "object"
     },
+    "FindNamed": {
+      "description": "Find out which of `names` are files, folders, commits, or branches of the project around\n`folder`, as a reply writes them. Nothing that they name is read or run.\n\n`folder` is one that [`ListBranches`](super::ListBranches) takes.",
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "names": {
+          "description": "At most 200, and none with the lines of a file after it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folder",
+        "names"
+      ],
+      "type": "object"
+    },
     "FindPackage": {
       "description": "Fetch what `source` names, for the owner to look at. Nothing of it runs.",
       "properties": {
@@ -10277,6 +10435,26 @@
       ],
       "type": "object"
     },
+    "FoundNamed": {
+      "description": "Those of the names that are something. The others are missing.",
+      "properties": {
+        "found": {
+          "items": {
+            "$ref": "#/$defs/Named"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The top of the project.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "found"
+      ],
+      "type": "object"
+    },
     "FoundRow": {
       "description": "A session in which something matches.",
       "properties": {
@@ -10870,6 +11048,29 @@
           "type": "object"
         },
         {
+          "description": "A page that the model made may load from this site, and send there what it holds.",
+          "properties": {
+            "page": {
+              "description": "The title of the page.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, which is reached with `https`.",
+              "type": "string"
+            },
+            "type": {
+              "const": "page_site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "site"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A page of this site may put this file into the folder of the session.",
           "properties": {
             "address": {
@@ -11397,6 +11598,18 @@
       ],
       "type": "object"
     },
+    "LendBrowser": {
+      "description": "Say whether this app has a browser for the sessions that it does not have open. While any app\ndoes, a session that had one before keeps its command, and\n[`wants_browser`](super::Now::wants_browser) when it needs to be opened for it.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "LineCounts": {
       "description": "How many lines a file gained and lost.",
       "properties": {
@@ -11720,6 +11933,23 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ListSkills": {
+      "description": "List the skills that a session would find in folders, without those of Agent Plugins.",
+      "properties": {
+        "cwd": {
+          "description": "The folder that the session would be in. Left out, only the owner's are listed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ListThemes": {
+      "description": "List the themes that change the colors of an app.",
       "type": "object"
     },
     "ListWidgets": {
@@ -12179,6 +12409,32 @@
       ],
       "type": "object"
     },
+    "McpViewFacts": {
+      "description": "A view that stands above the message field: the newest page of one tool.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "server": {
+          "description": "What the server is called.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool that it came with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "server",
+        "tool",
+        "title"
+      ],
+      "type": "object"
+    },
     "MemoryAuthor": {
       "description": "Who wrote a memory.",
       "oneOf": [
@@ -12556,6 +12812,119 @@
       "description": "Identifies a message in the transcript.",
       "type": "string"
     },
+    "Named": {
+      "description": "One name, and what it is.",
+      "properties": {
+        "name": {
+          "description": "As it was asked about.",
+          "type": "string"
+        },
+        "thing": {
+          "$ref": "#/$defs/NamedThing"
+        }
+      },
+      "required": [
+        "name",
+        "thing"
+      ],
+      "type": "object"
+    },
+    "NamedBranch": {
+      "description": "Where a branch stands.",
+      "properties": {
+        "at": {
+          "description": "When that was made, in RFC 3339.",
+          "type": "string"
+        },
+        "current": {
+          "description": "Whether the folder is on it.",
+          "type": "boolean"
+        },
+        "local": {
+          "description": "Whether there is one here.",
+          "type": "boolean"
+        },
+        "pushed": {
+          "description": "Whether `origin` had one when it was last asked.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "The first line of its last commit's message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "NamedChange": {
+      "description": "How much a commit changed.",
+      "properties": {
+        "added": {
+          "description": "How many lines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "How many files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "NamedCommit": {
+      "description": "What a commit is about.",
+      "properties": {
+        "at": {
+          "description": "When it was made, in RFC 3339.",
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NamedChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it changed, compared with its first parent. Missing when that is not known."
+        },
+        "id": {
+          "description": "Its whole hash.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The first line of its message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "author",
+        "at"
+      ],
+      "type": "object"
+    },
     "NamedFile": {
       "description": "Something that a message names and that was sent with it.",
       "properties": {
@@ -12605,6 +12974,70 @@
         "path"
       ],
       "type": "object"
+    },
+    "NamedThing": {
+      "description": "What a name is.",
+      "oneOf": [
+        {
+          "description": "A file of the project, by its path from the top of it on.",
+          "properties": {
+            "is": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "is": {
+              "const": "folder",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NamedCommit",
+          "properties": {
+            "is": {
+              "const": "commit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NamedBranch",
+          "properties": {
+            "is": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Need": {
       "description": "What has to be settled before a session can be opened.",
@@ -13060,6 +13493,17 @@
           ],
           "description": "The canvas that was shown, when the line says that."
         },
+        "mcp_view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpViewFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that came with a call, when the line stands for that."
+        },
         "models": {
           "description": "The models that the line names, as `provider/model`.",
           "items": {
@@ -13077,6 +13521,17 @@
             }
           ],
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pull request that was opened, when the line says that and auto-merge could look\nafter it."
         },
         "woken_by": {
           "description": "What had the session go on by itself, or what it was told of while it worked, when the\nline says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
@@ -13145,6 +13600,10 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "wants_browser": {
+          "description": "Whether a command of it waits for an app with a browser to open it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -15591,6 +16050,17 @@
             "string",
             "null"
           ]
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that asks, when one does."
         }
       },
       "required": [
@@ -17308,6 +17778,20 @@
       ],
       "type": "object"
     },
+    "PullNote": {
+      "description": "Which pull request of the session a [`NoteBlock`] offers to auto-merge.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "type": "object"
+    },
     "PullReview": {
       "properties": {
         "at": {
@@ -18203,6 +18687,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "without": {
+          "description": "Sessions that are about to be deleted, which count as gone in\n[`is_unused`](BrowserProject::is_unused).",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -18538,6 +19029,25 @@
       "required": [
         "id",
         "file"
+      ],
+      "type": "object"
+    },
+    "ReadSkill": {
+      "description": "Read one of the [`DefinedSkills`], to change it.",
+      "properties": {
+        "cwd": {
+          "description": "As it was listed with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -21066,6 +21576,61 @@
       ],
       "type": "object"
     },
+    "SkillStarts": {
+      "description": "Who can start a skill.",
+      "oneOf": [
+        {
+          "enum": [
+            "both",
+            "model",
+            "nobody"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "Only a person, with `/<name>`.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillText": {
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex",
+          "description": "Of the file as it was read, for [`WriteSkill`] and [`DeleteSkill`]."
+        },
+        "instructions": {
+          "description": "What the model reads, as Markdown.",
+          "type": "string"
+        },
+        "skill": {
+          "$ref": "#/$defs/DefinedSkill"
+        }
+      },
+      "required": [
+        "skill",
+        "instructions",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "SkillWritten": {
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Hex",
+          "description": "Of the file as it is now."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "hash"
+      ],
+      "type": "object"
+    },
     "Skipped": {
       "description": "A stored session that could not be read.",
       "properties": {
@@ -21965,7 +22530,15 @@
           "type": "string"
         },
         "id": {
-          "$ref": "#/$defs/SessionId"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose folder it goes to. Without one it is the owner's own, and goes to their\ndownloads."
         },
         "name": {
           "description": "What the site calls it.",
@@ -21973,7 +22546,6 @@
         }
       },
       "required": [
-        "id",
         "file",
         "name"
       ],
@@ -22106,6 +22678,83 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "ThemeColors": {
+      "description": "The colors that a theme has beside those of `dark` or `light`, each as `#rrggbb`.",
+      "properties": {
+        "app": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What only an app has.",
+          "type": "object"
+        },
+        "code": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "error": {
+          "description": "Why its file cannot be used. Then it has no colors.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "light": {
+          "description": "Whether it is for a light page.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "page": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Its file, unless it is built in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ThemeFiles": {
+      "properties": {
+        "folder": {
+          "description": "Where the owner's theme files are, whether or not the folder is there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "themes": {
+          "description": "The built-in ones with high contrast, then the owner's by name.",
+          "items": {
+            "$ref": "#/$defs/ThemeColors"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "themes"
       ],
       "type": "object"
     },
@@ -22961,6 +23610,10 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "loading": {
+          "description": "Whether the model still loads. What is said is kept, and its words come after that.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -22987,6 +23640,16 @@
         "bytes",
         "total"
       ],
+      "type": "object"
+    },
+    "VoiceReady": {
+      "description": "How a recording is made.",
+      "properties": {
+        "holds": {
+          "description": "Whether one lasts for as long as its key or button is held, as `voice.record` says.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "VoiceState": {
@@ -23047,6 +23710,7 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/VoiceReady",
           "description": "Another Servo on this machine listens, or did a moment ago.",
           "properties": {
             "state": {
@@ -23060,6 +23724,7 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/VoiceReady",
           "properties": {
             "state": {
               "const": "ready",
@@ -24118,6 +24783,58 @@
       ],
       "type": "object"
     },
+    "WriteSkill": {
+      "description": "Write the skill of this name in the owner's folder or a trusted project's. What the file\nsays beyond these fields stays as it is.",
+      "properties": {
+        "argument_hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "A folder of the project, for [`ConfigScope::Project`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of the file that this changes. Left out for a new one."
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope",
+          "default": "user"
+        },
+        "starts": {
+          "$ref": "#/$defs/SkillStarts",
+          "default": "both"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "instructions"
+      ],
+      "type": "object"
+    },
     "WrittenFile": {
       "description": "A file that was saved.",
       "properties": {
@@ -24302,6 +25019,15 @@
       "from": "app",
       "params": {
         "$ref": "#/$defs/KeepBrowserTabs"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "browser.lend": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LendBrowser"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
@@ -25240,6 +25966,42 @@
         "$ref": "#/$defs/RunningSessions"
       }
     },
+    "skills.delete": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/DeleteSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "skills.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListSkills"
+      },
+      "reply": {
+        "$ref": "#/$defs/DefinedSkills"
+      }
+    },
+    "skills.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/SkillText"
+      }
+    },
+    "skills.write": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/WriteSkill"
+      },
+      "reply": {
+        "$ref": "#/$defs/SkillWritten"
+      }
+    },
     "storage": {
       "from": "app",
       "params": {
@@ -25256,6 +26018,15 @@
       },
       "reply": {
         "$ref": "#/$defs/TrimReport"
+      }
+    },
+    "themes.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListThemes"
+      },
+      "reply": {
+        "$ref": "#/$defs/ThemeFiles"
       }
     },
     "usage": {
@@ -25463,6 +26234,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Workspaces"
+      }
+    },
+    "workspaces.named": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindNamed"
+      },
+      "reply": {
+        "$ref": "#/$defs/FoundNamed"
       }
     },
     "workspaces.pulls": {

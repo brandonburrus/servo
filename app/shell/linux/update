@@ -1,0 +1,94 @@
+#!/bin/bash -p
+# Install the newest release of the Servo app. The app starts this as root, through pkexec, after the
+# administrator's password. An owner can start it with sudo.
+#
+# It takes nothing from whoever starts it, no argument and no variable, since a program that runs as the owner
+# could otherwise become root with it. It finds the release, downloads it where only root can write, checks
+# it, and gives it to apt.
+
+set -euo pipefail
+
+for name in $(compgen -e); do unset "$name" 2>/dev/null || true; done
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+umask 077
+cd /
+
+PACKAGE=servo-agent-app
+REPOSITORY=https://github.com/brandonburrus/servo
+PROTOCOL=https
+MAX_SUMS=65536
+MAX_PACKAGE=$((200 * 1024 * 1024))
+
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+
+# Whether a download may come from this address, as `servo update` has it.
+allowed() {
+  case "$1" in
+    *[!A-Za-z0-9._~:/?\&=%+,\;@-]*) return 1 ;;
+    "$REPOSITORY"/*) return 0 ;;
+  esac
+  [[ "$1" =~ ^https://(github\.com|[A-Za-z0-9.-]+\.githubusercontent\.com)/ ]]
+}
+
+ask() {
+  curl --disable --silent --show-error --user-agent servo --proto "=$PROTOCOL" --connect-timeout 30 "$@" ||
+    fail "GitHub could not be asked. Behind a proxy, download the package from $REPOSITORY/releases"
+}
+
+# Download an address into a file that is no larger than a limit. Each redirect is looked at before it is followed.
+download() {
+  local address="$1" file="$2" limit="$3" answer code
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    allowed "$address" || fail "The release leads to another site than GitHub"
+    answer="$(ask --max-time 600 --max-filesize "$limit" --output "$file" --write-out '%{http_code} %{redirect_url}' "$address")"
+    code="${answer%% *}"
+    case "$code" in
+      200) return ;;
+      30?) address="${answer#* }" ;;
+      *) fail "GitHub answered $code" ;;
+    esac
+  done
+  fail "The release leads to one address after another"
+}
+
+[ $# = 0 ] || fail "This takes no argument. It installs the newest release"
+[ "$(id -u)" = 0 ] || fail "This needs the administrator: sudo /usr/lib/$PACKAGE/update"
+
+exec 9>/run/$PACKAGE-update.lock
+flock --nonblock 9 || fail "Servo is being updated already"
+
+leads_to="$(ask --max-time 60 --head --output /dev/null --write-out '%{redirect_url}' "$REPOSITORY/releases/latest")"
+version="${leads_to#"$REPOSITORY/releases/tag/v"}"
+[[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || fail "GitHub did not name the newest release"
+
+there="$(dpkg-query --show --showformat '${Version}' "$PACKAGE")"
+if ! dpkg --compare-versions "$version" gt "$there"; then
+  echo "Servo $there is the newest version"
+  exit 0
+fi
+
+folder="$(mktemp --directory "/var/cache/$PACKAGE.XXXXXXXXXX")"
+trap 'rm -rf -- "$folder"' EXIT
+architecture="$(dpkg --print-architecture)"
+file="${PACKAGE}_${version}_$architecture.deb"
+
+download "$REPOSITORY/releases/download/v$version/SHA256SUMS" "$folder/SHA256SUMS" "$MAX_SUMS"
+sum="$(awk -v name="$file" '$2 == name { print $1 }' "$folder/SHA256SUMS")"
+[[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "Servo $version has no package for this computer"
+download "$REPOSITORY/releases/download/v$version/$file" "$folder/$file" "$MAX_PACKAGE"
+echo "$sum  $folder/$file" | sha256sum --check --status ||
+  fail "$file does not match the release's checksum. Nothing was changed"
+
+# The name of a file says nothing about what is in it.
+is="$(dpkg-deb --show --showformat '${Package} ${Version} ${Architecture}' "$folder/$file")"
+[ "$is" = "$PACKAGE $version $architecture" ] || fail "The release holds another package, $is. Nothing was changed"
+
+# What the owner changed in the AppArmor rule stays. Another program may hold the lock of dpkg for a moment.
+apt-get install --yes --quiet --no-install-recommends --no-remove \
+  --option DPkg::Lock::Timeout=60 \
+  --option Dpkg::Options::=--force-confdef --option Dpkg::Options::=--force-confold \
+  "$folder/$file" || fail "apt did not install Servo $version"
+echo "Servo was updated to $version"

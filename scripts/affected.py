@@ -103,6 +103,10 @@ APP_PATHS = (
     ".github/workflows/ci.yml",
     "Taskfile.yml",
     "plugins/checkpoints/",
+    # The Linux app's package, and what the app asks the `servo` in it.
+    "scripts/linux-package.py",
+    "cli/src/mac_app.rs",
+    "cli/src/update",
     # A test of the app holds the policy of its frame for canvases against the one here.
     "plugins/web/src/server.rs",
 )

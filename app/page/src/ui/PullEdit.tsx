@@ -14,6 +14,7 @@ import { Icon, Ui } from "./icons";
 import { Grow } from "./Parts";
 import { Face, PullIcon, Said, Stands, nameOf } from "./PullParts";
 import { Segments } from "./Segments";
+import { isCommand, keyed } from "../model/system";
 
 /** What the owner changes about a pull request, and how one is made. */
 
@@ -201,7 +202,7 @@ export function Description({ all, pull, head }: { all: Pulls; pull: Servo.Pull;
         <textarea
           ref={own} className="well pdt" aria-label="Description" value={draft} spellCheck onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && event.metaKey) save();
+            if (event.key === "Enter" && isCommand(event)) save();
             else if (event.key === "Escape") { event.stopPropagation(); if (draft === was) setDraft(null); }
           }}
         />
@@ -211,7 +212,7 @@ export function Description({ all, pull, head }: { all: Pulls; pull: Servo.Pull;
         <div className="pdf">
           <span className="sm2" style={{ flex: 1 }}>Markdown works here</span>
           <button type="button" className="ch sml" onClick={() => setDraft(null)}>Cancel</button>
-          <button type="button" className="ch go" disabled={saving.isBusy || draft === was} title="Save  ⌘↩" onClick={save}>{saving.isBusy ? "Saving" : "Save"}</button>
+          <button type="button" className="ch go" disabled={saving.isBusy || draft === was} title={keyed("Save  ⌘↩")} onClick={save}>{saving.isBusy ? "Saving" : "Save"}</button>
         </div>
       )}
     </article>
@@ -317,7 +318,7 @@ function Merge({ at, number, isDraft, says }: { at: Conversation; number: number
 }
 
 /** What the owner says yes to before Auto-Merge goes on. */
-function Agree({ at, number }: { at: Conversation; number: number }) {
+export function Agree({ at, number }: { at: Conversation; number: number }) {
   const it = useStore(at.merging);
   if (it.asks?.number !== number) return null;
   const { all } = it.asks;

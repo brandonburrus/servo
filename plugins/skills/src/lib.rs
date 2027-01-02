@@ -18,6 +18,7 @@ mod settings;
 mod skill;
 mod slash;
 mod sources;
+mod writing;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,6 +38,7 @@ use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;
 use crate::sources::Sources;
+pub use crate::writing::{defined, defined_at, written};
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "skills";

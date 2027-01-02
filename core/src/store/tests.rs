@@ -3599,6 +3599,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.35.0",
         include_bytes!("../../tests/fixtures/logs/0.35.0.jsonl"),
     ),
+    (
+        "0.36.0",
+        include_bytes!("../../tests/fixtures/logs/0.36.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -5476,6 +5480,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         rerun: false,
         agent: None,
         shell: None,
+        view: None,
     };
     // Before the last turn's end, so a cut there copies it.
     let end = events

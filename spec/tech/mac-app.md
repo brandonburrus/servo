@@ -49,7 +49,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, new sessions that start from one, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
-| 5, outside the window | Approving a command from a notification, and dictation |
+| 5, outside the window | Approving a command from a notification |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, other apps (`S729`, built) | [Folders of the Finder and selected text](#from-other-apps) in the quick window, and files that are dragged out of `Changes` |
@@ -106,7 +106,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space: one bar with a colored segment for each part, where those under 0.5% of the window share a grey one, and a row for each with its color, its size, and its share of the window, the largest first. The parts are the conversation, the output of commands, the system prompt, the tools, the commands, the MCP servers, the skills, the agents, the workflows, and the context files. `Compact` and `Open inspector` are below. What another
+  red from 90%. A click shows what takes the space: one bar with a colored segment for each part, where those under 0.5% of the window share a grey one, and a row for each with its color, its size, and its share of the window, the largest first. The parts are the conversation, the output of commands, the system prompt, the tools, the commands, the MCP servers (their lines in the command list, and all that their commands printed, such as instructions, tools, and answers), the skills, the agents, the workflows, and the context files. `Compact` and `Open inspector` are below. What another
   plugin adds to the prompt has that plugin's name, and what takes nothing is left out. The
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
@@ -414,6 +414,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
   windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
+- **A button that is only an icon has corners of about a third of its height**: 10 at 32 points, 9 at 26, 8 at 22, and 7 at 20. Round are the buttons
+  in the header over a conversation, those in the message field, and the `+` after the tabs of the panel, which is 26 wide.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
@@ -560,7 +562,15 @@ How these pages work:
 - **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
-- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. No letter moves sideways when a style begins or ends, and code looks like code from its first mark on. What is sent is what was typed.
+- **Markdown looks like what it will be while it is typed**, as in an editor for rich text and without any buttons. What is sent is the plain text with its marks, and copying gives it too.
+  - **Marks around words are seen only while the caret is at those words**, dimmed: bold, italic, struck, code, and links, which show their name alone. Selecting, and a click until the button is let go, moves no text. Bold text and code look so from their first mark on.
+  - **Marks that begin a line go as soon as they are typed.** Titles are larger, items have a dot or their number, tasks have a box that a click checks, and a quote has a line beside it. The caret is never in such a mark. `⌫` at the start of the text takes the style away, or brings an item one step out.
+  - **A code fence is a box** with its language and the colors of code, and its marks are seen while the caret is on their line. `---` is a line.
+  - **A new line goes on with its list or quote**, with the next number or an empty box, and an empty item ends it. `Tab` and `⇧Tab` move items in and out.
+  - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. Without a selection they begin a style at the caret, and end it there. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
+  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles, and neither have the words of a line of more than 4,000.
+  - **A sent message looks the same**, without the marks and with links that open. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
+  - The field grows up to 320 points or 42% of the window, then it scrolls.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
   Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
@@ -581,7 +591,7 @@ How these pages work:
 - **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
   wrote, the arrows move through its lines first, and only on from the first or the last one. A recalled prompt that is unchanged counts as
   one line where it only wraps. One that was changed is a new text, which the arrows bring back like any other. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
-- **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
+- **What is typed stays where it is.** A letter moves only when a mark before it comes or goes, and macOS suggests nothing inline.
 
 
 ### Commands in the conversation
@@ -702,6 +712,34 @@ strikethrough, and `#123` as a link in a project on GitHub.
   skeleton in a row that has its size already. Where Servo can't see the repository, or without a sign-in, the icon is grey and the link stays small.
 - **A card opens under it** after 250 ms of hover, with its state and age, its checks, what its reviewers said, its branch, and its address. A click shows it in `Pull requests`, or at GitHub when it is of another repository.
 - **Servo reads one when it is in view**, and a row that can still change again each minute. While a reply is written, an address at GitHub shows once it is whole.
+- **A file that a reply names is its icon and its name**, in inline code, in words when it has a folder (`src/main.rs`), or as the target of a link, which keeps its words. `:42`, `:42-50`, and `#L42-L50` after it are its lines. A click opens it
+  in `Files` at them, and the tip has the whole path. Files with one name in a reply have as much of their folders in front as tells them apart. A folder opens in the tree.
+- **A commit is its short hash and a branch is its name**, each with its icon. The card of a commit has its title, author, age, and what it changed, and a click shows that in `Changes`. The card of a branch has its last commit, its pull request, and where it is.
+  A click goes to its pull request, or else to the branch at GitHub.
+- **Servo says what a name is** ([`workspaces.named`](rpc.md#about-workspaces)), all names that are drawn at once in one call. Until it did, and when it knows nothing of the name, it stays the code or the words that it was. Chats, files, and notes have none of this.
+- **Code that is a color has a chip of it in front**: `#46a3e3`, `rgb()`, `hsl()`, and the like. `#123` has none, since it is more often a number.
+- **Code of more than 24 lines shows its first 20** in a conversation, and a button for the others. Opening it keeps its first lines in place, and closing it keeps the button there. Code that is still written folds from 21 lines on. A fence that names its file (`rust src/main.rs`,
+  `rust:src/main.rs`, or `title="src/main.rs"`) has that over it in place of the language, and a click opens it.
+- **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
+- **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
+- **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
+- **Some blocks of code in a conversation show as what they are**, by the language of their fence. Traces, logs, and folders are also known by their lines when the fence names none. Each keeps its text for the copy button and the search, and is cut
+  after 20 lines like other code.
+  - **JSON and YAML** open and close, with an arrow right before each key. What is deeper than three levels begins closed and says what is in it, such as `3 items`. A click with `⌥` does the same to all that is inside. JSON in one long line gets a line for each name, unless a value
+    would change by that.
+  - **Changes** (`diff`) have a part for each file, with its icon, its counts, and its lines as in `Changes`. Without the names of files they are lines of code.
+  - **Commands** are copied without the `$` before them and without what they printed. One can go on over lines, such as a loop or a quote. A button puts them [at a prompt in `Terminal`](#terminals).
+  - **Stack traces** of Python, JavaScript, Java, Rust, and Go have what went wrong in red, and open the files of the project at their line. Two or more calls in libraries after each other are one row until it is pressed.
+  - **Logs** have the level of each line in its color, and lines with an error or a warning on a ground of it.
+  - **CSV and TSV** are a table, which sorts and copies like any other.
+  - **HTTP** has the method and the status in color, and a body of JSON folds.
+  - **Folders** drawn with `├──` are a tree with the icons of the files. Those that are in the project are links. More than three levels begin closed.
+  - **SVG and HTML** have a preview, and `Show code` switches to the text. A drawing is a picture, so it runs nothing and loads nothing. In a dark window one with dark colors stands on white. A page is in [the frame of canvases](canvases.md), up to 480 high, and reaches nothing. Only a whole page without
+    scripts shows at once, with a policy that lets none run. Any other begins as code and waits for a click, since a script that never ends would hold up the app each time the conversation opens. A link in a page asks first. A drawing with more than 20,000 parts stays code.
+  - While a reply is written, a block keeps the first kind that its whole lines have. Changes show as such only when none of their lines would be left out. Code over 60,000 characters and tables over 10,000 cells stay lines.
+- **LaTeX is drawn as a formula** wherever Markdown is: `$x$`, `\(x\)`, `$$x$$`, `\[x\]`, and a fence with `math` or `latex`. One that stands alone is in the middle and has a button that copies it. Amounts of money, names of variables in a shell, and words in escaped brackets stay text
+  (`model/formula.ts` has the rules), and so does a formula that can't be read. While a reply is written, one shows once it is whole. The search does not look in them.
+  - The library is [KaTeX](https://katex.org) (MIT), which the owner approved. It is part of the app with its fonts, comes with the first formula, and may not link, load, or name anything.
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
 - **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
@@ -734,15 +772,24 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
 [voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
-records for as long as it is held when `voice.record` is `hold`. The field shows words as they are
-recognized, a level, and the time. Nothing is sent by it.
+records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, until
+the owner changes it under Shortcuts. The page hears it itself, because a menu can't tell when a key is let go, and
+`/voice` does the same as a click. The field shows words as they are
+recognized, a level, and the time. Nothing is sent by it: `Return` and the send button only stop a recording.
 
 - **It works through [`servo rpc`](rpc.md#voice)**, since the app links none of Servo.
+- **Words go to where the caret was.** What can still change is dim and not yet part of the text. `Esc` takes back what the
+  recording added. Typing stops it, and so do a card, another session, a page over the conversation, and a hidden window. The last
+  words still come, into the draft of the session they were said in.
 - **macOS asks for the microphone in the app's name**, at the first use. A command that a session runs
-  outside the sandbox could then record as well, as in a terminal, and the app says so before the
+  outside the sandbox could then record as well, as in a terminal, and the app says so once, before the
   first recording.
-- **The first use names the download** and asks, in a sheet that shows how far it is.
-- **Without the plugin there is no microphone.**
+- **A refused microphone gives only silence**, and the app then offers the page of System Settings that changes it.
+- **The first use names the download** and asks, in a dialog that shows how far it is. The dialog can be closed, and a ring around
+  the microphone goes on showing it.
+- **Without the plugin there is no microphone**, and none in [`servo web`](web.md), whose owner can be at another computer.
+- **The app and the `servo` inside it are signed with the entitlement** `com.apple.security.device.audio-input`. Under the
+  hardened runtime macOS refuses the microphone without it, and does not ask.
 
 ## Being asked
 
@@ -890,11 +937,14 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **Servo sees nothing of it.** No session can read a terminal, write to one, or learn that it is there. The only way is the
   owner's: they attach a command's output, or lines that they selected, to the message, where it stands as `@terminal`, like a file, and can be taken out
   again. What is attached goes [through the redactor](protocols.md) like any other message.
+- **Commands from a reply come to a prompt only when the owner presses the button for it**, and wait there until they press Return, also when they have several lines. They go to the terminal in front, or to another one where nothing runs, or to a new one. They go in as pasted
+  text, once the shell said at this prompt that it takes that (`?2004h` after its mark), because a line break that comes any earlier runs the line before it. What a command left behind doesn't count. A shell that doesn't take it, such as the bash of macOS, gets one line, and for more the terminal says to copy them.
+  Keys among them, such as Escape, and lines with only a comment are left out.
 - **The pointer over a command's output** lights it with its command, and a button there attaches both. Of more than 64 KB, both ends go along. Lines that are selected have the bar of [`Files`](#the-panel) beside them, and `⌘C` copies them.
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
 - **`⌃` with the backtick key** shows the terminal and puts the keyboard there, or closes the panel when it has it already. While a
-  terminal has the keyboard, only shortcuts with `⌘` belong to the app, and `Esc` goes to the shell.
+  terminal has the keyboard, only shortcuts with `⌘`, and those with `⌃` that something in the menus has, belong to the app, and `Esc` goes to the shell.
 - **Text that a program prints cannot act on the app**: it cannot read or write the clipboard, set the window's title, or open a
   link by itself. A link opens with a `⌘` click, and asks as in the conversation.
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
@@ -950,6 +1000,8 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
 - **`More` over the conversation creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. `Pull request options` has `Draft first`,
   Auto-Merge with the same options, and `Create PR`. Once the session has an open one, `More` opens its page, and the options have Auto-Merge and `Mark as ready for review`.
+- **One that the session opened, and that Auto-Merge is not on for, is a line in the conversation** with its title, which opens its page, and `Turn on Auto-Merge`. What the owner has to agree to first is
+  asked below it. Once it is on, the line says so instead of the button.
 - **The same button is at the top right of the view**: `Create PR` over the list, and `Auto-Merge` over the session's own.
 - **Creating one is offered only when the branch has something that its base lacks**, committed or not. After its pull request was merged, only what is not committed counts, since the rest can be there under another commit.
 - **It merges nothing itself**, and changes only what the owner presses ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)). Everything else is behind `Open on GitHub`.
@@ -1021,18 +1073,22 @@ The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
-| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
+| Appearance | Light, dark, or as the system is, [the colors of each](#themes), fonts and their sizes, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| [Shortcuts](#shortcuts) | The keys of everything in the menus, the one that opens the quick window, and what the message field has | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Widgets | The owner's [widgets](widgets.md#in-the-mac-app): on or off, where their lines stand, looking at one, removing one, and making one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
+| [Git](#git-hooks-and-instructions) | Worktrees and the names of branches, what Auto-Merge may do and when it stops, and how far back a session can be undone | Only whether sessions get a worktree |
 | [GitHub](#github) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | On its page, only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | On its page, only lower |
 | Agents | [What holds for all agents, and the owner's own](#agents) | On its page |
-| Skills | The owner's skills, and those of plugins with their name | On its page |
+| [Skills](#skills) | The owner's skills, and those of plugins with their name | On its page |
+| [Hooks](#git-hooks-and-instructions) | The owner's [hooks](extensions.md#hooks), and how many each plugin brings | No |
+| [Instructions](#git-hooks-and-instructions) | How Servo writes its replies, which files with instructions it reads, and where a long one is cut | No |
 | Plugins | [Agent Plugins](#agent-plugins), and the built-in plugins with whether each is on | No |
 | MCP servers | [The owner's servers](#mcp-servers), each with its state, tools, and sign-in | On its page |
 | Storage | [What sessions take](#storage), the limits, and trimming | No |
@@ -1058,21 +1114,38 @@ have nothing for a single one.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
 
+### Shortcuts
+
+- **Every item of the menus that only the app has** can have another shortcut, or none. Those that open a page or a menu and have none by themselves are in the list too.
+- **A click on the keys listens for new ones**, `Delete` takes them off, and `Esc` leaves them. While a window listens, the menus do nothing, except for quitting and for opening the settings.
+- **A shortcut has one owner.** One that something else in the app has can be moved, which the page asks first, and that one then has none. What every app has, such as `⌘C` and `⌘W`, is refused with its name, and so is a key that
+  text is written with.
+- **The menus, the hints, and the tips show what the owner chose**, and one with `⌃` leaves a terminal that has the keyboard. Only what differs from the app's own is kept, with the app's preferences.
+- **Only the Mac app has this page.** A browser keeps most shortcuts for itself, and the Linux app has those of its page as they are.
+
+### Themes
+
+- **Light and dark each have a theme of their own**: the app's, the terminal's one with high contrast, or a [theme file](config.md#themes) that extends one of that side. The choice is the app's, apart
+  from the terminal's `theme` key ([ADR-0191](../adr/0191-a-theme-file-colors-the-app-too.md)).
+- **A file works as it is.** The app takes its page, its text, its accent, and its colors for code, and makes the steps between them, such as the sides and what is selected.
+- **Its entry `app` has what only the app shows.** The left sidebar, the side panel, the message field, code, and the terminal can each have colors of their own, and what such a part leaves out is that of the window.
+- **A changed file shows** when the owner comes back to the app. One that can't be used is listed with the reason, and a theme that was chosen keeps its last good colors.
+
 ### A workspace
 
 One page has all that can be set for a workspace, so nothing about it has to be looked for elsewhere:
 
 1. **Its name, icon, color, and folder.** The icons to choose from are folded away behind `Change…`.
-2. **New sessions**: the model, the effort, the model for titles and summaries, compaction, and whether they get a worktree.
-3. **Permissions**: the mode, the rules, the sandbox, and the network.
-4. **Limits** on cost, tokens, requests, and turns.
+2. **New sessions**: the model, the model for titles and summaries, compaction, and whether they get a worktree.
+3. **Permissions**: the mode and the network.
+4. **Limits** on cost, tokens, and turns.
 5. **The project's own agents, skills, and MCP servers.**
-6. **Trust**, and `Remove from Servo`, which hides the workspace with its sessions until one is started there. It deletes nothing.
+`Remove from Servo` is in the menu of the workspace in the sidebar. Planned here are the effort, the rules, a limit on requests, and trust.
 
 - **What is under 2 to 5 is the project's `.servo.json`**, and the files beside it. The page says that it is for everyone who works on the project. The name, icon,
   and color are the owner's alone.
-- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`. One that it sets is marked, with `Use my default`, which removes it from the file.
-- **Permissions and limits can only be stricter here**, never looser. The looser choices are shown and cannot be pressed, and a line says why.
+- **A value that the project does not set shows the owner's**, as `Same as everywhere: Opus 5.6`, which is also the choice that removes it from the file.
+- **Permissions and limits can only be stricter here**, never looser. The looser choices are left out, and a line says why.
 
 ### GitHub
 
@@ -1097,6 +1170,19 @@ The page has [the owner's config for agents](subagents.md) first, and then the o
   workspace's page the same file under the project's `.servo/agents/`.
 - **Agents can be changed and deleted here**, but not renamed. One in a folder of another tool has `Show in Finder` instead, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
+
+### Skills
+
+- **`New skill` asks for** a name, when to use it, what to type after its name, who may start it (`You and Servo`, `Only you`, `Only Servo`, or `Nobody`), and its instructions. It becomes `~/.servo/skills/<name>/SKILL.md`, or from a
+  workspace's page the same under the project's `.servo/skills/`.
+- **They are changed and deleted like [agents](#agents)**, and [fields that the page does not show](rpc.md#about-skills) stay in the file. One in a folder of another tool has `Show in Finder` instead.
+
+### Git, hooks, and instructions
+
+- **Git** has the keys of `worktree`, `auto_merge`, and `checkpoints` that the owner may set, with what each does in words.
+- **A hook is when, what, and how long.** The form lists every [event](extensions.md#hooks) in words, with what a hook may do then, and what its filter is held against. A program is typed in one line and split into its words, with quotes and without a shell. It needs its full
+  path, and an address needs `https` unless it is on this Mac. Headers that the form does not show stay.
+- **Instructions** holds `session.output_instructions` and what `context_files` reads.
 
 ### Agent Plugins
 
@@ -1305,8 +1391,8 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | The Share menu (`S1120`) | Text, links, and pictures of other apps in the quick window. It is an extension, so it needs an app that is signed by its team |
-| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. Planned are sites, notes, and the views of MCP servers in the conversation |
-| Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
+| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes and those of plugins, as tabs of the panel, are there. A [browser](browser.md) too. So are the [views of MCP servers](canvases.md#views-of-mcp-servers) in the conversation, which can be pinned above the message field. Planned are sites and notes |
+| Later | Vim editing |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up
 to date in a folder the two share, with titles, states, and times and nothing from a conversation,

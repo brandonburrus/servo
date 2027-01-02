@@ -1,6 +1,6 @@
 {
-  "protocol": 9,
-  "raised_after": "0.35.0",
+  "protocol": 10,
+  "raised_after": "0.36.0",
   "values": {
     "AgentProgram": [
       "claude-code",
@@ -88,6 +88,7 @@
       "agent",
       "branch",
       "command",
+      "commit",
       "one_turn",
       "session",
       "turn",
@@ -243,6 +244,7 @@
     "GrantRequest": [
       "download",
       "listen",
+      "page_site",
       "script",
       "site",
       "upload"

@@ -24,6 +24,85 @@ test("nothing is see-through, in dark and in light", async () => {
   }
 });
 
+test("no text shows through the button that goes to the end, also under the pointer", async () => {
+  await open("scene=thought");
+  const own = () => page.run(() => getComputedStyle(document.querySelector(".toend")!).backgroundColor);
+  const middle = (css: string) => page.run((css) => {
+    const { x, y, width, height } = document.querySelector(css)!.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  }, css);
+  const grounds: string[] = [];
+  for (const isLight of [false, true]) {
+    await page.run((isLight) => {
+      document.querySelector(".sv")!.classList.toggle("light", isLight);
+      document.querySelector(".toend")!.setAttribute("data-on", "");
+    }, isLight);
+    await page.move(await middle(".fbox"));
+    grounds.push(await own());
+    await page.move(await middle(".toend"));
+    grounds.push(await own());
+  }
+  expect(grounds.every((it) => /^rgb\(/.test(it)), String(grounds)).toBe(true);
+  expect(new Set(grounds).size, String(grounds)).toBe(4);
+});
+
+test("the dots of what works move as far above the middle of the text beside them as below it", async () => {
+  await open("scene=agents");
+  const off = (row: string, text: string) => page.run((row, text) => {
+    const own = [...document.querySelectorAll(row)].find((it) => it.querySelector(".spin") && it.checkVisibility({ visibilityProperty: true }))!;
+    const dot = own.querySelector(".spin")!.children[0]!;
+    const moves = dot.getAnimations()[0]!;
+    moves.pause();
+    const at = (share: number) => {
+      moves.currentTime = (2 + share) * 1100 - 1200 + 1100;
+      const { top, height } = dot.getBoundingClientRect();
+      return top + height / 2;
+    };
+    const ys = Array.from({ length: 45 }, (_, n) => at(n / 44));
+    const range = document.createRange();
+    const words = own.querySelector(text)!;
+    range.selectNodeContents(words);
+    const { top, height } = range.getBoundingClientRect();
+    // The middle of a capital, which is not that of the line.
+    const pen = document.createElement("canvas").getContext("2d")!;
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(words);
+    pen.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down, actualBoundingBoxAscent: capital } = pen.measureText("H");
+    const middle = top + (height - up - down) / 2 + up - capital / 2;
+    return { travel: Math.max(...ys) - Math.min(...ys), off: (Math.max(...ys) + Math.min(...ys)) / 2 - middle };
+  }, row, text);
+  for (const [row, text] of [[".agents", "b"], [".side1 .row", ".ttl"], [".now", "b,span:not(.st)"]] as const) {
+    const { travel, off: by } = await off(row, text);
+    expect(travel, row).toBeGreaterThan(2);
+    expect(Math.abs(by), `${row}: ${by}`).toBeLessThan(0.8);
+  }
+});
+
+test("the chosen session stands out more than one under the pointer, and less than what is chosen elsewhere", async () => {
+  await open("scene=thought");
+  for (const isLight of [false, true]) {
+    await page.run((isLight) => document.querySelector(".sv")!.classList.toggle("light", isLight), isLight);
+    await until("no color fades", () => !document.getAnimations().some((it) => it instanceof CSSTransition));
+    // How far each ground is from that of the sidebar, in its red.
+    const [hover, chosen, most] = await page.run(() => {
+      const app = document.querySelector(".sv")!;
+      const probe = app.appendChild(document.createElement("i"));
+      const of = (color: string) => {
+        probe.style.backgroundColor = color;
+        return Number(/[\d.]+/.exec(getComputedStyle(probe).backgroundColor)![0]);
+      };
+      const red = (it: Element) => Number(/[\d.]+/.exec(getComputedStyle(it).backgroundColor)![0]);
+      const side = of("var(--side)");
+      const [, over, , , part] = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(getComputedStyle(Object.assign(probe, { style: "background:var(--hov)" })).backgroundColor)!;
+      const far = [(Number(over) - side) * Number(part), red(document.querySelector(".side1 .row[aria-current=true]")!) - side, of("var(--on1)") - side];
+      probe.remove();
+      return far.map(Math.abs);
+    });
+    expect(chosen, `light ${isLight}`).toBeGreaterThan(hover! * 1.4);
+    expect(chosen, `light ${isLight}`).toBeLessThan(most!);
+  }
+});
+
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
   const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
@@ -131,6 +210,8 @@ test("a command that changed files says by how many lines, and opens to the diff
   expect(box).toBeGreaterThan(100);
   expect(box).toBeLessThanOrEqual(420);
   await click("button.in1", "Edit the router");
+  // The next line moves up while the diff closes, and a click that it leaves halfway is none.
+  await until("the diff is closed", () => document.querySelector(".grow:has(.dfb):not(.on)")?.getBoundingClientRect().height === 0);
   await click("button.in1", "Rename it");
   await until("each file has a row", () => document.querySelectorAll(".eds .fr").length === 3);
   await click(".eds button.in1", "tests/limits.rs");
@@ -153,7 +234,7 @@ test("code in a message has an outline with its language in it, and is copied fr
     const it = document.querySelector<HTMLElement>(".cb")!;
     const [own, name] = [it.getBoundingClientRect(), it.querySelector("legend")!.getBoundingClientRect()];
     const { borderLeftWidth, backgroundColor } = getComputedStyle(it);
-    return { border: borderLeftWidth, ground: backgroundColor, name: it.querySelector("legend")!.textContent, isAtTop: Math.abs(name.top - own.top) < 1, copies: getComputedStyle(it.querySelector(".cbc")!).opacity };
+    return { border: borderLeftWidth, ground: backgroundColor, name: it.querySelector("legend")!.textContent, isAtTop: Math.abs(name.top - own.top) < 1, copies: getComputedStyle(it.querySelector(".cbs")!).opacity };
   });
   expect(block).toEqual({ border: "1px", ground: "rgba(0, 0, 0, 0)", name: "SQL", isAtTop: true, copies: "0" });
 });
@@ -182,6 +263,27 @@ test("the projects' own icons in the sidebar and those in the conversation have 
     expect(await lines(css), scene).toEqual(["1.43px"]);
     expect(await wide(), scene).toEqual([14]);
   }
+});
+
+test("a button that is only an icon is a square with round corners, but round over a conversation, in the message field, and after the tabs of the panel", async () => {
+  // How much of half its height each corner takes: 1 is a circle.
+  const round = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].filter((it) => it.offsetHeight > 0).map((it) => {
+    const { borderTopLeftRadius: corner } = getComputedStyle(it);
+    return { name: it.ariaLabel ?? it.className, part: corner.endsWith("%") ? parseFloat(corner) / 50 : parseFloat(corner) / (it.offsetHeight / 2) };
+  }), css);
+  for (const scene of ["scene=reading&github=servo&panel", "scene=page", "scene=files", "settings=models"]) {
+    await open(scene);
+    for (const { name, part } of await round(".ib:not(header>.cap .ib,.rd,.tbp,.njob),.cvx,.toend")) {
+      expect(part, `${scene}: ${name}`).toBeGreaterThan(0.55);
+      expect(part, `${scene}: ${name}`).toBeLessThan(0.8);
+    }
+  }
+  await open("scene=thought&canvas=page");
+  await until("the tabs of the panel are there", () => !!document.querySelector(".tbp"));
+  const circles = await round("header>.cap .ib,.tbp,.ib.rd,.send");
+  expect(circles.length).toBeGreaterThan(3);
+  expect(circles.map((it) => it.name)).toContain("Open a tab");
+  for (const { name, part } of circles) expect(part, name).toBe(1);
 });
 
 test("the send button is flat, and says by its color whether a message steers or queues", async () => {

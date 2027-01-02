@@ -218,6 +218,9 @@ A workspace is such a `root` with what the owner calls it.
   when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
 - **`workspaces.changes`** takes `folder`, and answers what is not committed there as `changes` does in a session for that [view](visibility.md#diff), so that an app can show it before a session begins. **`workspaces.file_changes`** takes
   the `folder`, one `file` of that answer, and `around`, and answers what `changes.file` does. Both are refused with `untrusted` for a project that is not trusted, and with `invalid` outside of a repository.
+- **`workspaces.named`** takes `folder` and at most 200 `names`, and answers the `root` of the project and those that were `found`, each with its `name` and the `thing` that it `is`: a `file` or `folder` with its `path` from the top, a `commit` with its `id`, `title`, `author`, `at`, and how many `files` and lines it `changed`,
+  which is missing when git can't say it within 5 seconds, or a `branch` with the `title` and `at` of its last commit, and whether it is `current`, `local`, and `pushed`. A path counts from `folder` or from the top, or is the end of the path of only one file that git doesn't ignore, in a project of at most 20,000 files and folders. What may not be read and what is outside the project is not found. It takes no trust, since it runs
+  nothing of the repository, fetches nothing, and reads no file that its config names.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
   what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
@@ -296,9 +299,9 @@ and to no session.
 
 | Method | Params | Answer |
 |---|---|---|
-| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program |
+| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program. `ready` and `in_use` have `holds` when `voice.record` is `hold` |
 | `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way to installed. The app shows the files and asks the person first |
-| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second |
+| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second, with `loading` until the model can recognize |
 | `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them, and stops a download, which goes on from there next time |
 
 `voice.warning` says what the person should know while it goes on, a microphone that gives only silence and the
@@ -336,8 +339,9 @@ For an app that has a [browser](browser.md#how-it-is-held-to-this), whose reques
 | `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
 | `browser.keep` | `id`, a session, and what to have `kept`: its `tabs`, each with its `id`, `address`, `title?`, `is_shared?`, `is_driven?`, and `is_shown?`, how many `names` its pages gave, and how many tabs it `opened` | Nothing. The tabs of sessions that are gone are dropped |
 | `browser.tabs` | `id` | What was kept, or nothing |
-| `browser.take` | `id`, a session, the `file` that Chromium wrote below `~/.servo/browser/downloads`, and the `name` that it should have | The `path` that it has now, in the session's `tmp/downloads` |
-| `browser.projects` | `projects`, the folders of some | For each: the name of its `profile`, `bytes` and how much of them are `cache_bytes`, the `sites` that the owner allowed with `since`, what `config` says of sites with its `file`, and the hosts with `cookies` |
+| `browser.lend` | `on` | `{}`. While it is on, and until this process ends, the app has a browser for sessions that it does not have open. One whose command [waits for it](browser.md#which-sessions-have-it) has `wants_browser` in its row of `sessions.watch` |
+| `browser.take` | `id?`, a session, the `file` that Chromium wrote below `~/.servo/browser/downloads`, and the `name` that it should have | The `path` that it has now, in the session's `tmp/downloads`, or in the owner's `~/Downloads` without an `id` |
+| `browser.projects` | `projects`, the folders of some, and `without?`, sessions that are about to be deleted | For each: the name of its `profile`, `bytes` and how much of them are `cache_bytes`, the `sites` that the owner allowed with `since`, what `config` says of sites with its `file`, the hosts with `cookies`, and `is_unused` when the project has no session but those of `without` |
 | `browser.forget` | `project`, `site` | Nothing. The browser asks again before it opens the site, in the project's worktrees too |
 | `browser.clear` | `project` | Nothing. The project has [a new profile](browser.md#profiles) from then on, and the old one is deleted |
 
@@ -363,6 +367,23 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
 - **A `hash`** that no longer fits is refused with
   `changed`, and so is a new one whose name exists there.
 - **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
+
+### About skills
+
+The skills of the owner and of a project, for a settings page.
+
+| Method | Params | Answer |
+|---|---|---|
+| `skills.list` | `cwd?` | Each skill that would be found there: `name`, `description`, `argument_hint`, who `starts` it (`both`, `owner`, `model`, or `nobody`), `path`, `scope`, and whether it is `editable` over this connection. `warnings` names the files that could not be read |
+| `skills.read` | `path` from the list, `cwd?` | The same as `skill`, with its `instructions` and a `hash` |
+| `skills.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` and new `hash` |
+| `skills.delete` | `path`, `hash`, `cwd?` | `{}` |
+
+The rules are [those for agents](#about-agents), for `~/.servo/skills/<name>/SKILL.md` and the `.servo/skills/` of a trusted project. Deleting one
+removes its `SKILL.md`, and the folder only when nothing else is in it.
+
+`themes.list` has the `folder` of the owner's [theme files](config.md#themes) and the `themes` that change an app's colors: the built-in ones with high contrast, and each
+file. Each has its `name`, whether it is `light`, its `path`, and the `page`, `roles`, `code`, and `app` colors that it sets, where a part's color is named like `sidebar.text`. A file that can't be used has an `error` in their place.
 
 ### About Agent Plugins and MCP servers
 
@@ -584,7 +605,7 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`. One that can set up a provider also answers `ui.provider`.
 
 A surface that shows [canvases](canvases.md#between-a-session-and-a-surface) says `canvases` when it opens a session, and answers
-`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`.
+`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`. It can show the [views of MCP servers](canvases.md#what-is-kept) too, which a note has as `mcp_view`.
 
 ## Over SSH
 

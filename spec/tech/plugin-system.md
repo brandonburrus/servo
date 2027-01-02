@@ -86,7 +86,7 @@ pub struct NarrowRule {
     pub check: NarrowCheck,
     pub default: Option<u64>,          // for Limit: the cap that holds when no layer sets one
 }
-pub enum NarrowCheck { Limit, DefaultOn, UserOnly, ProjectOnly }
+pub enum NarrowCheck { Limit, DefaultOn, UserOnly, ProjectOnly, DenyOnly }
 impl NarrowRule {
     pub const fn limit(key: &'static str) -> Self;
     pub const fn limit_from(key: &'static str, default: u64) -> Self;

@@ -31,6 +31,7 @@ mod providing;
 mod reflection;
 mod settings;
 mod signing;
+mod skills;
 #[cfg(feature = "voice")]
 mod voicing;
 mod widgets;

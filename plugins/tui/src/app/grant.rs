@@ -15,9 +15,12 @@ use super::{Action, App, Conversation, Standing};
 use crate::keymap::{KeyAction, Keymap};
 use crossterm::event::KeyEvent;
 
-/// What the choice for `decision` says.
-fn said(decision: GrantDecision) -> &'static str {
+/// What the choice for `decision` says to `request`.
+fn said(request: &GrantRequest, decision: GrantDecision) -> &'static str {
     match decision {
+        GrantDecision::Once if matches!(request, GrantRequest::PageSite { .. }) => {
+            "Yes, for this page"
+        }
         GrantDecision::Once => "Yes, once",
         GrantDecision::Session => "Yes, for this session",
         GrantDecision::Project => "Yes, always in this project",
@@ -59,7 +62,7 @@ impl Grant {
         let decisions = request.choices();
         let choices = decisions
             .iter()
-            .map(|each| said(*each).to_owned())
+            .map(|each| said(&request, *each).to_owned())
             .collect();
         Self {
             id,

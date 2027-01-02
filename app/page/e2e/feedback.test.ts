@@ -126,6 +126,8 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await app.page.press("Escape");
     await times.click(".pop", "button", "Model");
     await app.page.press("Escape");
+    await times.click("dialog", ".mic");
+    await app.page.press("Escape");
     for (const tab of ["files", "changes", "inspector"]) await times.menu(tab, "body");
     await app.page.press("Escape");
     app.shell.menu("files");
@@ -157,17 +159,31 @@ test("each page of the settings shows something at once, however slow Servo is",
     const pages = '[aria-label="Settings pages"] button';
     const names = await settings.page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.trim()), pages);
     expect(names.length).toBeGreaterThan(10);
-    for (const name of names.slice(1)) await times.click(".sets", pages, name);
+    const top = (css: string) => settings.page.run((css) => document.querySelector(css)!.getBoundingClientRect().top, css);
+    const search = await top('input[aria-label="Search settings"]');
+    for (const name of names.slice(1)) {
+      // The list is longer than the window, and the owner scrolls it.
+      await settings.page.run((css, name) => [...document.querySelectorAll<HTMLElement>(css)].find((it) => it.innerText.trim() === name)!.scrollIntoView({ block: "nearest" }), pages, name);
+      await times.click(".sets", pages, name);
+    }
+    // What the window's buttons stand on doesn't scroll with it.
+    expect(await settings.page.run((css) => document.querySelector(css)!.closest(".scroll")!.scrollTop, pages)).toBeGreaterThan(0);
+    expect(await top('input[aria-label="Search settings"]')).toBe(search);
     times.holds();
   }));
 
 test("each click on a canvas shows something at once, however slow Servo is", { timeout: 60_000 }, () =>
-  inApp({ files: { "costs.html": "<title>Costs</title><h1>Costs</h1>" }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
+  inApp({ files: { "costs.html": '<title>Costs</title><h1>Costs</h1><img src="https://pictures.servo-test.invalid/a.png">' }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
     await app.send("Show the costs");
     await app.says("Here it is.");
     await app.box(".cv.on iframe");
     app.shell.slow = SLOW;
     const times = new Times(app);
+    await times.click("aside", ".cvb .wcm");
+    await times.click("aside", '.cvb .sg[title="Draw"]');
+    await times.click("aside", ".cvb button", "Done");
+    await times.click("aside", ".cvb .tx", "1 site");
+    await times.click("aside", ".cvo button", "Allow");
     await times.click("aside", 'aside button[aria-label="Close Costs"]');
     await times.click("aside", 'aside button[aria-label="Open a tab"]');
     await times.click("aside .segs", 'aside .pop [role="menuitem"]', "Costs");

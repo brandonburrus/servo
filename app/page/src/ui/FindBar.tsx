@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Awaited } from "./Coming";
 import { Icon, Line } from "./icons";
+import { keyed } from "../model/system";
 
 const ABOVE = "M8 13V3M3.6 7.4 8 3l4.4 4.4";
 const BELOW = "M8 3v10M3.6 8.6 8 13l4.4-4.400";
@@ -29,7 +30,7 @@ export function FindBar({ text, count, place, isReading, isCut = false, calls, n
   const step = (to: "above" | "below", key: string) => {
     const label = to === "above" ? "The one above" : "The one below";
     return (
-      <button type="button" className="ib xs" aria-label={label} title={`${label}  ${key}`} disabled={!count} onMouseDown={(event) => event.preventDefault()} onClick={() => go(to)}>
+      <button type="button" className="ib xs" aria-label={label} title={keyed(`${label}  ${key}`)} disabled={!count} onMouseDown={(event) => event.preventDefault()} onClick={() => go(to)}>
         <Line d={to === "above" ? ABOVE : BELOW} size={14} />
       </button>
     );

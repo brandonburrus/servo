@@ -1,7 +1,8 @@
 use super::*;
-use crate::testing::eventually;
 use crate::testing::server::Fixture;
+use crate::testing::{eventually, knows_only, used_to_the_full};
 use rmcp::ServiceExt;
+use serde_json::json;
 use servo_agent_plugin_sdk::{SessionDriver, SessionOps, SessionRef};
 use tokio::time::Instant;
 
@@ -57,28 +58,21 @@ async fn the_tool_list_is_not_stale_until_the_server_says_it_changed() {
 }
 
 #[tokio::test]
-async fn a_list_changed_notification_marks_the_tool_list_stale() {
-    let stale = Arc::<Stale>::default();
-    let client = serve(
-        served(),
-        "fixture",
-        Arc::clone(&stale),
-        None,
-        Arc::new(ElicitationBridge::default()),
-    )
-    .await
-    .expect("connects");
-
-    client
-        .peer()
-        .call_tool(rmcp::model::CallToolRequestParams::new("grow"))
-        .await
-        .expect("grows");
-
-    eventually("the client noted the change", || async {
-        stale.tools.load(Ordering::SeqCst)
-    })
-    .await;
+async fn a_server_of_any_protocol_version_is_used_to_the_full() {
+    for version in ProtocolVersion::KNOWN_VERSIONS {
+        let fixture = knows_only(version);
+        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let served = fixture.serve(server_io).await.expect("serves");
+            let _ = served.waiting().await;
+        });
+        let stale = Arc::<Stale>::default();
+        let bridge = Arc::new(ElicitationBridge::default());
+        let client = serve(client_io, "fixture", Arc::clone(&stale), None, bridge)
+            .await
+            .unwrap_or_else(|error| panic!("{version}: {error:?}"));
+        used_to_the_full(&client, &stale, version).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -138,9 +132,9 @@ fn the_roots_capability_and_answer_are_present_only_when_the_host_has_a_project_
         elicitation: Arc::new(ElicitationBridge::default()),
     };
     assert!(with_root.get_info().capabilities.roots.is_some());
-    let roots = with_root.roots();
-    assert_eq!(roots.len(), 1);
-    assert_eq!(roots[0].uri, "file:///repo/project");
+    let asked = roots(with_root.project_root.as_deref()).roots;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].uri, "file:///repo/project");
 
     let without_root = Handler {
         stale: Arc::<Stale>::default(),
@@ -149,7 +143,7 @@ fn the_roots_capability_and_answer_are_present_only_when_the_host_has_a_project_
         elicitation: Arc::new(ElicitationBridge::default()),
     };
     assert!(without_root.get_info().capabilities.roots.is_none());
-    assert!(without_root.roots().is_empty());
+    assert!(roots(without_root.project_root.as_deref()).roots.is_empty());
 }
 
 struct Answers {
@@ -484,4 +478,34 @@ async fn a_request_cancelled_while_asking_the_owner_cancels() {
 
     assert_eq!(result.action, ElicitationAction::Cancel);
     assert_eq!(session.asked().len(), 1);
+}
+
+#[test]
+fn only_the_exact_closed_stream_signal_is_recognized() {
+    let closed = ErrorData::new(
+        ErrorCode::INTERNAL_ERROR,
+        STREAM_CLOSED,
+        Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+    );
+    assert!(is_stream_closed(&closed));
+    for data in [
+        ErrorData::internal_error(STREAM_CLOSED, None),
+        ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            STREAM_CLOSED,
+            Some(json!({ "io.modelcontextprotocol/transportClosed": true })),
+        ),
+        ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            "another error",
+            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+        ),
+        ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            STREAM_CLOSED,
+            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
+        ),
+    ] {
+        assert!(!is_stream_closed(&data), "{data:?}");
+    }
 }

@@ -1,9 +1,11 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, type Choice, askOf, hasMore } from "./ask";
+import { clears } from "./browser/keeper";
 import type { Desk } from "./desk";
 import { spelled } from "./seen";
 import { Problem } from "./server";
 import type { Item } from "./sidebar";
+import { CHATS } from "./sidebar";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
 import { told } from "./words";
@@ -26,6 +28,10 @@ export interface DeleteSheet {
   all: Servo.Deletion[] | null;
   /** What they cost together, when that is known. */
   cost: number | null;
+  /** The browsers of projects that have no session left after it. */
+  browsers: Servo.BrowserProject[];
+  /** Whether those are cleared too. */
+  clears: boolean;
   problem: Problem | null;
   isBusy: boolean;
 }
@@ -269,7 +275,7 @@ export class Manage extends Store {
 
   /** Ask before deleting, with what goes and what stays. */
   delete(ids: string[]) {
-    this.sheet = { is: "delete", ids, all: null, cost: null, problem: null, isBusy: false };
+    this.sheet = { is: "delete", ids, all: null, cost: null, browsers: [], clears: false, problem: null, isBusy: false };
     this.changed();
     void this.weigh(null);
   }
@@ -284,18 +290,39 @@ export class Manage extends Store {
     const { ids } = sheet;
     const isIt = () => this.sheet?.is === "delete" && this.sheet.ids === ids;
     try {
-      const [all, cards] = await Promise.all([
+      const [all, cards, browsers] = await Promise.all([
         // Servo says it only of a session that is at rest.
         Promise.all(ids.map((id) => this.atRest(id, () => this.server.ask("sessions.deletion", { id })))),
         Promise.all(ids.map((id) => this.server.ask("sessions.card", { id }).catch(() => null))),
+        this.unusedBrowsers(ids),
       ]);
       if (!isIt()) return;
       const costs = cards.map((it) => it?.cost ?? null);
       const cost = costs.some((it) => it === null) ? null : costs.reduce<number>((sum, it) => sum + it!, 0);
-      this.stands({ all, cost, problem, isBusy: false });
+      this.stands({ all, cost, browsers, problem, isBusy: false });
     } catch (error) {
       if (isIt()) this.stands({ problem: Problem.of(error), isBusy: false });
     }
+  }
+
+  /** What the browser holds of projects whose last sessions `ids` are. */
+  private async unusedBrowsers(ids: string[]): Promise<Servo.BrowserProject[]> {
+    const { desk } = this;
+    const projects = [...new Set(ids.flatMap((id) => desk.item(id)?.root ?? []))].filter((it) => it !== CHATS);
+    if (!desk.views || !projects.length) return [];
+    const said = await this.server.ask("browser.projects", { projects, without: ids }).catch(() => null);
+    return (said?.projects ?? []).filter((it) => it.is_unused && it.bytes > 0);
+  }
+  /** Clear the browser of the project too, or not. */
+  clearsToo(clears: boolean) {
+    this.stands({ clears });
+  }
+  /** What there is to say of it, once it is done. */
+  private async clearsBrowsers(all: Servo.BrowserProject[]): Promise<string[]> {
+    return Promise.all(all.map((it) => {
+      const name = this.desk.nameOf(it.project);
+      return clears(this.desk, it).then(() => `Cleared the browser of ${name}`, (error: unknown) => `The browser of ${name} was not cleared: ${told(Problem.of(error))}`);
+    }));
   }
 
   async reallyDelete() {
@@ -312,7 +339,11 @@ export class Manage extends Store {
         if (left.length) notes.push("The rest of it goes when Servo starts next");
         for (const it of kept) notes.push(`${it.place} stays: ${it.reason}`);
       }
+      const { browsers, clears } = this.sheet?.is === "delete" ? this.sheet : sheet;
       this.shut();
+      // Their tabs go first, which would write into the profile.
+      this.drops(gone.splice(0));
+      if (clears) notes.unshift(...(await this.clearsBrowsers(browsers)));
       const what = names.length === 1 ? `Deleted “${names[0]}”` : `Deleted ${names.length} sessions`;
       this.tell([what, ...new Set(notes)].join(". "));
     } catch (error) {
@@ -321,6 +352,9 @@ export class Manage extends Store {
       this.stands({ ids: left, all: null });
       await this.weigh(problem.code === "changed" ? new Problem("Something changed since you were asked. Look at it again.") : problem);
     }
+    this.drops(gone);
+  }
+  private drops(gone: string[]) {
     if (gone.length) this.leaves(gone);
     for (const id of gone) this.desk.drops(id);
   }

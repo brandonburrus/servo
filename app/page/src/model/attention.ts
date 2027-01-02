@@ -2,23 +2,25 @@ import type * as Servo from "servo-protocol";
 import { type CallKind, callIn } from "./calls";
 import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
+import type { OwnUpdates } from "./host";
 import type { Place } from "./place";
 import { isPending } from "./pulls";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { CHATS } from "./sidebar";
 import { Store } from "./store";
+import { Updates } from "./updates";
 
 /** One thing that waits for the owner and is not in the conversation they read. */
 export interface Waiting {
   /** The same as long as it is about the same. It begins with the kind. */
   key: string;
-  icon: "circle-x" | "triangle-alert" | "arrow-right-left" | "git-pull-request-arrow" | "message-circle-question-mark" | "calendar-clock" | "brain" | "lightbulb";
+  icon: "circle-x" | "triangle-alert" | "arrow-right-left" | "git-pull-request-arrow" | "message-circle-question-mark" | "calendar-clock" | "brain" | "lightbulb" | "download";
   /** What a session calls the owner for, whose icon and color it has. */
   call?: CallKind;
   text: string;
-  /** What its button says, and does. */
-  act: string;
+  /** What its button says, and does. Without one there is nothing to do but to wait. */
+  act?: string;
   does: () => void;
   /** It can't go on without the owner. */
   isUrgent: boolean;
@@ -61,12 +63,17 @@ export class Attention extends Store {
   private away = new Set<string>();
   private memories: Counts = {};
 
-  constructor(private readonly server: () => Server) {
+  private readonly updates: Updates;
+
+  constructor(private readonly server: () => Server, updates?: OwnUpdates) {
     super();
+    this.updates = new Updates(updates);
+    this.updates.subscribe(() => this.changed());
   }
 
   /** Ask what the automations did, once, since Servo tells it once. */
   begin() {
+    this.updates.begin();
     if (this.hasAsked) return;
     this.hasAsked = true;
     this.server().call("automations.news", {}, (it) => {
@@ -106,7 +113,7 @@ export class Attention extends Store {
   /** All that waits, as the terminal has it: what needs the owner first. `nameOf` is the name of a model. */
   of(at: Conversation, place: Place, hasSide: boolean, nameOf: (model: string) => string): Waiting[] {
     const { desk } = place;
-    const all = [...(hasSide ? [] : this.sessions(desk, at, place)), ...this.ofSession(at, place, nameOf), ...this.counted(at, place)];
+    const all = [...(hasSide ? [] : this.sessions(desk, at, place)), ...this.ofSession(at, place, nameOf), ...this.counted(at, place), ...this.update(place)];
     // What is over and comes back is new.
     for (const key of this.away) {
       const [kind, of] = key.split(" ");
@@ -168,6 +175,21 @@ export class Attention extends Store {
         icon: "message-circle-question-mark", text: "Your side question has an answer", act: "Show", does: () => at.slash.showSide(), drop: () => at.slash.leavesSide(),
       }));
     return all;
+  }
+
+  private update(place: Place): Waiting[] {
+    const { updates } = this;
+    const { state } = updates;
+    if (!state) return [];
+    const { version } = state;
+    const line = (text: string, act?: string, does = () => {}): Waiting[] =>
+      [{ key: `update ${state.is}`, icon: state.is === "failed" ? "triangle-alert" : "download", text, ...(act ? { act } : {}), does, isUrgent: false, isNews: false, drop: () => updates.drop() }];
+    switch (state.is) {
+      case "found": return line(`Servo ${version} is available`, "Install", () => void updates.install());
+      case "installing": return line(`Servo ${version} is being installed`);
+      case "installed": return line(`Servo ${version} is installed`, "Restart", () => place.restarts());
+      case "failed": return line(state.why, "Try again", () => void updates.install());
+    }
   }
 
   private counted(at: Conversation, place: Place): Waiting[] {

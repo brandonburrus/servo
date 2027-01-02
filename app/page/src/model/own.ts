@@ -1,11 +1,11 @@
+import { hasCommand } from "./system";
 import type { Conversation } from "./conversation";
 import type { Place } from "./place";
 
 /** What a terminal shows of itself, which the app has no use for. */
 const TERMINALS: Record<string, string> = {
-  theme: "/theme changes the colors of a terminal. The app follows the system.",
-  keybinds: "/keybinds lists the keys of a terminal. The app has its own in the menu bar.",
-  voice: "/voice belongs to the terminal",
+  theme: "/theme changes the colors of a terminal. The app’s are in Settings, under Appearance.",
+  keybinds: `/keybinds lists the keys of a terminal. The app’s are in ${hasCommand ? "Settings, under Shortcuts" : "the search, Ctrl+K"}.`,
   detach: "Close the window, and the session goes on",
 };
 
@@ -70,6 +70,10 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
     case "btw":
       if (at.isBlank) at.slash.sayOf(name, "There is no conversation to ask about yet");
       else at.slash.showSide();
+      return true;
+    case "voice":
+      if (place.desk.dictation.isThere) at.dictates?.();
+      else at.slash.sayOf(name, "Dictation is turned off, or there is no speech program for this computer");
       return true;
     case "usage":
       place.toPage({ is: "usage" });

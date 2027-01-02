@@ -455,7 +455,7 @@ pub trait ChangeSource: Send + Sync {
         -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
     async fn commands(&self, session: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>>; // a set for each that changed a file
 }
-pub enum ChangeView { Turn, OneTurn { turn_id: TurnId }, Command { call: String }, Session, Uncommitted, Branch, Agent { id: String } } // OneTurn: the last two turns. Neither it nor Command is in a list
+pub enum ChangeView { Turn, OneTurn { turn_id: TurnId }, Command { call: String }, Session, Uncommitted, Branch, Commit { id: String }, Agent { id: String } } // OneTurn: the last two turns. Neither it, Command, nor Commit is in a list
 pub struct ChangeSet { pub view: ChangeView, pub about: String, pub files: Vec<ChangedFile>, pub notes: Vec<String> }
 pub struct ChangedFile {
     pub path: String, pub renamed_from: Option<String>,

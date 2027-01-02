@@ -1777,6 +1777,13 @@ impl SessionSurfaces for Manager {
         self.installed(session, |installed| installed.canvases.clone())?
     }
 
+    fn mcp_views(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_plugin_sdk::SessionMcpViews>> {
+        self.installed(session, |installed| installed.mcp_views.clone())?
+    }
+
     fn widgets(
         &self,
         session: &Arc<dyn SessionHandle>,

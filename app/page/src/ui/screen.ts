@@ -1,7 +1,8 @@
 import type { FitAddon, ITheme, Terminal as Ghostty } from "ghostty-web";
 import { Store } from "../model/store";
 import { zoomAt } from "./zoom";
-import { type Drawn, Marks, type Terminal, isOfApp, shortened, typedBy } from "../model/terminals";
+import { isOfApp } from "../model/keys";
+import { type Drawn, Marks, type Terminal, shortened, typedBy } from "../model/terminals";
 
 /** Only who opens a terminal waits for what draws it. */
 let library: Promise<typeof import("ghostty-web")> | null = null;
@@ -160,7 +161,11 @@ export class Screen extends Store implements Drawn {
 
   private isForShell(event: KeyboardEvent): boolean {
     const it = this.it!;
-    if (isOfApp(event)) {
+    if (isOfApp(event, IS_MAC)) {
+      if (event.type === "keydown" && !IS_MAC && event.code === "KeyC") {
+        event.preventDefault();
+        document.execCommand("copy");
+      }
       if (event.type === "keydown" && event.metaKey && event.key === "a") {
         event.preventDefault();
         it.selectAll();
@@ -185,11 +190,15 @@ export class Screen extends Store implements Drawn {
     const parts: Uint8Array[] = [];
     let from = 0;
     for (const { at, is } of found) {
+      if (is === "+" || is === "-") {
+        this.of.pastes(is === "+");
+        continue;
+      }
       parts.push(bytes.subarray(from, at));
       from = at;
       if (is === "A") this.prompts += 1;
       parts.push(this.text.encode(is === "A" || is === "B" ? anchor(this.prompts) : NO_ANCHOR));
-      this.of.marks(is === "C");
+      this.of.marks(is);
     }
     parts.push(bytes.subarray(from));
     const all = new Uint8Array(parts.reduce((size, it) => size + it.length, 0));
@@ -355,19 +364,23 @@ export function theme(): ITheme {
     }
     return `#${[...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((it) => it.toString(16).padStart(2, "0")).join("")}`;
   };
-  const ground = ["var(--sheet)"];
+  /** What the owner's theme has for it, or else `or`. */
+  const given = (name: string, or: string) => `var(--tm-${name},${or})`;
+  const ground = [given("background", "var(--sheet)")];
   const mixed = (color: string, other: string, share: number) => over(...ground, `color-mix(in srgb,${color} ${share}%,${other})`);
-  const [ink, dim] = [over(...ground, "var(--ink)"), over(...ground, "var(--dim)")];
+  const [ink, dim] = [over(...ground, given("text", "var(--ink)")), over(...ground, "var(--dim)")];
   const isLight = own.classList.contains("light");
   const strong = isLight ? "#000" : "#fff";
   const colors = Object.entries(isLight ? LIGHT : DARK).flatMap(([name, from]) => [
-    [name, over(...ground, from)], [`bright${name[0]!.toUpperCase()}${name.slice(1)}`, mixed(from, strong, 80)],
+    [name, over(...ground, given(name, from))],
+    [`bright${name[0]!.toUpperCase()}${name.slice(1)}`, over(...ground, given(`bright-${name}`, `color-mix(in srgb,${given(name, from)} 80%,${strong})`))],
   ]);
   const now: ITheme = {
-    ...Object.fromEntries(colors), background: over(...ground), foreground: ink, cursor: over(...ground, "var(--accent)"),
-    selectionBackground: over(...ground, "var(--sel)"), selectionForeground: ink,
-    black: isLight ? ink : DARK_BLACK, brightBlack: dim,
-    white: isLight ? mixed("var(--dim)", "#fff", 45) : mixed("var(--ink)", "#000", 85), brightWhite: isLight ? mixed("var(--dim)", "#fff", 20) : "#ffffff",
+    ...Object.fromEntries(colors), background: over(...ground), foreground: ink, cursor: over(...ground, given("cursor", "var(--accent)")),
+    selectionBackground: over(...ground, given("selection", "var(--sel)")), selectionForeground: ink,
+    black: over(given("black", isLight ? ink : DARK_BLACK)), brightBlack: over(given("bright-black", dim)),
+    white: over(given("white", isLight ? mixed("var(--dim)", "#fff", 45) : mixed("var(--ink)", "#000", 85))),
+    brightWhite: over(given("bright-white", isLight ? mixed("var(--dim)", "#fff", 20) : "#ffffff")),
   };
   probe.remove();
   return now;

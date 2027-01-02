@@ -6,6 +6,7 @@ import type { Start } from "../model/start";
 import { Awaited, ComingRows } from "./Coming";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { Wrong } from "./ProviderForm";
+import { HERE } from "../model/system";
 
 const WHAT_FOR = "Each session then shows the pull request of its branch, and you can read them all beside it";
 /** What Servo does with the sign-in. Only auto-merge ever writes with it. */
@@ -35,7 +36,7 @@ export function GitHubPage({ settings }: { settings: Settings }) {
               <span className="hp">
                 {code ? <>Enter this code on GitHub. {ONLY}</>
                 : via === "none" ? WHAT_FOR
-                : via === "gh" ? "Through gh, the command line tool of GitHub, which is signed in on this Mac"
+                : via === "gh" ? `Through gh, the command line tool of GitHub, which is signed in on ${HERE}`
                 : MAY}
               </span>
             </span>

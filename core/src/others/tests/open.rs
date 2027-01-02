@@ -100,6 +100,7 @@ impl Open {
             automation: false,
             no_messages: false,
             waits_for: Vec::new(),
+            wants_browser: false,
             news: None,
         };
         let mut file = HostFiles::new(home.0.path())

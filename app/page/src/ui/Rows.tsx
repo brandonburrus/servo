@@ -9,7 +9,7 @@ import { beganBy, leadOf } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
-import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
+import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
@@ -20,8 +20,10 @@ import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
 import { CanvasCard } from "./Canvas";
+import { McpViewCard } from "./McpView";
 import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
+import { PullOffer } from "./PullOffer";
 import { noteIcon } from "../model/commands";
 import { Icon, Line, Ui, WorkIcon } from "./icons";
 import { Counts } from "./Changes";
@@ -400,7 +402,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
       <div className="mec">
         {sent.filter((it) => it.is === "picture" && it.data).map((it) => <Picture key={it.tag} name={spelled(it.name)} url={urlOf(it)} />)}
         {pictures && images.map((it, n) => <StoredPicture key={n} file={it} pictures={pictures} />)}
-        {began ? <BeganCard it={began} at={at} order={order} words={(text || notes.length > 0 || rest.length > 0) && words} /> : <div className="me">{words}</div>}
+        {began ? <BeganCard it={began} at={at} order={order} words={(text || notes.length > 0 || rest.length > 0) && words} /> : <div className="me mkd">{words}</div>}
       </div>
     </div>
   );
@@ -526,13 +528,15 @@ export const RowView = memo(
       case "question":
       case "outside": {
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
-        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (isOfPage(block.from) && readBeside(block.message)))) return null;
         if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (row.isNow || (isLive && !(block.kind === "command" && block.ran === "job"))) return <Live row={row} at={at} />;
         return isRemark(block) ? <StepRow row={row} at={at} text="From GitHub, with your message" isQuiet /> : <StepRow row={row} at={at} />;
       }
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
+        if (block.mcp_view) return <McpViewCard at={at} block={block} />;
+        if (block.pull) return <PullOffer at={at} block={block} />;
         if (block.canvas) return <CanvasCard at={at} block={block} />;
         if (block.plan) return <PlanNote at={at} block={block} isOpen={opens(block) ? row.isOpen : null} press={() => at.transcript.toggle(row.id)} />;
         return <Note text={block.text} order={block.order} icon={noteIcon(block)} />;

@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type How, type Mark, type Name, moved, namesOf, tagOf } from "./names";
-import { FROM as FROM_BROWSER } from "./browser/marks";
+import { isOfPage } from "./browser/marks";
 import { type Said, mentionOf } from "./mention";
 import { Problem, type Server } from "./server";
 
@@ -429,7 +429,7 @@ export class Attachments {
     }
     for (const it of beside) {
       if (isTerminal(it.from)) this.holds(`@${it.from}`, { name: TERMINAL, path: null, is: "terminal", shown: it.text });
-      else if (it.from !== FROM_GITHUB && it.from !== FROM_BROWSER) this.quotes.push(it);
+      else if (it.from !== FROM_GITHUB && !isOfPage(it.from)) this.quotes.push(it);
     }
     this.marks = names.filter((it) => !isTyped(it) && !this.at(text, it)).map((it) => ({ from: it.from, to: it.end, is: "pasted" }));
     return [text, ...lost].filter(Boolean).join(" ");

@@ -2,6 +2,7 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::permission::spell::spell;
 use super::*;
 use servo_agent_plugin_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::view::PullNote;
 use servo_agent_plugin_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, asked_line, ended_caption, held_line, hook_caption,
@@ -854,6 +855,10 @@ impl Conversation {
                         Self::safe(address);
                         Self::safe(name);
                     }
+                    GrantRequest::PageSite { page, site, .. } => {
+                        Self::safe(page);
+                        Self::safe(site);
+                    }
                     GrantRequest::Upload { site, files, .. } => {
                         Self::safe(site);
                         files.iter_mut().for_each(Self::safe);
@@ -874,12 +879,17 @@ impl Conversation {
                 unreadable,
                 agent,
                 shell,
+                view,
                 ..
             } => {
                 if let Some(shell) = shell {
                     permission::spell::spell(&mut shell.name);
                     permission::spell::spell(&mut shell.dir);
                     shell.changed.iter_mut().for_each(permission::spell::spell);
+                }
+                if let Some(view) = view {
+                    permission::spell::spell(&mut view.title);
+                    permission::spell::spell(&mut view.server);
                 }
                 permission::spell::spell_question(line, items, unreadable);
                 if let Some(agent) = agent {
@@ -1075,6 +1085,10 @@ impl Conversation {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
             EventPayload::PluginEvent { plugin, kind, data } => {
+                if let Some(pull) = PullNote::read(&plugin, &kind, &data) {
+                    self.feedback(pull.text());
+                    return true;
+                }
                 match WorkflowNews::read(&plugin, &kind, &data) {
                     Some(WorkflowNews::Asked { workflow, line, .. }) if line.starts_with('/') => {
                         self.asked_for_workflow(&workflow, line)
@@ -1507,10 +1521,12 @@ impl Conversation {
                 rerun,
                 agent,
                 shell,
+                view,
             } => self.permission_requested(
                 permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
                     .asked_by(agent)
-                    .in_shell(shell),
+                    .in_shell(shell)
+                    .of_view(view),
             ),
             EventPayload::PermissionResolved {
                 permission_id,
