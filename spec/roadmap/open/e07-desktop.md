@@ -59,7 +59,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F160 — Linux app** (M18) (P1) (after `F71`) ([ADR-0189](../../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [x] **S1159** — Name keys and places in the page by its system, also in `servo web`, and put all that calls macOS in the shell behind one border, with nothing changed on the Mac. ([tests](../../../app/page/test/system.test.ts))
   - [x] **S730** — Run the Mac app's shell and page on Linux, with WebKit's sandbox on, and try the real app in CI. ([app](../../../app/shell/test/linux.py), [page](../../../app/page/e2e/linux.test.ts))
-  - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
+  - [x] **S752** — Notify through the desktop, where a permission can be refused and a session opened. ([code](../../../app/shell/src/linux/notices.rs), [E2E](../../../app/shell/test/linux.py), `a notification says what a session wants, and refuses it`)
   - [ ] **S753** — Build a `.deb` for both processors, with WebKit's sandbox working on current Ubuntu, and open it with `servo app`.
   - [ ] **S754** — Attach the packages to releases once the apps are public, and update the app after the administrator's password, through a small program that takes nothing from the owner's side.
   - [ ] **S755** — Show canvases on Linux, each in a web view and a process of its own with its own proxy, and prove it with the frame's test.

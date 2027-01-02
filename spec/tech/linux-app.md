@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Linux app
 
-**Status**: Approved by the owner on 2027-01-01, being built. The owner approved how the window looks. Notifications, the package, and updates are still to come · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2027-01-01, being built. The owner approved how the window looks. The window, its notifications, and the package are built. Updates and the release files are still to come · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`) · **Decisions**: [ADR-0189](../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)
 
 The [Mac app](mac-app.md) built for Linux: the same page in `app/page`, and the same [Tauri](https://tauri.app) shell in
@@ -90,7 +90,8 @@ the app runs, the sessions' hosts [leave this to it](detached-sessions.md#while-
 - **What [the Mac app does](mac-app.md#carrying-servo) holds here too**: two versions that meet, and
   the environment that is read from the login shell once, because a program started from a menu may
   lack it.
-- **`servo app`** starts `servo-app` with the current folder, and says how to get it when there is none. Both are refused
+- **`servo app`** starts the `servo-app` beside this `servo`, or else the first on `PATH`, with the current folder. It says how
+  to get it when there is none, and what to use instead where there is no desktop. Both are refused
   for the agent. Until the owner makes the app public, the help leaves it out, as [on the Mac](mac-app.md#servo-app).
 - **WebKitGTK is the system's**, so the package asks for it and the system keeps it current.
 - **A host that the app starts** has to live on when the app ends or is ended for its use of memory.
@@ -208,7 +209,8 @@ the page sees Linux.
 | The real app | On a virtual screen, driven through WebKit's own driver with a real `servo rpc` and a scripted model: a folder, a message, an answer, a terminal, the settings, a second start with and without a folder, closed while a session works | CI |
 | Security | The sandbox's processes are there; no network from the page; a call that is not on the list; any argument but a folder; started as `root`; no `bubblewrap`; the variables that turn the sandbox off | CI |
 | Notifications | Against a stand-in for the desktop's service: each event; `No` in time, too late, and for a question that is not a permission; a desktop without buttons; a title with marks, line breaks, and direction characters | CI |
-| Packages | Installed, started, and removed on Ubuntu 24.04, 26.04, and Debian 13, with Ubuntu's AppArmor rule in force; purged, with nothing left but the owner's own files | CI, on both processors |
+| Packages | Installed, used, and purged on Ubuntu 24.04 and 26.04. On 24.04 it is checked first that no program gets a sandbox without a rule | CI |
+| Packages | The same on Debian 13 and on ARM | By hand, before the first public release |
 | Updating | From the version before, and from a candidate to its release; a wrong checksum; an older version and another package in the release; the program started with an argument; `servo` started through `pkexec`; a refused password; no `pkexec`; sessions that work go on | CI |
 | Real desktops | GNOME and KDE on Wayland and X11, an NVIDIA card, two screens with different scales, Chinese and Japanese input, a screen reader (Orca) | By hand, before the first public release |
 

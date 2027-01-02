@@ -1,6 +1,9 @@
 """Start the real app of Linux on a screen that nobody sees, and use its windows as an owner would.
 
     python3 test/linux.py <servo-agent-app> <servo>
+    python3 test/linux.py installed
+
+The second one uses the app of the installed package.
 
 It needs `xvfb`, `dbus`, `openbox`, `xdotool`, `bubblewrap`, and `python3-gi`, and does not run as root, as the app
 doesn't either. The app gets a home folder and an environment of its own.
@@ -159,6 +162,14 @@ def on_screen(app, home):
         xdotool("key", "alt+F4")
         until("the app ends, though its page hangs", lambda: not named(shell.pid, "servo-app"))
         print("a page that hangs does not hold the window open")
+
+        until("no window is left", lambda: in_front() != "Servo")
+        assert subprocess.run([Path(app).with_name("servo"), "app"], cwd=project).returncode == 0
+        until("`servo app` opens the window", lambda: in_front() == "Servo")
+        xdotool("key", "alt+F4")
+        # It runs below no process of the test.
+        until("the app ends", lambda: subprocess.run(["pgrep", "--runstates", "D,R,S", "-x", "servo-app"], capture_output=True).returncode == 1)
+        print("`servo app` opens it")
     finally:
         for it in started:
             if it.poll() is None:
@@ -238,7 +249,8 @@ def ends(servo, env):
 
 
 def main():
-    app, servo = (Path(it).resolve() for it in sys.argv[1:3])
+    installed = sys.argv[1:] == ["installed"]
+    app, servo = (Path(it).resolve() for it in (["/usr/bin/servo-app", "/usr/bin/servo"] if installed else sys.argv[1:3]))
     if sys.argv[3:] == ["--inside"]:
         wm = subprocess.Popen(["openbox"], stderr=subprocess.DEVNULL)
         try:
@@ -252,17 +264,17 @@ def main():
         # The app uses the `servo` beside it, as in the package.
         beside = Path(home, "bin")
         beside.mkdir()
-        shutil.copy(app, beside / "servo-app")
-        shutil.copy(servo, beside / "servo")
-        for it in beside.iterdir():
-            it.chmod(0o700)
-        inside = [sys.executable, __file__, beside / "servo-app", beside / "servo", "--inside"]
+        if not installed:
+            app, servo = shutil.copy(app, beside / "servo-app"), shutil.copy(servo, beside / "servo")
+            for it in beside.iterdir():
+                it.chmod(0o700)
+        inside = [sys.executable, __file__, app, servo, "--inside"]
         screen = ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24", "dbus-run-session", "--", *inside]
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "SHELL": "/bin/bash", "LANG": "C.UTF-8", "NO_AT_BRIDGE": "1"}
         try:
             sys.exit(subprocess.run(screen, env=env).returncode)
         finally:
-            ends(beside / "servo", env)
+            ends(servo, env)
 
 
 if __name__ == "__main__":

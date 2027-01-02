@@ -199,7 +199,8 @@ jobs:
     name: Linux app
     needs: [plan, servo-build]
     if: needs.plan.outputs.app == 'true'
-    runs-on: ubuntu-latest
+    # The oldest Ubuntu that the app is for. What is built here runs on newer ones too.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -233,6 +234,46 @@ jobs:
         env:
           SERVO_BIN: ${{ github.workspace }}/target/debug/servo
         run: task linux:test
+      - name: Pack the app
+        env:
+          # This `servo` is a large one, and the package is for the tests alone.
+          DPKG_DEB_COMPRESSOR_LEVEL: "1"
+        run: |
+          strip -o "$RUNNER_TEMP/servo" target/debug/servo
+          python3 scripts/linux-package.py app/shell/target/debug/servo-agent-app "$RUNNER_TEMP/servo" target/linux
+      - name: Install the package, and use the app from it
+        run: app/shell/test/package.sh target/linux/*.deb --needs-its-rule
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-package
+          path: target/linux/*.deb
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # The same package on the newest Ubuntu.
+  linux-app-newest:
+    name: Linux app on the newest Ubuntu
+    needs: [plan, linux-app]
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends dbus-daemon xvfb xauth openbox xdotool python3-gi
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-package
+          path: target/linux
+      - name: Install the package, and use the app from it
+        run: app/shell/test/package.sh target/linux/*.deb
 
   # What the app's page does, in three jobs side by side. None needs a Mac, and none compiles `servo`.
   # First its model, with the sessions of the `servo` of this commit.
@@ -556,7 +597,8 @@ jobs:
     name: Build servo
     needs: plan
     if: needs.plan.outputs.e2e == 'true' || needs.plan.outputs.app == 'true'
-    runs-on: ubuntu-latest
+    # One job that uses it, the Linux app's, is on this older Ubuntu, where a newer one's build does not start.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

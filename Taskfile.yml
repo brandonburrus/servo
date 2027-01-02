@@ -420,6 +420,14 @@ tasks:
       - cargo build --locked
       - python3 test/linux.py target/debug/servo-agent-app "${SERVO_BIN:-{{.ROOT_DIR}}/target/debug/servo}"
 
+  linux:package:
+    desc: Build the Linux app and pack it with `servo` into a .deb in target/linux (needs Linux, WebKitGTK, and dpkg-deb)
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --profile dist --locked
+      - cargo build --manifest-path app/shell/Cargo.toml --release --locked
+      - python3 scripts/linux-package.py app/shell/target/release/servo-agent-app target/dist/servo target/linux
+
   # CI sets SERVO_BIN to the one that its end-to-end jobs use, so nothing is compiled there.
   mac:servo:
     internal: true

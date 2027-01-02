@@ -36,15 +36,39 @@ pub fn begin(app: Builder<Wry>) -> Builder<Wry> {
 fn refuse(problem: &str) -> ! {
     eprintln!("{problem}");
     if gtk::init().is_ok() {
-        let said = gtk::MessageDialog::new(
-            None::<&gtk::Window>,
-            gtk::DialogFlags::MODAL,
-            gtk::MessageType::Error,
-            gtk::ButtonsType::Close,
-            problem,
-        );
+        // A newer GTK reads each picture in a sandbox, also those of a title bar, and ends the program where
+        // that fails. So there is none in this window, since a missing sandbox may be what it is about.
+        let said = gtk::Window::new(gtk::WindowType::Toplevel);
         said.set_title("Servo");
-        said.run();
+        said.set_decorated(false);
+        said.set_position(gtk::WindowPosition::Center);
+        said.set_border_width(24);
+        let parts = gtk::Box::new(gtk::Orientation::Vertical, 24);
+        let text = gtk::Label::new(Some(problem));
+        text.set_line_wrap(true);
+        text.set_max_width_chars(60);
+        text.set_xalign(0.0);
+        text.set_selectable(true);
+        let close = gtk::Button::with_label("Close");
+        close.set_halign(gtk::Align::End);
+        close.connect_clicked(|_| gtk::main_quit());
+        parts.add(&text);
+        parts.add(&close);
+        said.add(&parts);
+        said.connect_delete_event(|_, _| {
+            gtk::main_quit();
+            gtk::glib::Propagation::Stop
+        });
+        said.connect_key_press_event(|_, key| {
+            if key.keyval() == gtk::gdk::keys::constants::Escape {
+                gtk::main_quit();
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        said.show_all();
+        close.grab_focus();
+        gtk::main();
     }
     std::process::exit(2);
 }
