@@ -1,0 +1,216 @@
+---
+title: Slash Commands
+description: "Reference the slash commands available in the Servo terminal interface."
+order: 50
+---
+
+Lines you type that start with `/` are handled by the terminal interface and are
+not sent to the model. Text you paste is never a command: a pasted
+`/Users/me/notes.md` goes to the model as text. Run `/help` to list every
+command available in your build, including commands added by plugins.
+
+## Built-in commands
+
+| Command | Action |
+|---|---|
+| `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
+| `/sessions [title \| cmd]` | See the running sessions of every project and the saved ones of this one, and go to one, or use one of its [other forms](#what-sessions-can-do) (`/resume` is an alias) |
+| `/fork [turn] [--here] [--files turn\|now]` | Try another direction in a copy of this session, in a worktree of its own |
+| `/fork take [session] [--undo]` | Bring what a copy did back into your files, or put it back |
+| `/handoff [@agent \| /workflow] [what comes next]` | Start a fresh session, an agent, or a workflow with a message that this session's model writes and you edit |
+| `/rename <name>` | Give this session a name, which listings show in place of its first message |
+| `/detach` | Leave the session running and close the terminal interface |
+| `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
+| `/model [provider/model]` | Choose the model from every configured provider, or switch to one by name |
+| `/provider [add \| rm \| test]` | List the providers, or set up, remove, or test one |
+| `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
+| `/mcp [command]` | Open the page of MCP servers and what they offer, or run one of its typed forms (contributed by the `mcp` plugin) |
+| `/<server>:<prompt> [arguments]` | Send a message that an MCP server words, one command for each prompt it offers (contributed by the `mcp` plugin) |
+| `/worktree [command]` | Look through the repository's git worktrees, go to the session in one, create one and switch to it, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/undo` | Show what going back to before a change does to your files, restore them once you confirm, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
+| `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and comment on how each one changed |
+| `/auto-merge [PR#...] [words]` | Take the session's pull requests to a merge: have the model look after checks, comments, and conflicts, then merge after your yes, or use one of `status`, `stop`, and `configure` (from the [auto_merge plugin](/reference/built-in-plugins/auto-merge/)) |
+| `/plan [what \| cancel]` | Have Servo plan with you before it changes anything, or open the plan and its tasks (from the [plan plugin](/reference/built-in-plugins/plan/)) |
+| `/goal [goal]` | Say what has to be true at the end and have Servo go on until it is, or use one of `pause`, `resume`, and `end` (from the [goals plugin](/reference/built-in-plugins/goals/)) |
+| `/cost` | Show what the session and its agents have spent, by agent, by message, or by model, and how much of each limit is used |
+| `/usage [--since <date>]` | Show the requests, tokens, and cost of each model and day, for this session, this project, or all sessions |
+| `/btw [question]` | Ask the model a side question about the conversation, answered in a sidebar that leaves no trace, or open the last one again (from the [btw plugin](/reference/built-in-plugins/btw/)) |
+| `/voice` | Speak into the prompt field, or stop (from the [voice plugin](/reference/built-in-plugins/voice/)) |
+| `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
+| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | Look through this session's background jobs and their logs, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
+| `/critic [what to look at]` | Have a read-only agent on another company's model look for problems in the last answer and in the changes of the session (from the [agents plugin](/reference/built-in-plugins/agents/)) |
+| `/automation` | See the tasks that Servo starts by itself, open their runs, and turn one on or off (from the [automations plugin](/reference/built-in-plugins/automations/)) |
+| `/widgets [new <what>]` | Have Servo make a widget, or turn yours on and off, move, and remove them (from the [widgets plugin](/reference/built-in-plugins/widgets/)) |
+| `/workflows [command]` | Watch the running workflow, repair or stop it, see it as a diagram, or start one (from the [workflows plugin](/reference/built-in-plugins/workflows/)) |
+| `/plugin [command]` | Open a page of the plugins and [Agent Plugins](/docs/customize/agent-plugins/). `ls` (or `list`) prints them, `add`, `update`, and `rm` change your Agent Plugins, and `enable` and `disable` turn one on or off |
+| `/github [sign-in\|sign-out]` | See who is signed in to GitHub, sign in with a code, or sign out (from the [GitHub plugin](/reference/built-in-plugins/github/)) |
+| `/memory` | Look through what Servo remembers, and edit, approve, or undo it (from the [memory plugin](/reference/built-in-plugins/memory/)) |
+| `/reflect [here\|review\|setup]` | See what Servo learned from finished sessions, undo it, have it read the open session now, or set it up (from the [reflection plugin](/reference/built-in-plugins/reflection/)) |
+| `/permissions [command]` | Look through and change what decides a command before it runs (`ls` or `list`, the default), set the mode with `all`, `auto`, or `manual`, or take back an answer with `forget` |
+| `/sandbox` | Open the Sandbox part of `/permissions`: what this session's commands can change, read, and reach |
+| `/inspect` | Look through everything that happened in the session |
+| `/storage [sessions \| trim]` | Show the disk space stored sessions take, pick one of the largest to keep or trim, or remove old files |
+| `/theme [name]` | Switch the color theme and save it, or pick one from a list that previews each theme |
+| `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
+| `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/import [tool]` | Copy your instructions, MCP servers, and command rules from other coding tools |
+| `/update [auto [on\|off]]` | Install the newest version of Servo, or show, turn on, or turn off automatic updates |
+| `/changelog` | See what changed in the running version and every earlier one |
+| `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
+| `/help [command]` | Find a command, agent, or skill, or explain one command by name, alias, or subcommand path |
+| `/quit` | End the session and exit the terminal interface (`/exit` and `/q` also work) |
+
+The commands that act on the session, such as `/model`, `/config`, and `/reload`,
+come from the [commands plugin](/reference/built-in-plugins/commands/).
+
+### What `/sessions` can do
+
+| Form | Action |
+|---|---|
+| `title` | Go straight to a session by words from its title or an ID prefix |
+| `search <text>` | Find a session by what was said in it |
+| `export [file]` | Write this session to a file |
+| `archive`, `unarchive` | Hide another session from the list, or bring it back |
+| `keep [off]` | Keep this session's files from being removed to free disk space |
+| `rm` | Delete another session for good, after a question |
+
+## `/help` and `/quit`
+
+With no argument, `/help` opens a screen that lists every command in the current
+build by topic, with the [agents](/reference/built-in-plugins/agents/) and
+[skills](#skills) you have set up after them. It runs nothing and sends nothing
+to the model.
+
+| Key | Action |
+|---|---|
+| `Up`, `Down`, `j`, `k`, `Home`, `End` | Move through the list |
+| `Enter` or `Right` on a topic | Open the topic |
+| `Enter` on a command, skill, or agent | Close the screen and write it in the prompt, ready to finish and send |
+| `/` | Search names, aliases, subcommands, agents, skills, and help text |
+| `PageUp`, `PageDown` | Scroll the help of the selected row |
+| `Esc` or `Left` | Go back one step |
+| `Ctrl+C` | Close the screen |
+
+`Esc` on the list of topics closes the screen. Text that was already in the
+prompt stays there, after what `Enter` wrote. Choosing an agent writes
+`/agents start --agent <name>`, ready for the task.
+
+In a terminal under 110 columns wide, the screen shows one list at a time.
+`Enter` on a command then opens its help, and `Enter` again writes it in the
+prompt.
+
+Pass a command name, an alias, or a subcommand path to print only that command's
+help in the conversation. `/help q` explains `/quit`, and `/help jobs list` (or
+`/help /jobs list`) explains the `list` subcommand. A command with subcommands
+lists them in a **Subcommands** table with each full spelling, so `/help jobs`
+shows `list`, `logs`, and `kill`.
+
+`--help` or `-h` right after a command opens the same page without running it, as
+in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
+text, so `/btw what does --help do` asks the model.
+
+`/quit` exits the terminal interface and ends the session, which is saved, so you can
+resume it later. `/exit` and `/q` are aliases. While a turn, an agent, or a background
+job is still running, it
+[asks first](/reference/configuration/keybinds/#question-before-leaving) whether to leave
+the session running or to stop it. While another terminal shows the session, it closes
+only this one. [`/detach`](/reference/slash-commands/detach/) leaves without a question.
+
+## `/reload` and `/plugin`
+
+`/reload` is explicit and idle-only. It rebuilds the plugin set from the current
+config and re-renders the system prompt, then swaps hooks, commands, provider,
+executor, context policy, and slash commands for subsequent turns. A turn or
+plugin command still running is refused rather than interrupted. A failed reload
+reports the error and leaves the previous wiring in place; a successful one
+commits `session.reloaded`.
+
+`/new`, `/sessions`, and `/fork` route to the slash commands of the plugins the
+session they open loaded, so a plugin turned off or on since the previous
+session was opened is off or on there.
+
+`/plugin` opens a page of the plugins and your
+[Agent Plugins](/docs/customize/agent-plugins/). It turns them on or off in your user
+config, with the same validation and refusals as
+[`servo plugin`](/reference/commands/plugin/). A change applies at once, or when
+the running turn ends, so it needs no `/reload`. A plugin that owns a frontend
+takes effect in the next session, because neither replaces the surface.
+
+## Command pages
+
+- [`/new`](/reference/slash-commands/new/)
+- [`/fork`](/reference/slash-commands/fork/)
+- [`/handoff`](/reference/slash-commands/handoff/)
+- [`/rename`](/reference/slash-commands/rename/)
+- [`/sessions`](/reference/slash-commands/sessions/)
+- [`/detach`](/reference/slash-commands/detach/)
+- [`/copy`](/reference/slash-commands/copy/)
+- [`/model`](/reference/slash-commands/model/)
+- [`/provider`](/reference/slash-commands/provider/)
+- [`/effort`](/reference/slash-commands/effort/)
+- [`/mcp`](/reference/slash-commands/mcp/)
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
+- [`/undo`](/reference/slash-commands/undo/)
+- [`/diff`](/reference/slash-commands/diff/)
+- [`/cost`](/reference/slash-commands/cost/)
+- [`/usage`](/reference/slash-commands/usage/)
+- [`/btw`](/reference/slash-commands/btw/)
+- [`/voice`](/reference/slash-commands/voice/)
+- [`/compact`](/reference/slash-commands/compact/)
+- [`/jobs`](/reference/slash-commands/jobs/)
+- [`/agents`](/reference/slash-commands/agents/)
+- [`/critic`](/reference/slash-commands/critic/)
+- [`/automation`](/reference/slash-commands/automation/)
+- [`/widgets`](/reference/slash-commands/widgets/)
+- [`/plugin`](/reference/slash-commands/plugin/)
+- [`/github`](/reference/slash-commands/github/)
+- [`/memory`](/reference/slash-commands/memory/)
+- [`/reflect`](/reference/slash-commands/reflect/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
+- [`/inspect`](/reference/slash-commands/inspect/)
+- [`/storage`](/reference/slash-commands/storage/)
+- [`/theme`](/reference/slash-commands/theme/)
+- [`/keybinds`](/reference/slash-commands/keybinds/)
+- [`/config`](/reference/slash-commands/config/)
+- [`/import`](/reference/slash-commands/import/)
+- [`/update`](/reference/slash-commands/update/)
+- [`/changelog`](/reference/slash-commands/changelog/)
+- [`/reload`](/reference/slash-commands/reload/)
+
+## Skills
+
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for
+it, `/<name>`. It sends the skill's instructions, followed by
+`ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts
+with the skill loaded. The transcript shows your line and a `Loaded 1 skill`
+row, not the skill's text.
+
+`/help` lists skills last, under **Skills**. `/help <skill>` prints the skill's
+scope, path, argument hint, who may invoke it, and the reference files it
+carries. The list that opens as you type `/` marks each skill with `[Skill]`.
+
+A skill also completes after a `/` that begins a later word in the prompt,
+where the list shows only skills and taking one replaces just that word.
+Submitting a prompt that names a skill that way runs it too: every named skill
+loads, and your whole line becomes its `ARGUMENTS` alongside any `@` file
+mentions.
+
+A skill never replaces a built-in or plugin command of the same name; the other
+command wins and a warning at startup says so.
+
+## Plugin commands
+
+Plugins can register slash commands of their own. They appear in `/help`, under
+**Other** when the plugin names no topic, complete from the prompt, and work the same way as built-in commands. Available
+commands depend on the plugins loaded in your build.
+
+## Related
+
+- [Interactive Sessions](/docs/use/steering-and-questions/)
+- [Leave a Session Running](/docs/use/detach/)
+- [servo session](/reference/commands/session/)
+- [Keybinds](/reference/configuration/keybinds/)
