@@ -40,7 +40,9 @@ import { iconUrlOf } from "./FileIcon";
 import { SiteIcon, short as shortAddress } from "./Web";
 import { SaidText, Tip } from "./Mention";
 import { FindInTalk } from "./FindInTalk";
-import { Icon, Line, Ui } from "./icons";
+import { Icon, Line, Ui, WIDE } from "./icons";
+import { PromptPage } from "./PromptPage";
+import "../design/prompt-page.css";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { VIEW_OPENS, type Reader, reader } from "./reader";
@@ -386,10 +388,40 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
+/** Whether the field shows three lines or more, however they came to be. */
+function useIsLong(own: React.RefObject<HTMLElement | null>): boolean {
+  const [isLong, setLong] = useState(false);
+  useEffect(() => {
+    const it = own.current!.querySelector<HTMLElement>(".mdin")!;
+    const eye = new ResizeObserver(() => setLong(it.offsetHeight >= 12 + 3 * 22 - 2));
+    eye.observe(it);
+    return () => eye.disconnect();
+  }, []);
+  return isLong;
+}
+
 function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean; isCovered: boolean;
 }) {
   const field = useRef<FieldHandle>(null);
+  const inline = useRef<FieldHandle>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const isLong = useIsLong(box);
+  const [isPage, setPage] = useState(false);
+  const both = (it: FieldHandle | null) => { inline.current = it; if (!isPageNow.current) field.current = it; };
+  const isPageNow = useRef(false);
+  isPageNow.current = isPage;
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (!isCommand(event) || !event.shiftKey || event.key.toLowerCase() !== "e") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPage((is) => !is);
+    };
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, []);
+  const closes = () => { setPage(false); field.current = inline.current; inline.current?.focus(); };
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
   const typedAt = useRef(-Infinity);
@@ -498,8 +530,8 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎");
   return (
-    <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
-      <Offered finder={finder} />
+    <div ref={box} className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
+      {!isPage && <Offered finder={finder} />}
       <span className="glass drophere" role="status" {...(isOver && at.takesFiles ? { "data-on": "" } : {})}>
         {isOver && at.takesFiles && <><Ui of="paperclip" size={14} />Drop to attach</>}
       </span>
@@ -513,10 +545,19 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
       >
         <span ref={lit} className="lit" aria-hidden>{Array.from({ length: 12 }, (_, n) => <i key={n} />)}</span>
         <AttachedRow at={at} />
+        {(isLong && !isBang) && <button type="button" className="ib rd widen" aria-label="Write in a full page" title={keyed("Write in a full page  ⇧⌘E")} onClick={() => setPage(true)}><Line d={WIDE} size={15} /></button>}
+        {isPage && <PromptPage
+          from={box} field={field} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />} title={at.title ?? null}
+          attach={() => void at.chooseFiles()} send={() => { send(); closes(); }} isEmpty={isEmpty} way={way ?? ""}
+          mic={<Microphone dictation={dictation} press={dictate} isEmpty={!draft} />}
+          text={draft} named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
+          list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)} pressed={(event) => finder.press(event)}
+          change={(text, caret, how) => { if (how === "pasted") finder.got(text); else finder.look(text, caret); at.write(text, how); }}
+        />}
         <div className="frow" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
           {isBang ? <span className="bch"><Ui of="terminal" size={15} /><b>Shell</b></span> : <Plus at={at} field={field} />}
           <Field
-            handle={field} text={draft} hint={hint}
+            handle={both} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
             named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {

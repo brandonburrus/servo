@@ -10,7 +10,7 @@ export const renamed = StateEffect.define<null>();
 const released = StateEffect.define<null>();
 
 const SPANS: Partial<Record<Typed["kind"], Decoration>> = Object.fromEntries(Object.entries({
-  strong: "mb", emphasized: "mi", struck: "ms", code: "mc", link: "mlk", command: "cmd2", bang: "bang", shell: "mcode",
+  underlined: "mu", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", link: "mlk", command: "cmd2", bang: "bang", shell: "mcode",
 }).map(([kind, name]) => [kind, Decoration.mark({ class: name })]));
 const MARK = Decoration.mark({ class: "mk2" });
 const [NAME, PAGE] = ["at", "at onpage"].map((it) => Decoration.mark({ class: it })) as [Decoration, Decoration];
@@ -92,6 +92,8 @@ export class Markdown {
   /** What begins each line that begins with something. */
   begins: { from: number; to: number; kind: Typed["kind"] }[] = [];
   parts: Typed[] = [];
+  /** Every mark is seen, as it is sent. */
+  isPlain = false;
   names: Said[] = [];
   /** Where the caret was before something was selected or the pointer went down, since marks that come would move the text under it. */
   private near = -1;
@@ -144,7 +146,7 @@ export class Markdown {
     const colors = new Map<string, Colored[][]>();
     const all: Range<Decoration>[] = [];
     const whole: Range<Decoration>[] = [];
-    const isNear = (from: number, to: number) => this.near >= from && this.near <= to;
+    const isNear = (from: number, to: number) => this.isPlain || this.near >= from && this.near <= to;
     const isNamed = (from: number, to: number) => this.names.some((it) => it.mention && it.from < to && it.to > from);
     const lineClass = (from: number, name: string, style = "") => all.push(Decoration.line({ attributes: { class: name, ...(style ? { style } : {}) } }).range(from));
     for (const [n, it] of this.parts.entries()) {
@@ -160,7 +162,7 @@ export class Markdown {
           break;
         case "item":
         case "task":
-          lineClass(from, `ml${it.isDone ? " done" : ""}`, `--in:${level}`);
+          if (!this.isPlain) lineClass(from, `ml${it.isDone ? " done" : ""}`, `--in:${level}`);
           break;
         case "rule":
           if (isNear(from, to)) all.push(MARK.range(from, to));
@@ -195,7 +197,10 @@ export class Markdown {
         case "mark": {
           if (from === to) break;
           // What begins a line has its own shape, and the caret is never in it.
-          if (it.near![0] < 0) {
+          if (it.near![0] < 0 && this.isPlain) {
+            all.push(MARK.range(from, to));
+            this.begins.push({ from, to, kind: this.parts[n - 1]!.kind });
+          } else if (it.near![0] < 0) {
             const of = this.parts[n - 1]!;
             const widget = of.kind === "task" ? new Box(said, !!of.isDone)
               : of.kind === "item" ? new Folded(said, "mbu", /\d/.test(said) ? said.trim() : "•")
