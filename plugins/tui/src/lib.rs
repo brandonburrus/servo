@@ -91,6 +91,7 @@ mod tab;
 mod terminal;
 mod tips;
 mod trace;
+mod trail;
 mod upkeep;
 mod usage;
 mod view;
