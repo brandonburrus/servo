@@ -2844,6 +2844,29 @@ export interface DefinedAgents {
   warnings?: Warning[];
 }
 
+/** What a `SKILL.md` says, but for its instructions. */
+export interface DefinedSkill {
+  /** What to type after `/<name>`. */
+  argument_hint?: string | null;
+  description: string;
+  /** Whether an app can change it. One in a folder of another tool it cannot. */
+  editable?: boolean;
+  /** How many other files its folder has. */
+  files?: number;
+  name: string;
+  /** Its `SKILL.md`. */
+  path: string;
+  scope: ConfigScope;
+  starts?: SkillStarts;
+}
+
+export interface DefinedSkills {
+  /** By name. Of two with one name, only the one that is used. */
+  skills: DefinedSkill[];
+  /** The files that could not be read. */
+  warnings?: Warning[];
+}
+
 /** Delete a definition that an app can change. */
 export interface DeleteAgent {
   cwd?: string | null;
@@ -2858,6 +2881,13 @@ export interface DeleteSession {
    * is deleted.
    */
   agreed: Deletion;
+}
+
+/** Delete the `SKILL.md` of a skill that an app can change, and its folder when nothing else is in it. */
+export interface DeleteSkill {
+  cwd?: string | null;
+  hash: Sha256Hex;
+  path: string;
 }
 
 /** A session that is deleted. */
@@ -6360,6 +6390,16 @@ export interface ListSessions {
 export interface ListSettings {
   /** The folder that they are for. Left out, only the owner's config is read. */
   cwd?: string | null;
+}
+
+/** List the skills that a session would find in folders, without those of Agent Plugins. */
+export interface ListSkills {
+  /** The folder that the session would be in. Left out, only the owner's are listed. */
+  cwd?: string | null;
+}
+
+/** List the themes that change the colors of an app. */
+export interface ListThemes {
 }
 
 /** Ask which widgets the owner has. None is started. */
@@ -10342,6 +10382,13 @@ export interface ReadSessionFile {
   id: SessionId;
 }
 
+/** Read one of the `DefinedSkills`, to change it. */
+export interface ReadSkill {
+  /** As it was listed with. */
+  cwd?: string | null;
+  path: string;
+}
+
 /** Read what the session and everything below it spent. */
 export interface ReadSpending {
 }
@@ -12076,6 +12123,29 @@ export interface SkillBlock {
   name: string;
 }
 
+/** Who can start a skill. */
+export type SkillStarts =
+  | "both"
+  | "model"
+  | "nobody"
+  /** Only a person, with `/<name>`. */
+  | "owner"
+  | NewerWord;
+
+export interface SkillText {
+  /** Of the file as it was read, for `WriteSkill` and `DeleteSkill`. */
+  hash: Sha256Hex;
+  /** What the model reads, as Markdown. */
+  instructions: string;
+  skill: DefinedSkill;
+}
+
+export interface SkillWritten {
+  /** Of the file as it is now. */
+  hash: Sha256Hex;
+  path: string;
+}
+
 /** A stored session that could not be read. */
 export interface Skipped {
   id: SessionId;
@@ -13096,6 +13166,29 @@ export interface TextBlock {
   /** Provider metadata for this text, returned untouched. */
   opaque?: ProviderOpaque | null;
   text: string;
+}
+
+/** The colors that a theme has beside those of `dark` or `light`, each as `#rrggbb`. */
+export interface ThemeColors {
+  /** What only an app has. */
+  app?: { [key: string]: string };
+  code?: { [key: string]: string };
+  /** Why its file cannot be used. Then it has no colors. */
+  error?: string | null;
+  /** Whether it is for a light page. */
+  light?: boolean;
+  name: string;
+  page?: string | null;
+  /** Its file, unless it is built in. */
+  path?: string | null;
+  roles?: { [key: string]: string };
+}
+
+export interface ThemeFiles {
+  /** Where the owner's theme files are, whether or not the folder is there. */
+  folder?: string | null;
+  /** The built-in ones with high contrast, then the owner's by name. */
+  themes: ThemeColors[];
 }
 
 /** How much of a thought the terminal surface shows while the model has it. */
@@ -14241,6 +14334,23 @@ export interface WriteHandoff {
   to?: HandoffTo;
 }
 
+/**
+ * Write the skill of this name in the owner's folder or a trusted project's. What the file
+ * says beyond these fields stays as it is.
+ */
+export interface WriteSkill {
+  argument_hint?: string | null;
+  /** A folder of the project, for `ConfigScope::Project`. */
+  cwd?: string | null;
+  description: string;
+  /** Of the file that this changes. Left out for a new one. */
+  hash?: Sha256Hex | null;
+  instructions: string;
+  name: string;
+  scope?: ConfigScope;
+  starts?: SkillStarts;
+}
+
 /** A file that was saved. */
 export interface WrittenFile {
   /** As `FileContent::sha256`, for the next time that it is saved. */
@@ -14366,8 +14476,13 @@ export interface AppCalls {
   "sessions.tell": { params: TellOwner; reply: EmptyResult };
   "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
+  "skills.delete": { params: DeleteSkill; reply: EmptyResult };
+  "skills.list": { params: ListSkills; reply: DefinedSkills };
+  "skills.read": { params: ReadSkill; reply: SkillText };
+  "skills.write": { params: WriteSkill; reply: SkillWritten };
   "storage": { params: ReadStorage; reply: StorageReport };
   "storage.trim": { params: TrimRequest; reply: TrimReport };
+  "themes.list": { params: ListThemes; reply: ThemeFiles };
   "usage": { params: ReadUsage; reply: UsageReport };
   "voice.cancel": { params: CancelVoice; reply: EmptyResult };
   "voice.install": { params: InstallVoice; reply: EmptyResult };

@@ -1,15 +1,17 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Looks, rootOf } from "../model/look";
+import { type Look, type Looks, rootOf } from "../model/look";
 import { BROWSER_OF, PAGES, type PageId, browserOf, found, pagesOf } from "../model/pages";
 import { backOf, homeOf, limitOf, partIn } from "../model/own-pages";
 import type { Settings } from "../model/settings";
+import { freshened } from "../model/themes";
 import { spelled } from "../model/seen";
 import { nameOf } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { Bar, Coming } from "./Coming";
 import { useLight } from "./light";
 import { ClearBrowser } from "./ClearBrowser";
-import { Details, Removing, titleOf as titleOfPart } from "./Details";
+import { Details, titleOf as titleOfPart } from "./Details";
+import { Removing } from "./Forms";
 import { GitHubPage } from "./GitHub";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
@@ -90,6 +92,10 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   }, [isBrowser, roots.join("\n")]);
   const [clears, setClears] = useState(false);
 
+  useEffect(() => {
+    const themes = settings.themes.all && freshened(looks.now.themes, settings.themes.all);
+    if (themes) looks.set({ themes });
+  }, [settings.themes.all]);
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
   const hasTheme = isSearch && THEME_WORDS.includes(text.trim().toLowerCase());
@@ -116,45 +122,48 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
       <WindowButtons host={settings.host} />
       <div className="setw whole">
         <nav
-          className="glass scroll" aria-label="Settings pages"
-          style={{ margin: "8px 0 8px 8px", width: 212, flex: "none", boxSizing: "border-box", borderRadius: "var(--corner)", padding: "12px 8px", display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}
+          className="glass" aria-label="Settings pages"
+          style={{ margin: "8px 0 8px 8px", width: 212, flex: "none", boxSizing: "border-box", borderRadius: "var(--corner)", padding: "12px 8px", display: "flex", flexDirection: "column", gap: 12, overflow: "hidden" }}
         >
           <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "max(var(--strip) - 40px, 0px)", flex: "none", paddingLeft: 10 }}><Lights margin={0} /></div>
           <label className="well" style={{ display: "flex", alignItems: "center", gap: 7, height: 30, flex: "none", padding: "0 10px", borderRadius: 15 }}>
             <Icon of="FIND" />
             <input ref={search} type="text" aria-label="Search settings" placeholder="Search" spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />
           </label>
-          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {pages.map((it) => {
-              const isOn = !isSearch && it === page;
-              return (
-                <button
-                  key={it.id} type="button" className={`row pg ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
-                  style={{ marginTop: it.isApart ? 12 : 0 }} onClick={() => go(it.id)}
-                >
-                  <span className="tile">{it.logo ? <Logo provider={it.logo} size={17} /> : <Ui of={it.icon} size={17} />}</span>
-                  <span className="cut">{it.name}</span>
-                </button>
-              );
-            })}
-          </div>
-          {settings.spaces.length > 0 && (
+          {/* Only the list scrolls: the buttons of the window stand above it. */}
+          <div className="setn scroll">
             <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              <h3 className="mh">Projects</h3>
-              {settings.spaces.map((it) => {
-                const isOn = !isSearch && it.root === under;
+              {pages.map((it) => {
+                const isOn = !isSearch && it === page;
                 return (
                   <button
-                    key={it.root} type="button" className={`row pg wsp ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
-                    onClick={() => go(WORKSPACE + it.root)}
+                    key={it.id} type="button" className={`row pg ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
+                    style={{ marginTop: it.isApart ? 12 : 0 }} onClick={() => go(it.id)}
                   >
-                    <span className="tile wst"><SpaceIcon icon={it.icon ?? null} color={it.color ?? null} size={17} /></span>
+                    <span className="tile">{it.logo ? <Logo provider={it.logo} size={17} /> : <Ui of={it.icon} size={17} />}</span>
                     <span className="cut">{it.name}</span>
                   </button>
                 );
               })}
             </div>
-          )}
+            {settings.spaces.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                <h3 className="mh">Projects</h3>
+                {settings.spaces.map((it) => {
+                  const isOn = !isSearch && it.root === under;
+                  return (
+                    <button
+                      key={it.root} type="button" className={`row pg wsp ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
+                      onClick={() => go(WORKSPACE + it.root)}
+                    >
+                      <span className="tile wst"><SpaceIcon icon={it.icon ?? null} color={it.color ?? null} size={17} /></span>
+                      <span className="cut">{it.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </nav>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 56, flex: "none", padding: "0 calc(26px + var(--ends)) 0 26px" }}>
@@ -177,7 +186,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             )}
             {isWaiting ? <Skeleton isFirst /> : isSearch ? (
               <>
-                {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                {hasTheme && <Themes at={look.theme} themes={look.themes} set={(theme) => looks.set({ theme })} />}
                 <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
               </>
             )
@@ -190,7 +199,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             : page.id === "github" ? <GitHubPage settings={settings} />
             : settings.isRead || page.id === "look" ? (
               <>
-                {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                {page.id === "look" && <Themes at={look.theme} themes={look.themes} set={(theme) => looks.set({ theme })} />}
                 {page.id === "storage" && <Space stored={settings.stored} limit={limitOf(settings)} />}
                 <Groups key={page.id} groups={page.groups} go={go} />
                 {page.foot && <p className="p2" style={{ margin: "-8px 14px 0" }}>{page.foot}</p>}
@@ -241,8 +250,8 @@ const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as c
 const TINY_ROWS = [["--need", "62%"], ["--accent", "48%"], ["--blue", "70%"], ["--kn", "40%"]] as const;
 
 /** The app's window, small, in its own colors. */
-const Tiny = ({ isLight }: { isLight: boolean }) => (
-  <span className={`sv tiny ${isLight ? "light" : ""}`}>
+const Tiny = ({ isLight, themes }: { isLight: boolean; themes: Look["themes"] }) => (
+  <span className={`sv tiny ${isLight ? "light" : ""} ${themes?.[isLight ? "light" : "dark"] ? "themed" : ""}`} style={themes?.[isLight ? "light" : "dark"]?.colors as CSSProperties}>
     <span className="tside">
       <span className="tl3"><i /><i /><i /></span>
       {TINY_ROWS.map(([color, width], n) => (
@@ -258,15 +267,15 @@ const Tiny = ({ isLight }: { isLight: boolean }) => (
 
 /** The themes are pictures and no row, so the search asks for them by these. */
 const THEME_WORDS = `appearance theme ${THEMES.map(([, name]) => name).join(" ")} mode`.toLowerCase();
-const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
+const Themes = ({ at, themes, set }: { at: string; themes: Look["themes"]; set: (theme: Theme) => void }) => (
   <section>
     <h3>Theme</h3>
     <div className="card2 themes" role="group" aria-label="Theme">
       {THEMES.map(([id, name]) => (
         <button key={id} type="button" className={`theme ${id === at ? "on" : ""}`} aria-pressed={id === at} onClick={() => set(id)}>
           <span className="shot1" aria-hidden>
-            <Tiny isLight={id !== "dark"} />
-            {id === "system" && <span className="half2"><Tiny isLight={false} /></span>}
+            <Tiny isLight={id !== "dark"} themes={themes} />
+            {id === "system" && <span className="half2"><Tiny isLight={false} themes={themes} /></span>}
           </span>
           <span className="tname">{name}</span>
         </button>

@@ -140,9 +140,9 @@ export class SceneHost implements Host {
     const view = this.mcpViews.answer(method, (params as { params?: object }).params ?? {});
     if (view) return view;
     // The scenes have other providers than the window for the settings.
-    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
     if (own) return own;
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;

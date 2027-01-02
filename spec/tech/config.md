@@ -677,7 +677,9 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
     "roles": { "accent": "#49c0b6" },
     // Optional: any of keyword string function variable comment delimiter type constant
     // regex special preproc error title normal.
-    "code": { "keyword": "#da0caa" }
+    "code": { "keyword": "#da0caa" },
+    // Optional: what only the desktop app shows.
+    "app": { "sidebar": "#243b5a", "panel": { "background": "#122d30", "text": "#e0f0ee" } }
   }
   ```
 
@@ -688,6 +690,18 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
   a theme extending `light` keeps paper's black prose slot. Because a file extends a
   built-in and overrides tones, a role or code group added to the system later reaches
   every user theme through its base without the file changing.
+- **The entry `app`** colours [the desktop app](mac-app.md#themes), which reads these files too
+  ([ADR-0191](../adr/0191-a-theme-file-colors-the-app-too.md)). The terminal draws nothing from it, but refuses a mistake in it as it does
+  everywhere else in the file. It takes:
+  - colours for the whole window: `window card raised menu selected border text quiet accent link message button
+    button_text selection warn good bad added removed`;
+  - `sidebar` and `panel`, each one colour for its background, or an object of `background raised selected border text quiet
+    accent`;
+  - `field`, the message field: an object of the same, and `lights`;
+  - `code`: `background text numbers`. The colours of the code itself are those of the file's `code`;
+  - `terminal`: `background text cursor selection`, and the 16 colours from `black` to `bright_white`.
+
+  What is left out follows from `page` and `roles` of the file, and a part from the window.
 - **No contrast check.** Servo does not measure, warn about, or refuse a user theme.
   The built-in themes hold their floors in tests ([DESIGN](../DESIGN.md#themes)); a
   user theme holds whatever its file says.

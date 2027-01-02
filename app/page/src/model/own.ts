@@ -4,8 +4,8 @@ import type { Place } from "./place";
 
 /** What a terminal shows of itself, which the app has no use for. */
 const TERMINALS: Record<string, string> = {
-  theme: "/theme changes the colors of a terminal. The app follows the system.",
-  keybinds: `/keybinds lists the keys of a terminal. The app has its own in the ${hasCommand ? "menu bar" : "search, Ctrl+K"}.`,
+  theme: "/theme changes the colors of a terminal. The app’s are in Settings, under Appearance.",
+  keybinds: `/keybinds lists the keys of a terminal. The app’s are in ${hasCommand ? "Settings, under Shortcuts" : "the search, Ctrl+K"}.`,
   detach: "Close the window, and the session goes on",
 };
 

@@ -512,3 +512,53 @@ fn an_edit_that_changes_nothing_leaves_the_file_alone() {
     assert!(!edit.changed);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
 }
+
+#[test]
+fn a_changed_list_keeps_what_is_written_beside_the_change() {
+    let text = r#"{
+  "hooks": {
+    "handlers": [
+      // Why this one.
+      { "type": "command", "event": "turn_end", "command": "/a" },
+      // { "event": "turn_end", "type": "command", "command": "/parked" },
+      { "event": "turn_end", "type": "command", "command": "/b" }, // And this.
+      { "event": "turn_end", "type": "command", "command": "/c" }
+    ]
+  }
+}
+"#;
+    let key = ["hooks".to_owned(), "handlers".to_owned()];
+    let hook = |at: &str| json!({"event": "turn_end", "type": "command", "command": at});
+    let set = |hooks: &[&str]| {
+        let hooks: Vec<Value> = hooks.iter().map(|at| hook(at)).collect();
+        let text = edit_text(text, &key, Some(&json!(hooks))).expect("changed");
+        let read = files::parse_jsonc(&text).expect("parsed").expect("held");
+        assert_eq!(read["hooks"]["handlers"], json!(hooks), "{text}");
+        text
+    };
+    let whole = [
+        ["/a", "/b", "/x"].as_slice(),
+        &["/a", "/b", "/c", "/d"],
+        &["/a", "/b"],
+        &["/a", "/x", "/c"],
+        &["/a", "/c"],
+        &["/a", "/b", "/new", "/c"],
+    ];
+    for hooks in whole {
+        let text = set(hooks);
+        assert!(text.contains("// Why this one."), "{text}");
+        assert!(text.contains("/parked"), "{text}");
+        assert!(
+            text.contains(r#"{ "type": "command", "event": "turn_end", "command": "/a" }"#),
+            "{text}"
+        );
+    }
+    assert!(set(&["/a", "/b", "/c"]) == text);
+    set(&["/c"]);
+    set(&["/x"]);
+    let words = r#"{"hosts": ["a", "b", "c"]}"#;
+    let hosts = ["hosts".to_owned()];
+    let changed = edit_text(words, &hosts, Some(&json!(["a", "x", "c"]))).expect("changed");
+    let read = files::parse_jsonc(&changed).expect("parsed").expect("held");
+    assert_eq!(read, json!({"hosts": ["a", "x", "c"]}), "{changed}");
+}

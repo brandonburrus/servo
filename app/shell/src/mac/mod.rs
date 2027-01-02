@@ -51,7 +51,8 @@ pub fn after_window(app: &AppHandle, look: &Look) -> tauri::Result<()> {
 }
 
 /// The owner changed how the app looks.
-pub fn follow(app: &AppHandle, look: &Look) {
+pub fn follow(app: &AppHandle, old: &Look, look: &Look) {
+    menu::follow(app, old, look);
     app.state::<menu::Marks>().set(look);
     quick::follow(app, look);
 }

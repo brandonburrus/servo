@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
+import { withHint } from "../model/keys";
 import type { Desk } from "../model/desk";
 import { type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
@@ -491,7 +492,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   /** What the message does while a turn runs, which the button shows by its color. */
   const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
   const help = keyed(
-    stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
+    stops ? withHint(at.inside ? "Stop this agent" : "Stop", "stop")
     : isBang ? "Run  ⏎"
     : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"

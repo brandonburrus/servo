@@ -73,6 +73,7 @@ header>.narrow{display:none!important}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
 /* The settings are a window of their own, which macOS draws the edge of. */
 .setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;box-shadow:none}
+.setn{flex:1;min-height:0;margin:-12px -8px;padding:12px 8px;scroll-padding:12px;overflow:auto;display:flex;flex-direction:column;gap:12px;-webkit-mask-image:linear-gradient(transparent,#000 12px);mask-image:linear-gradient(transparent,#000 12px)}.setn>*{flex:none}
 .setw .row.pg:hover:not(.on){background:var(--hov)}
 .sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
 .sets h3{margin:0 14px;font-size:13px;font-weight:600}
@@ -280,3 +281,5 @@ svg[aria-hidden]{rotate:0deg}
 .grp .still:hover{background:none}.grp:not(:has(>*)){display:none}
 /* What is asked before a chat becomes a project */
 .mkp{width:328px;box-sizing:border-box;border-radius:18px;padding:16px;z-index:4;display:flex;flex-direction:column;gap:14px}.mkp h3{margin:0;font-size:14px;line-height:20px;font-weight:600}.mkp label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim)}.mkp .well{box-sizing:border-box;height:32px;padding:0 11px;border-radius:9px;font-size:13px}.mkp>div:not(.says){display:flex;align-items:center;gap:10px}.mkl,.mkp p{margin:0;font-size:12px;line-height:18px;color:var(--dim)}.mkl{display:block;line-height:17px}.mkp .ch.go{align-self:flex-end}.mkp .says{margin:0}
+.keyrec.sk{min-width:84px;height:28px;border-radius:9px;font-size:13px!important}.keyrec.sk.no:not(.on){color:var(--dim)}.setw .srow .area.low{min-height:84px}
+.srow:has(>.sk)>.ib{height:28px;width:28px}

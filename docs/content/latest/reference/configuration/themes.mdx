@@ -260,6 +260,57 @@ Open [`/theme`](/reference/slash-commands/theme/) with no argument to list every
 theme, yours included. A file that cannot be read shows its error on its row and
 cannot be chosen.
 
+### Colors for the desktop app
+
+The Servo desktop app offers every theme file in its settings, under
+**Appearance**. It takes the page, the roles, and the code groups, and an
+optional `app` entry has what only the app shows. The terminal checks this entry
+and draws nothing from it.
+
+```jsonc title="~/.servo/themes/harbor.json"
+{
+  "extends": "dark",
+  "page": "#0f1824",
+  "roles": { "prose": "#d9e2ec", "accent": "#f2a65a" },
+  "app": {
+    "border": "#2a3648",
+    "sidebar": { "background": "#243b5a", "text": "#ffe3c2" },
+    "panel": "#122d30",
+    "terminal": { "background": "#050b14", "green": "#7fdbca" },
+  },
+}
+```
+
+These keys take a color for the whole window:
+
+| Key | What it colors |
+|---|---|
+| `window` | The background of the conversation and of pages. Left out, it is `page`. |
+| `card`, `raised`, `menu` | Boxes, controls, and menus. |
+| `selected` | The chosen row or tab. |
+| `border` | Lines between and around things. |
+| `text`, `quiet` | Text, and text that matters less. |
+| `accent`, `link` | What stands out, and links. |
+| `message` | The box around what you wrote. |
+| `button`, `button_text` | The main button of a page. |
+| `selection` | The background of selected text. |
+| `warn`, `good`, `bad` | Warnings, success, and errors. |
+| `added`, `removed` | The background of changed lines. |
+
+These keys take an object with colors for one part of the window. `sidebar` and
+`panel` also take a single color, which is their background.
+
+| Key | Part | Its colors |
+|---|---|---|
+| `sidebar` | The list of sessions at the left | `background`, `raised`, `selected`, `border`, `text`, `quiet`, `accent` |
+| `panel` | The side panel at the right | The same as `sidebar` |
+| `field` | The message field | The same, and `lights` for the lit edge |
+| `code` | Blocks of code | `background`, `text`, `numbers` |
+| `terminal` | The terminal in the side panel | `background`, `text`, `cursor`, `selection`, and the 16 colors: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and each with `bright_` in front |
+
+A color you leave out follows from the theme's page and text, and a part you
+leave out looks like the rest of the window.
+
 ## Related
 
 - [`/theme`](/reference/slash-commands/theme/)
