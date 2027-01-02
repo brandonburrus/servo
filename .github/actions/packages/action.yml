@@ -1,0 +1,64 @@
+name: Ubuntu packages with their cache
+description: >-
+  Install packages of Ubuntu, from a cache when there is one. The servers that a runner gets
+  them from usually take 20 seconds, but now and then 7 minutes of the 10 that a job has.
+
+# The cache holds the packages that are missing on one version of the runner's image, so that
+# nothing is asked of a server. GitHub runs several versions side by side, so without one for
+# this version the newest is tried. Packages that don't fit are downloaded. Only `main` saves,
+# as in `.github/actions/rust`, and the job `Old caches` removes what a newer cache replaced
+# (`scripts/prune-caches.py`).
+inputs:
+  name:
+    description: What the packages are for. Jobs with the same list can share one.
+    required: true
+  packages:
+    description: The packages, with a space between them.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Name the packages
+      id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        list=$(sha256sum <<< "$PACKAGES" | cut -c1-12)
+        echo "key=packages-$NAME-$ImageOS-$list-$ImageVersion" >> "$GITHUB_OUTPUT"
+        echo "newest=packages-$NAME-$ImageOS-$list-" >> "$GITHUB_OUTPUT"
+    - name: Restore the packages
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/packages
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.newest }}
+    - name: Install the packages
+      id: install
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        install=(sudo apt-get install -y -q --no-install-recommends)
+        if compgen -G "$HOME/packages/*.deb" > /dev/null; then
+          # Where it knows of no server's packages, it takes the files and asks nobody.
+          "${install[@]}" -o Dir::State::lists="$(mktemp -d)" "$HOME"/packages/*.deb && exit
+          echo "The packages of the cache don't fit, so they are downloaded"
+        fi
+        read -ra packages <<< "$PACKAGES"
+        rm -rf ~/packages
+        mkdir -p ~/packages/partial
+        sudo apt-get update -q
+        "${install[@]}" -o Dir::Cache::archives="$HOME/packages" -o APT::Keep-Downloaded-Packages=true "${packages[@]}"
+        sudo rm -rf ~/packages/partial ~/packages/lock
+        sudo chown -R "$USER" ~/packages
+        echo "downloaded=true" >> "$GITHUB_OUTPUT"
+    - name: Save the packages
+      if: steps.install.outputs.downloaded == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/packages
+        key: ${{ steps.key.outputs.key }}

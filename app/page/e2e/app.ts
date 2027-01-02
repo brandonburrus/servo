@@ -7,7 +7,7 @@ import { Shell } from "./shell";
 import { type Browser, Driver, type Point } from "./webkit";
 
 /** Where a failed test leaves a picture of the window. */
-const PICTURES = new URL("failed/", import.meta.url).pathname;
+export const PICTURES = new URL("failed/", import.meta.url).pathname;
 
 export interface Box extends Point {
   left: number; top: number; right: number; bottom: number; width: number; height: number;

@@ -500,7 +500,8 @@ test("the page of a plugin's own server is live, and reaches that server and not
 test("a plugin that is added in the settings says what it can do, and its live canvas is in the next session", { timeout: 60_000 }, () => {
   const servo = { adds: { canvases: ["Live"] }, uses: ["turns"] };
   return inApp({
-    files: { "live/plugin.ts": LIVE, "live/package.json": JSON.stringify({ name: "live", version: "1.0.0", type: "module", servo }) },
+    // Nobody is outside here. An address of its own would be a page that leaves again and again.
+    files: { "live/plugin.ts": LIVE.replaceAll("OUTSIDE", "http://localhost:9"), "live/package.json": JSON.stringify({ name: "live", version: "1.0.0", type: "module", servo }) },
     replies: [{ run: [`canvas open live; ${readLive("count is 0 for")}`] }, { text: "One." }],
   }, async (app) => {
     const settings = await app.settings();

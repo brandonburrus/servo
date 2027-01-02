@@ -31,15 +31,20 @@ test("no text shows through the button that goes to the end, also under the poin
     const { x, y, width, height } = document.querySelector(css)!.getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   }, css);
+  /** WebKit says a moment after the pointer moved what is under it, and the button can still go to its place. */
+  const points = (css: string) => expect.poll(async () => {
+    await page.move(await middle(css));
+    return page.run(() => document.querySelector(".toend")!.matches(":hover"));
+  }, { timeout: 5000 });
   const grounds: string[] = [];
   for (const isLight of [false, true]) {
     await page.run((isLight) => {
       document.querySelector(".sv")!.classList.toggle("light", isLight);
       document.querySelector(".toend")!.setAttribute("data-on", "");
     }, isLight);
-    await page.move(await middle(".fbox"));
+    await points(".fbox").toBe(false);
     grounds.push(await own());
-    await page.move(await middle(".toend"));
+    await points(".toend").toBe(true);
     grounds.push(await own());
   }
   expect(grounds.every((it) => /^rgb\(/.test(it)), String(grounds)).toBe(true);

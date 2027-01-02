@@ -106,7 +106,7 @@ pub struct AgentTable(Arc<Table>);
 struct Table {
     agents: Mutex<BTreeMap<u64, Sealed<Agent>>>,
     /// What plugins have the session hold beside them, under the same numbers.
-    hosted: Mutex<BTreeMap<u64, Arc<Hosted>>>,
+    hosted: Sealed<Mutex<BTreeMap<u64, Arc<Hosted>>>>,
     /// The highest number given out, to an agent or to a process.
     highest: AtomicU64,
     mail: Mail,

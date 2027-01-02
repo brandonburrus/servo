@@ -295,8 +295,11 @@ fn a_session_that_is_ended_while_its_worktree_is_made_ends() {
                 home.clear("hold");
                 closing.await;
             });
-            placed.expect_err("it ended");
-            assert!(session.activity().ended);
+            // The refusal and the end come to the terminal apart. One that knows of the end
+            // by then is told of no place, and hears it from what it sends.
+            assert!(matches!(placed, Err(_) | Ok(Placed::Kept { note: None })));
+            eventually("it ended", || session.activity().ended).await;
+            session.send(Input::new("one")).await.expect_err("it ended");
             eventually("the host is gone", || !runs(pid)).await;
             assert!(hosts(&home).is_empty());
             // The hook that was asked is in its log, which is all there is.

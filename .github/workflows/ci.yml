@@ -229,9 +229,10 @@ jobs:
         with:
           node-version: "24"
       - name: Install WebKit and a screen without a monitor
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool python3-gi
+        uses: ./.github/actions/packages
+        with:
+          name: linux-app
+          packages: libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool python3-gi bubblewrap desktop-file-utils
       - name: Allow bubblewrap
         run: scripts/allow-bubblewrap.sh
       - name: Install Rust and its cache
@@ -346,9 +347,10 @@ jobs:
         with:
           node-version: "24"
       - name: Install WebKit and a screen without a monitor
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
+        uses: ./.github/actions/packages
+        with:
+          name: webkit
+          packages: webkitgtk-webdriver xvfb bubblewrap
       - name: Download servo
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -396,11 +398,21 @@ jobs:
         with:
           node-version: "24"
       - name: Install WebKit and a screen without a monitor
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
+        uses: ./.github/actions/packages
+        with:
+          name: webkit
+          packages: webkitgtk-webdriver xvfb bubblewrap
       - name: Measure every screen in WebKit
         run: task mac:screens
+      - name: Upload pictures of the window from failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-screens-pictures
+          path: app/page/e2e/failed
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The
   # checks are Python over Markdown: no Rust toolchain and nothing to restore.

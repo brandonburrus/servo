@@ -405,6 +405,29 @@ impl Surface {
         }
     }
 
+    /// Press `key` until `wanted` is on screen.
+    ///
+    /// For the first key at a page that a command opened by itself. It goes to the line
+    /// under the page when it is read before the surface found that no key is left from
+    /// before, which takes a busy machine longer than [`REACTION`]. One that went there
+    /// stays there as a draft.
+    fn press_until(&mut self, key: &str, wanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.text().contains(wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "the surface never showed `{wanted}` after {key:?}; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at(key);
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_secs(1) && !self.screen.text().contains(wanted)
+            {
+                self.settle(Duration::from_millis(20));
+            }
+        }
+    }
+
     /// Press `key` until `unwanted` leaves the screen.
     ///
     /// The approval box ignores `Enter` until it has been open for a moment, so
@@ -5202,8 +5225,7 @@ fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
         let lines = ["edit the readme", "/undo", "try another way"];
         let mut surface = sent_early(scratch.path(), &mock, &lines);
         surface.wait_for("\u{201c}edit the readme\u{201d}");
-        surface.type_at("r");
-        surface.wait_for("before this change?");
+        surface.press_until("r", "before this change?");
         if restored {
             surface.type_at(down);
         }

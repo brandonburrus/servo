@@ -136,6 +136,7 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   });
   beforeEach(async () => {
     asked = [];
+    held = false;
     allowed.clear();
     isInView = false;
     answer = () => ({ allow: false, reason: "The owner said no." });
@@ -299,14 +300,12 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
 
   it("keeps the icon when a page before it still looked for its own", async () => {
     // Chromium drops the first icon when the page is left and the second with the page, so the third was looked for on the next one.
-    held = false;
     await tab.visit(`${own}/no-icons`);
     await until(() => held && !tab.isLoading);
     await new Promise((done) => setTimeout(done, 200));
     await tab.visit(`${own}/icons`);
     await until(() => tab.icon?.type === "image/svg+xml");
     await new Promise((done) => setTimeout(done, 500));
-    held = false;
     expect(tab.icon?.type).toBe("image/svg+xml");
   });
 

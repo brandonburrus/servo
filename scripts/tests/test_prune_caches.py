@@ -32,6 +32,10 @@ class PruneTest(unittest.TestCase):
             ("docs-npm-Linux-" + "a" * 64, "docs-npm-Linux-" + "b" * 64),
             ("fuzz-corpus-sse_parser-52-1", "fuzz-corpus-sse_parser-53-1"),
             ("setup-uv-2-x-3.14.4-" + "a" * 64, "setup-uv-2-x-3.14.4-" + "b" * 64),
+            (
+                f"packages-webkit-ubuntu24-{OLD}-20261220.14.1",
+                f"packages-webkit-ubuntu24-{OLD}-20270103.2.1",
+            ),
         ):
             with self.subTest(old):
                 self.assertEqual([old], self.deleted(cache(old, 1), cache(new, 2)))

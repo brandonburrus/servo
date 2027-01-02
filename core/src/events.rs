@@ -29,6 +29,7 @@ use crate::attention::by_owner;
 use crate::clock::utc_now;
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::metering::{Gauge, Outstanding};
+use crate::sealed::Sealed;
 use crate::store::StoreError;
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 use crate::title::retitle;
@@ -90,7 +91,7 @@ impl From<io::Error> for SinkError {
 /// the same `seq`.
 #[derive(Clone)]
 pub struct Emitter {
-    inner: Arc<EmitterInner>,
+    inner: Sealed<EmitterInner>,
 }
 
 struct EmitterInner {
@@ -168,7 +169,7 @@ impl Emitter {
         clock: impl Fn() -> String + Send + Sync + 'static,
     ) -> Self {
         Self {
-            inner: Arc::new(EmitterInner {
+            inner: Sealed::new(EmitterInner {
                 sink: Mutex::new(Some(sink)),
                 next_seq: AtomicU64::new(1),
                 clock: Arc::new(clock),
