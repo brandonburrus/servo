@@ -11,6 +11,7 @@ import { useLight } from "./light";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { AskForKey } from "./KeyRecorder";
 import { CallIcon } from "./CallIcon";
+import { goesThrough } from "./menu-keys";
 import { MARKS } from "./Sidebar";
 
 /** How long the panel takes to go away, as in `quick.css`, in milliseconds. */
@@ -291,7 +292,7 @@ function BarMenu({ known, panel, host, shortcut, close }: {
   return (
     <div
       ref={own} className="bmenu" role="menu" aria-label="Servo" tabIndex={-1} style={{ outline: "none" }}
-      onKeyDown={(event) => (event.key === "Escape" ? close() : walk(event, own.current))}
+      onKeyDown={(event) => (event.key === "Escape" ? close() : void goesThrough(event, [...own.current!.querySelectorAll<HTMLElement>(".opt")]))}
     >
       {known.needs.length > 0 && <><h2>Needs you</h2>{known.needs.map(row)}<hr /></>}
       {known.works.length > 0 && <><h2>Working</h2>{known.works.map(row)}<hr /></>}

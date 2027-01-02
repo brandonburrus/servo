@@ -17,7 +17,7 @@ const row = (n: number) => page.run((n) => document.querySelectorAll<HTMLElement
 test("the button at the bottom of the sidebar, with its menu", async () => {
   await open("scene=thought");
   await click(".rf-grid");
-  expect(await texts(".rf-pages .opt")).toEqual(["Automations 2", "Workflows", "Memory 1", "Reflection 4", "Usage", "Settings"]);
+  expect(await texts(".rf-pages .opt")).toEqual(["Automations 2", "Workflows", "Memory 1", "Reflection 4", "Usage"]);
   await isLevel("the menu of pages", true);
 });
 

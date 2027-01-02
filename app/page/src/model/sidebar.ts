@@ -18,8 +18,8 @@ export const STATES: Record<State, string> = {
 /** Where a session was started, or goes on. */
 export type From = "app" | "terminal" | "automation";
 
-/** What the bottom of the sidebar leads to, in the order that it has there and in its menu. */
-export const FOOT = ["automations", "workflows", "memory", "reflection", "usage", "settings"] as const;
+/** The pages that the owner can pin to the bottom of the sidebar, in the order that they have there and in its menu. */
+export const FOOT = ["automations", "workflows", "memory", "reflection", "usage"] as const;
 export type FootPage = (typeof FOOT)[number];
 
 /** How the owner has the sidebar. It belongs to the app, not to Servo. */

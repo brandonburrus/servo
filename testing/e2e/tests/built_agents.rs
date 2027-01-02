@@ -518,7 +518,7 @@ async fn an_agent_whose_shell_nothing_can_hold_is_not_opened() {
     let mock = Mock::start(vec![says("hello")]);
     let error = soon("a session", place.usual(&mock).session()).await;
     let error = error.expect_err("there is no sandbox").to_string();
-    assert!(error.contains(".unsandboxed()"), "{error}");
+    assert!(error.contains("unsandboxed scratch shell"), "{error}");
     let closed = place.agent(&mock);
     let answer = soon("an answer", closed.run("hi")).await;
     let answer = answer.expect("an answer");

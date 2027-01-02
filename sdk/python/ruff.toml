@@ -1,0 +1,3 @@
+extend = "../../ruff.toml"
+# What the package runs on, which is older than what the scripts of this repository do.
+target-version = "py310"

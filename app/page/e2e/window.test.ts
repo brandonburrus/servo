@@ -146,8 +146,7 @@ test("the sidebar hides and comes back", () =>
     expect((await app.box("main")).width).toBeGreaterThan(wide.width + 200);
     await app.click("button", "Show the sidebar");
     await app.box('nav[aria-label="Sessions"]');
-    await app.click(".rf-grid");
-    await app.click(".rf-pages .opt", "Settings");
+    await app.click("button", "Settings");
     await expect.poll(() => app.shell.asked).toContain("open_settings");
   }));
 

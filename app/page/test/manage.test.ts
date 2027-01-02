@@ -259,6 +259,9 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       palette.type("new ses");
       palette.at!.go();
       expect(did).toEqual(["new"]);
+      // The words of a name are found in any order.
+      palette.type("session new");
+      expect(palette.hits.map((it) => it.name)).toContain("New session");
       palette.close();
     }));
 

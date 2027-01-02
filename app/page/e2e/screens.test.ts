@@ -217,7 +217,7 @@ test("projects fold: one alone, and all of them with their heading", async () =>
   expect(await tops()).toEqual(folded);
   // The rows at the bottom are as wide as those of the list, the last with the button for more pages.
   await click(".rf-grid");
-  for (const name of ["Automations", "Usage", "Settings"]) await pin(name);
+  for (const name of ["Automations", "Usage"]) await pin(name);
   await page.press("Escape");
   const widths = await page.run(() => [...document.querySelectorAll(".at-foot > *, .wsh:not(.off)")].map((it) => it.getBoundingClientRect().width));
   expect(new Set(widths).size).toBe(1);
@@ -556,26 +556,26 @@ test("a page is pinned to the sidebar, and goes back into the menu", async () =>
   await open("scene=thought");
   const pages = () => texts(".at-foot .at-nav");
   const others = () => texts(".rf-pages .opt");
-  expect(await pages()).toEqual([]);
+  expect(await pages()).toEqual(["Settings"]);
   await isLevel("no page is pinned");
   await click(".rf-grid");
-  await pin("Settings");
+  await pin("Usage");
   await pin("Automations");
   // The menu stays open for the next one.
-  expect(await others()).toEqual(["Workflows", "Memory 1", "Reflection 4", "Usage"]);
-  expect(await pages()).toEqual(["Automations 2", "Settings"]);
+  expect(await others()).toEqual(["Workflows", "Memory 1", "Reflection 4"]);
+  expect(await pages()).toEqual(["Automations 2", "Usage", "Settings"]);
   await page.press("Down");
   await page.press("Right");
   await page.press("Enter");
-  await until("the keys pin one too", () => document.querySelectorAll(".at-foot .at-nav").length === 3);
+  await until("the keys pin one too", () => document.querySelectorAll(".at-foot .at-nav").length === 4);
   await isLevel("the menu beside what is pinned", true);
   await page.press("Escape");
   await isLevel("pages that are pinned");
   // What needs the owner says so at its own row now.
-  const calls = () => page.run(() => !!document.querySelector(".rf-grid .pgd"));
+  const calls = () => page.run(() => !!document.querySelector(".rf-grid .pgn"));
   expect(await calls()).toBe(false);
   await pin("Automations", true);
-  expect(await pages()).toEqual(["Workflows", "Settings"]);
+  expect(await pages()).toEqual(["Workflows", "Usage", "Settings"]);
   expect(await calls()).toBe(true);
   await click(".rf-grid");
   for (const name of await others()) await pin(name.replace(/ \d+$/, ""));
