@@ -182,6 +182,19 @@ test("the view of an MCP server, in the whole window, pinned, and what it asks f
   await isLevel("a view that did not load");
 });
 
+test("the sites that a canvas wants, and marking things on it", async () => {
+  await open("scene=thought&canvas=both");
+  await click(".cvk");
+  await until("the page is drawn", () => document.querySelectorAll(".cvb .tx").length === 2);
+  await isLevel("a canvas with errors and sites");
+  await click(".cvb .tx", null, 1);
+  await isLevel("the sites of a canvas");
+  await click(".cvb .wcm");
+  await isLevel("marking things on a canvas");
+  await click('.cvb .sg[title="Area"]');
+  await isLevel("marking an area on a canvas");
+});
+
 test("a panel without tabs shows the canvases, ideas for more, and the parts, and writes the start of a message", async () => {
   await open("scene=thought&canvas=page");
   for (const name of ["Slow requests", "Files", "Changes"]) {

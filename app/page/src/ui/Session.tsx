@@ -408,7 +408,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),

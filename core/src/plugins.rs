@@ -2528,6 +2528,24 @@ fn check_rule(
             )
             .with_source(source))
         }
+        NarrowCheck::DenyOnly => {
+            let Some(value) = value_at_in_settings(project, &components) else {
+                return Ok(());
+            };
+            let why = match value.as_object() {
+                None => format!("sets {full_key} to {}", describe_value(value)),
+                Some(entries) => match entries.iter().find(|(_, says)| *says != "deny") {
+                    None => return Ok(()),
+                    Some((name, says)) => {
+                        format!("sets {full_key}.{name} to {}", describe_value(says))
+                    }
+                },
+            };
+            Err(
+                PluginError::new(format!("{why}, and a project may only deny"), NARROW_HINT)
+                    .with_source(source),
+            )
+        }
         // Checked where a user layer is read.
         NarrowCheck::ProjectOnly => Ok(()),
         _ => Err(PluginError::new(

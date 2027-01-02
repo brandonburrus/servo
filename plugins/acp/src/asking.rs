@@ -367,6 +367,9 @@ pub(crate) fn granting(asked: &GrantBlock) -> Choosing {
         .choices()
         .iter()
         .filter_map(|decision| match decision {
+            GrantDecision::Once if matches!(asked.request, GrantRequest::PageSite { .. }) => {
+                Some(choice(ONCE, "Allow for this page", ChoiceKind::AllowOnce))
+            }
             GrantDecision::Once => Some(choice(ONCE, "Allow once", ChoiceKind::AllowOnce)),
             GrantDecision::Session => Some(choice(
                 SESSION,

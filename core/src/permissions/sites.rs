@@ -14,7 +14,7 @@ use super::asking::Answered;
 use crate::session::Nobody;
 
 impl Permissions {
-    /// Whether the model may do what `wants` says, asking the owner when no configuration or
+    /// Whether the model may do what `wants` says, or a page load from a site, asking the owner when no configuration or
     /// earlier answer settles it.
     pub(crate) async fn ask_browser(
         &self,
@@ -23,6 +23,15 @@ impl Permissions {
         agent: Option<&AskingAgent>,
         cancel: &CancellationToken,
     ) -> Result<BrowserAllowed> {
+        // The canvas plugin has its own settings for these, and keeps the answer.
+        if let GrantRequest::PageSite { site, .. } = &wants {
+            let refused = format!("the user did not allow {site}");
+            return Ok(match self.ask_owner(wants, call_id, agent, cancel).await? {
+                Answered::Allowed(decision) => BrowserAllowed::for_long(decision),
+                Answered::Refused => BrowserAllowed::refused(refused),
+                Answered::Nobody => BrowserAllowed::refused(Nobody::WHY),
+            });
+        }
         let name = match &wants {
             GrantRequest::Site { site, .. }
             | GrantRequest::Script { site, .. }

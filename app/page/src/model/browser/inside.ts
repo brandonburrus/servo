@@ -66,7 +66,8 @@ function inside() {
   };
   const found = new Map<number, WeakRef<Element>>();
   const ids = new WeakMap<Element, number>();
-  let last = 0;
+  // Another page, or this one loaded again, has none of these numbers.
+  let last = Math.floor(Math.random() * 1e9) * 1000;
   const idOf = (it: Element) => {
     const known = ids.get(it);
     if (known) return known;
@@ -287,7 +288,7 @@ function inside() {
     /** The names of what is in a part of the page, the outermost first. */
     within({ x, y, width, height }: Box): string[] {
       const names = new Set<string>();
-      for (const it of [...document.querySelectorAll("h1,h2,h3,h4,button,a[href],input,select,textarea,th,td,img,p,li,label,section,article")].slice(0, 5000)) {
+      for (const it of [...document.querySelectorAll("h1,h2,h3,h4,button,a[href],input,select,textarea,th,td,img,p,li,label,section,article,text")].slice(0, 5000)) {
         const own = boxOf(it);
         const [right, down] = [own.x + own.width / 2, own.y + own.height / 2];
         if (right < x || right > x + width || down < y || down > y + height || !isSeen(it)) continue;
@@ -295,6 +296,24 @@ function inside() {
         if (names.size === 12) break;
       }
       return [...names];
+    },
+    /** What finds the smallest part of the page that holds all of a box. */
+    around({ x, y, width, height }: Box): string | null {
+      let it = document.elementFromPoint(x + width / 2 - scrollX, y + height / 2 - scrollY);
+      const holds = (own: Box) => own.x <= x && own.y <= y && own.x + own.width >= x + width && own.y + own.height >= y + height;
+      while (it && it !== document.body && !holds(boxOf(it))) it = it.parentElement;
+      return it && it !== document.body && it !== document.documentElement ? selectorOf(it) : null;
+    },
+    /** Scroll what is at a point, or what is around it when that is at its end. */
+    rolls(x: number, y: number, deltaX: number, deltaY: number) {
+      for (let it = document.elementFromPoint(x, y); it; it = above(it)) {
+        if (it === document.body || it === document.documentElement) break;
+        const { overflowX, overflowY } = getComputedStyle(it);
+        const { scrollLeft, scrollTop } = it;
+        it.scrollBy({ left: /auto|scroll/.test(overflowX) ? deltaX : 0, top: /auto|scroll/.test(overflowY) ? deltaY : 0, behavior: "instant" });
+        if (it.scrollLeft !== scrollLeft || it.scrollTop !== scrollTop) return;
+      }
+      scrollBy({ left: deltaX, top: deltaY, behavior: "instant" });
     },
     /** Where the fields are that only the owner may see. */
     secrets: () => secretFields(document).map(boxOf),
@@ -373,4 +392,6 @@ function inside() {
 
 export type Inside = ReturnType<typeof inside>;
 export const WORLD = "servo";
+/** The same for a canvas, whose page is in the same world. */
+export const MODULE = `export default (${inside.toString()})();`;
 export const INSIDE = `globalThis.servo ??= (${inside.toString()})();`;

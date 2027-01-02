@@ -3,7 +3,7 @@ import { Problem, type Server } from "../server";
 import { type Shot, covered } from "../pictures";
 import { Store } from "../store";
 import type { Wire } from "./cdp";
-import { type Mark, Marks, type Pin, type Tool } from "./marks";
+import type { Mark, Marks, Pin, Tool } from "./marks";
 import { siteOf } from "./reading";
 import { ASKED_FOR, type Download, LARGEST, Writing, nameOf } from "./downloads";
 import { Sites, addressOf } from "./sites";
@@ -32,8 +32,8 @@ export interface Around {
   readonly handle: string | null;
   /** What the next message says so far. */
   readonly draft: string;
-  /** What goes with it changed. */
-  marked(): void;
+  /** What goes with it, and what is said on the pages. */
+  readonly marks: Marks;
   /** The model opened its first page, or needs the owner. */
   shows(isUrgent: boolean): void;
 }
@@ -108,10 +108,12 @@ export class Browser extends Store {
   first: { leaf: Leaf; address: string; name: string; icon: Blob | null } | null = null;
   /** The tab that the model's steps go to. */
   private driven: Leaf | null = null;
-  readonly marks = new Marks(() => {
+  get marks() {
+    return this.at.marks;
+  }
+  hasMarked() {
     this.changed();
-    this.at.marked();
-  });
+  }
   /** What the owner marks things on the page with, while they do. */
   tool: Tool | null = null;
   private last = 0;
@@ -264,10 +266,7 @@ export class Browser extends Store {
   async named(typed: string): Promise<Mark[]> {
     const { shown } = this;
     if (!shown?.tab || !this.canMark) return [];
-    const { address } = shown;
-    const marked = typed ? [] : this.marks.of(this.at.draft).filter((it) => it.kind === "element" && it.address === address);
-    const things = (await shown.tab.things(typed, 8)) ?? [];
-    return this.marks.offer([...marked.flatMap((it) => it.thing ?? []), ...things.filter((it) => !marked.some((one) => one.thing?.selector === it.selector))], address);
+    return this.marks.on(shown.tab, typed, this.at.draft);
   }
 
   // The session

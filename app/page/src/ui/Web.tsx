@@ -208,7 +208,7 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
           <Ui of="mouse-pointer-2" size={15} />Annotate
         </button>
       )}
-      {tool ? <Tools browser={browser} tool={tool} /> : it && (
+      {tool ? <Tools tool={tool} pick={(it) => browser.marksWith(it)} /> : it && (
         <>
           {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
           <span role="status" className={it.isShort ? "wsaid cut" : "wsaid"} title={it.isShort ? it.says : undefined}>{it.says}</span>
@@ -250,8 +250,9 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   }
   if (tab?.asksOwner) return { icon: "clock", says: "Servo waits for your answer", acts: [] };
   if (leaf?.blocked.length) return { says: `This page may not load from ${spelled(leaf.blocked[0]!)}, and could send there what it shows`, acts: [["Allow", () => void browser.lets(leaf)]] };
-  const { sent, isDone } = browser.marks;
-  if (isDone && !at.isWorking) return { icon: "check", says: `${countOf(sent.length)} done`, acts: [["Clear", () => browser.marks.clear()]] };
+  const { isDone } = browser.marks;
+  const sent = browser.marks.sentOn(null);
+  if (isDone && sent.length && !at.isWorking) return { icon: "check", says: `${countOf(sent.length)} done`, acts: [["Clear", () => browser.marks.clear(sent)]] };
   if (sent.length && at.isWorking && !tab?.did) return { icon: "spin", says: `Servo works on ${countOf(sent.length)}`, acts: [] };
   if (leaf && tab?.did) {
     return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
@@ -370,7 +371,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
 
   return (
     <div ref={own} className="scroll wscr">
-      {marks ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
+      {marks ? <Marking key={leaf!.id} at={at} page={leaf!.tab!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
       : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
