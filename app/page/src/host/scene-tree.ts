@@ -2,8 +2,7 @@ import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
 import { CHART, CODE, LIMIT } from "./scene-files";
 import { TESTS } from "./scene-changes";
-import { USAGE_TEXT, VIEWS } from "../mock/data";
-import logo from "../../public/mock/logo.svg?raw";
+import { SAMPLE_PATHS, sample } from "./scene-samples";
 
 const banner = (ground: string, ink: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180"><rect width="800" height="180" rx="16" fill="${ground}"/><text x="400" y="112" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="${ink}">api</text></svg>`;
@@ -54,8 +53,7 @@ Press <kbd>Ctrl</kbd> <kbd>C</kbd> to stop it.
 
 /** The project of the scenes. A folder is what ends with a slash. */
 const TEXTS: Record<string, string> = {
-  ...Object.fromEntries(Object.keys(VIEWS).map((it) => [it, ""])), "data/usage.csv": USAGE_TEXT, "assets/logo.svg": logo,
-  "data/latency.ipynb": '{\n "cells": [\n  {\n   "cell_type": "markdown",\n   "source": ["# How slow are the slowest requests?"]\n  }\n ],\n "nbformat": 4\n}\n',
+  ...Object.fromEntries(SAMPLE_PATHS.map((it) => [it, ""])),
   "docs/banner-dark.svg": banner("#16324a", "#7fd6ff"), "docs/banner-light.svg": banner("#d8efff", "#0b4a73"),
   "docs/README.md": "# Guides\n",
   "docs/guides/limits.md": "# Limits\n\nEach key can make 100 requests a minute.\n",
@@ -126,6 +124,8 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
     worktrees: [{ path: "/Users/sam/.servo/worktrees/rate-limit", branch: "rate-limit" }, { path: "/Users/sam/.servo/worktrees/api-7", branch: null }],
   });
   return (method: string, params: { path?: string; branch?: string; text?: string; ignored?: boolean; sha256?: string; names?: string[] }): object | null => {
+    const own = sample(method, params);
+    if (own) return own;
     switch (method) {
       case "workspaces.branches": return now();
       case "workspaces.switch":

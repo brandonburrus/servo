@@ -303,7 +303,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} side={hasSide ? side : 0} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} desk={desk} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} side={hasSide ? side : 0} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
                   showsIgnored={!!look.ignored} showIgnored={(is) => looks.set({ ignored: is || null })}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />

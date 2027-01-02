@@ -1,271 +1,162 @@
-/** The rows of a file with values between commas, and what a table does with them. */
-export interface Sheet {
-  head: string[];
-  rows: Row[];
-  /** What stands between two values. */
-  by: string;
-  /** There are more rows than were read. */
-  isCut: boolean;
-}
-export interface Row {
-  cells: string[];
-  /** The line of the file that it begins in, or its number. */
-  n: number;
-}
+import type * as Servo from "servo-protocol";
 
-export const ROWS_MOST = 200_000;
-/** More than these in one row are no table anybody reads. */
-const COLUMNS_MOST = 500;
-
-/** What stands between the values: the sign that parts the first lines into the most parts, each into as many. */
-function separatorOf(text: string, isTabs: boolean): string {
-  if (isTabs) return "\t";
-  const lines = text.slice(0, 20_000).split(/\r?\n|\r/).filter((it) => it.trim()).slice(0, 10).map((it) => it.replace(/"(?:[^"]|"")*"/g, ""));
-  const score = (by: string) => {
-    const counts = lines.map((it) => it.split(by).length);
-    return counts[0]! > 1 ? counts[0]! * (counts.every((it) => it === counts[0]) ? 100 : 1) : 0;
-  };
-  return [",", ";", "\t", "|"].reduce((best, it) => (score(it) > score(best) ? it : best));
+/** Some parts under a heading. */
+export interface Section {
+  head: Servo.PagePartHeading | null;
+  parts: Servo.PagePart[];
+}
+export interface Details {
+  /** What is at the top, before all else. */
+  facts: Servo.PagePartField[];
+  sections: Section[];
+  /** How the step went out of what the model is sent, and the row that did it. */
+  gone: { text: string; row: number } | null;
 }
 
-export function sheetOf(text: string, isTabs = false): Sheet {
-  const by = separatorOf(text, isTabs);
-  const rows: Row[] = [];
-  let cells: string[] = [];
-  let [at, line, begins] = [text.startsWith("\ufeff") ? 1 : 0, 1, 1];
-  let isCut = false;
-  const ends = () => {
-    if (cells.length > 1 || cells[0]!.trim()) rows.push({ cells, n: begins });
-    cells = [];
-  };
-  while (at < text.length) {
-    if (rows.length > ROWS_MOST) {
-      isCut = true;
-      break;
-    }
-    let cell = "";
-    let end = at;
-    if (text[at] === '"') {
-      // Quotes around a value, in which two of them are one.
-      for (let from = at + 1; ;) {
-        const quote = text.indexOf('"', from);
-        if (quote < 0) {
-          cell += text.slice(from);
-          end = text.length;
-          break;
-        }
-        cell += text.slice(from, quote);
-        end = quote + 1;
-        if (text[end] !== '"') break;
-        cell += '"';
-        from = end + 1;
-      }
-      for (let n = cell.indexOf("\n"); n >= 0; n = cell.indexOf("\n", n + 1)) line += 1;
-    }
-    let to = end;
-    while (to < text.length && text[to] !== by && text[to] !== "\n" && text[to] !== "\r") to += 1;
-    if (cells.length < COLUMNS_MOST) cells.push(cell + text.slice(end, to));
-    at = to;
-    if (text[at] === by) {
-      at += 1;
-      // A value that is not there stands after the last sign, too.
-      if (at === text.length) cells.push("");
-      else continue;
-    }
-    if (text[at] === "\r" && text[at + 1] === "\n") at += 1;
-    at += 1;
-    ends();
-    line += 1;
-    begins = line;
+const heading = (text: string): Servo.PagePartHeading => ({ type: "heading", text });
+
+export function sectionsOf(parts: Servo.PagePart[]): Section[] {
+  const sections: Section[] = [{ head: null, parts: [] }];
+  for (const it of parts) {
+    if (it.type === "heading") sections.push({ head: it, parts: [] });
+    else sections.at(-1)!.parts.push(it);
   }
-  if (cells.length) ends();
-  const [first, ...rest] = rows;
-  const width = rows.slice(0, 1000).reduce((most, it) => Math.max(most, it.cells.length), 0);
-  const head = Array.from({ length: width }, (_, n) => first?.cells[n]?.trim() || `Column ${n + 1}`);
-  return { head, rows: rest, by, isCut };
+  return sections.filter((it) => it.head || it.parts.length);
 }
 
-/** A number as programs write one. What people write, such as "1,200", stays a word. */
-export const isNumber = (it: string) => /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(it);
-/** Whether each column has numbers. A few first rows say so. */
-export const numbersIn = (head: string[], rows: Row[]): boolean[] => {
-  const some = rows.slice(0, 200);
-  return head.map((_, n) => {
-    const all = some.map((it) => it.cells[n] ?? "").filter((it) => it.trim());
-    return all.length > 0 && all.every(isNumber);
-  });
-};
-
-const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-/** The rows that have `typed` somewhere, in the order of a column or in their own. Empty values are last both ways. */
-export function seen(rows: Row[], typed: string, sort: { at: number; isDown: boolean } | null, isNumbers: boolean): Row[] {
-  const sought = typed.trim().toLowerCase();
-  const own = sought ? rows.filter((it) => it.cells.some((one) => one.toLowerCase().includes(sought))) : rows;
-  if (!sort) return own;
-  const { at, isDown } = sort;
-  const sign = isDown ? -1 : 1;
-  return own.map((it) => ({ it, by: it.cells[at]?.trim() ?? "" })).sort((a, b) => {
-    if (!a.by || !b.by) return Number(!a.by) - Number(!b.by);
-    return sign * (isNumbers && isNumber(a.by) && isNumber(b.by) ? Number(a.by) - Number(b.by) : words.compare(a.by, b.by));
-  }).map((one) => one.it);
-}
-
-/** What changed in a table: the rows around it, and each value that is another. */
-export type Change =
-  | { is: "same" | "new" | "gone"; n: number; cells: string[] }
-  | { is: "other"; n: number; cells: (string | [was: string, is: string])[] }
-  | { is: "gap"; count: number };
-export interface SheetChange {
-  head: { name: string; is: "same" | "new" | "gone" }[];
-  rows: Change[];
-  counts: { other: number; new: number; gone: number };
-}
-/** So many unchanged rows show around a changed one. */
-const AROUND = 2;
-/** More rows than these are compared by their lines only. */
-const COMPARED_MOST = 50_000;
-
-/** Nothing when they can't be compared row by row in a short time. */
-export function changesIn(before: Sheet, after: Sheet): SheetChange | null {
-  if (before.isCut || after.isCut || before.rows.length > COMPARED_MOST || after.rows.length > COMPARED_MOST) return null;
-  // Columns go by their name.
-  const head: SheetChange["head"] = [];
-  const places: [was: number, is: number][] = [];
-  const left = new Set(before.head.keys());
-  for (const [n, name] of after.head.entries()) {
-    const was = before.head.findIndex((it, k) => it === name && left.has(k));
-    for (const k of [...left]) {
-      // One that is gone stands where it stood.
-      if (was < 0 || k >= was) break;
-      if (after.head.includes(before.head[k]!)) continue;
-      left.delete(k);
-      head.push({ name: before.head[k]!, is: "gone" });
-      places.push([k, -1]);
-    }
-    left.delete(was);
-    head.push({ name, is: was < 0 ? "new" : "same" });
-    places.push([was, n]);
+/** The details of a step in the order of the app, which has the facts first and the forms of a step in a row of their own. */
+export function detailsOf(parts: Servo.PagePart[]): Details {
+  let gone: Details["gone"] = null;
+  const [first, second] = parts;
+  if (first?.type === "note" && first.text.startsWith("No longer sent") && second?.type === "link" && second.row != null) {
+    gone = { text: `${second.text.replace(/ at [\d:]+ ›$/, "").replace(/ ›$/, "")}.`, row: second.row };
+    parts = parts.slice(2);
   }
-  for (const k of left) {
-    head.push({ name: before.head[k]!, is: "gone" });
-    places.push([k, -1]);
-  }
-  const wasCells = (it: Row) => places.map(([was]) => (was < 0 ? "" : it.cells[was] ?? ""));
-  const isCells = (it: Row) => places.map(([, is]) => (is < 0 ? "" : it.cells[is] ?? ""));
-  const SEP = "\u0001";
-  const shared = places.filter(([was, is]) => was >= 0 && is >= 0);
-  const key = (it: Row, side: 0 | 1) => shared.map((one) => it.cells[one[side]] ?? "").join(SEP);
-  const pairs = aligned(before.rows.map((it) => key(it, 0)), after.rows.map((it) => key(it, 1)));
-  if (!pairs) return null;
-  const counts = { other: 0, new: 0, gone: 0 };
-  const all: Change[] = [];
-  const isOtherHead = head.some((it) => it.is !== "same");
-  const both = (was: Row, is: Row): Change => {
-    const [x, y] = [wasCells(was), isCells(is)];
-    if (!isOtherHead && x.every((it, n) => it === y[n])) return { is: "same", n: is.n, cells: y };
-    counts.other += 1;
-    return { is: "other", n: is.n, cells: y.map((it, n) => (x[n] === it ? it : [x[n]!, it])) };
-  };
-  let [a, b] = [0, 0];
-  for (const [x, y] of [...pairs, [before.rows.length, after.rows.length] as const]) {
-    const gone = before.rows.slice(a, x);
-    const come = after.rows.slice(b, y);
-    // What changed in a row still has most of its values.
-    const used = new Set<Row>();
-    for (const row of come) {
-      const own = isCells(row);
-      const twin = gone.slice(0, 200).map((it) => ({ it, like: used.has(it) ? 0 : wasCells(it).filter((one, n) => one === own[n] && one !== "").length + (shared.length && it.cells[shared[0]![0]] === row.cells[shared[0]![1]] ? 0.5 : 0) })).reduce((best, one) => (one.like > best.like ? one : best), { it: null as Row | null, like: 0 });
-      if (twin.it && twin.like >= shared.length / 2) {
-        for (const it of gone.slice(0, gone.indexOf(twin.it))) {
-          if (used.has(it)) continue;
-          used.add(it);
-          counts.gone += 1;
-          all.push({ is: "gone", n: it.n, cells: wasCells(it) });
-        }
-        used.add(twin.it);
-        all.push(both(twin.it, row));
-      } else {
-        counts.new += 1;
-        all.push({ is: "new", n: row.n, cells: isCells(row) });
+  const facts: Servo.PagePartField[] = [];
+  const sections: Section[] = [];
+  for (const { head, parts: own } of sectionsOf(parts)) {
+    // The other forms have a button each.
+    let rest = own.filter((it) => !(it.type === "link" && it.sheet && it.row == null));
+    let title = head;
+    if (head?.text === "Cost and time" || !head) {
+      facts.push(...rest.filter((it) => it.type === "field"));
+      rest = rest.filter((it) => it.type !== "field");
+      if (head && rest.length) {
+        // Why a figure is missing is said below the figures.
+        sections.unshift({ head: null, parts: rest });
+        continue;
       }
     }
-    for (const it of gone) {
-      if (used.has(it)) continue;
-      counts.gone += 1;
-      all.push({ is: "gone", n: it.n, cells: wasCells(it) });
-    }
-    if (x < before.rows.length && y < after.rows.length) all.push(both(before.rows[x]!, after.rows[y]!));
-    [a, b] = [x + 1, y + 1];
-  }
-  return { head, counts, rows: folded(all) };
-}
-
-/** Only what is near a change. */
-function folded(all: Change[]): Change[] {
-  const near = new Uint8Array(all.length);
-  for (const [n, it] of all.entries()) if (it.is !== "same") near.fill(1, Math.max(0, n - AROUND), n + AROUND + 1);
-  const rows: Change[] = [];
-  for (let n = 0; n < all.length;) {
-    if (near[n]) {
-      rows.push(all[n]!);
-      n += 1;
+    if (head?.text === "Size" && rest.every((it) => it.type === "bar") && rest.some((it) => it.type === "bar" && it.name === "Before")) {
+      facts.push(...rest.flatMap((it): Servo.PagePartField[] => (it.type === "bar" ? [{ type: "field", name: it.name, value: it.value, tone: "prose" }] : [])));
       continue;
     }
-    let to = n;
-    while (to < all.length && !near[to]) to += 1;
-    if (to - n === 1) rows.push(all[n]!);
-    else rows.push({ is: "gap", count: to - n });
-    n = to;
+    const [begins] = rest;
+    if (!head && begins?.type === "command") title = heading("Command");
+    if (!head && begins?.type === "note" && begins.text.startsWith("The model now gets this instead")) {
+      title = heading("What the model gets instead");
+      rest = rest.slice(1);
+    }
+    if (rest.length || (title && (title.note || title.tone !== "prose"))) sections.push({ head: title, parts: rest });
   }
-  return rows;
+  return { facts, sections, gone };
 }
 
-/** So many steps are tried to find what both have. */
-const STEPS_MOST = 2000;
-/** The pairs of equal entries that leave the fewest others, by Myers' way. Nothing when too much is different. */
-function aligned(a: string[], b: string[]): [number, number][] | null {
-  let from = 0;
-  while (from < a.length && from < b.length && a[from] === b[from]) from += 1;
-  let end = 0;
-  while (end < a.length - from && end < b.length - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end += 1;
-  const [n, m] = [a.length - from - end, b.length - from - end];
-  const middle: [number, number][] = [];
-  if (n && m) {
-    const most = Math.min(n + m, STEPS_MOST);
-    const far = new Int32Array(2 * most + 3);
-    const mid = most + 1;
-    const trail: Int32Array[] = [];
-    let isFound = false;
-    for (let d = 0; d <= most && !isFound; d += 1) {
-      trail.push(far.slice(mid - d - 1, mid + d + 2));
-      for (let k = -d; k <= d; k += 2) {
-        let x = k === -d || (k !== d && far[mid + k - 1]! < far[mid + k + 1]!) ? far[mid + k + 1]! : far[mid + k - 1]! + 1;
-        while (x < n && x - k < m && a[from + x] === b[from + x - k]) x += 1;
-        far[mid + k] = x;
-        if (x >= n && x - k >= m) {
-          isFound = true;
-          break;
-        }
-      }
-    }
-    if (!isFound) return null;
-    let [x, y] = [n, m];
-    for (let d = trail.length - 1; d >= 0 && (x > 0 || y > 0); d -= 1) {
-      const was = (k: number) => trail[d]![k + d + 1] ?? 0;
-      const k = x - y;
-      const before = k === -d || (k !== d && was(k - 1) < was(k + 1)) ? k + 1 : k - 1;
-      const px = d ? was(before) : 0;
-      const py = px - before;
-      while (x > 0 && y > 0 && (d ? x > px && y > py : true) && a[from + x - 1] === b[from + y - 1]) {
-        x -= 1;
-        y -= 1;
-        middle.push([from + x, from + y]);
-      }
-      if (d) [x, y] = [px, py];
-    }
+const FIGURES = ["Took", "Cost", "Before", "After", "Context after", "Added", "Model", "Tokens in", "From cache", "Tokens out"];
+
+/** The figures of a step in the order of the app, with one thing in each. Those of anything else are as they came. */
+export function figuresOf(facts: Servo.PagePartField[], step: { took: string; cost: string; isCompaction: boolean; isTold: boolean }): Servo.PagePartField[] {
+  if (!step.isCompaction && !facts.some((it) => it.name === "Started")) return facts;
+  const all = new Map<string, Servo.PagePartField>();
+  const put = (name: string, value: string) => value && all.set(name, { type: "field", name, value, tone: "prose" });
+  put("Took", step.took || (step.isTold && !facts.some((it) => it.name === "Ran for") ? "Not run" : ""));
+  put("Cost", step.cost);
+  for (const it of facts) {
+    const [first, rest] = it.value.split(/, (.*)/s) as [string, string?];
+    if (it.name === "Started") continue; // It stands beside the title.
+    if (it.name === "Model" && rest?.startsWith("answered in ")) {
+      put("Model", first);
+      if (rest !== `answered in ${step.took}`) put("Answered in", rest.slice(12));
+    } else if (it.name === "Tokens in" && rest) {
+      put("Tokens in", first);
+      put("From cache", rest.replace(/ from cache$/, ""));
+    } else if (it.name === "Ran for" && first === step.took) {
+      const most = /^of (\S+) allowed$/.exec(rest ?? "")?.[1];
+      if (most) put("Time limit", most);
+    } else all.set(it.name, it);
   }
-  return [
-    ...Array.from({ length: from }, (_, k): [number, number] => [k, k]), ...middle.reverse(),
-    ...Array.from({ length: end }, (_, k): [number, number] => [a.length - end + k, b.length - end + k]),
-  ];
+  const placeOf = (name: string) => (FIGURES.indexOf(name) + FIGURES.length + 1) % (FIGURES.length + 1);
+  return [...all.values()].sort((a, b) => placeOf(a.name) - placeOf(b.name));
+}
+
+/** One thing that went to a model, on a line that opens. */
+export interface Sent {
+  role: string;
+  tone: string;
+  head: string;
+  /** How it begins, when it has a name of its own. */
+  about?: string;
+  size: string;
+  isNew: boolean;
+  isOpen: boolean;
+  parts: Servo.PagePart[];
+}
+
+const ROLES: [RegExp, string, string, string?][] = [
+  [/^System prompt/, "System", "--blue"], [/^Tool definition: (.*)/, "Tools", "--blue"], [/^(\d+ earlier messages?)/, "Earlier", "--dim"],
+  [/^You$/, "You", "--ok"], [/^The agent$/, "Model", "--accent"], [/^Result of: (.*)/, "Tool", "--accent"], [/^Result/, "Tool", "--accent"],
+  [/^Summary (.*)/, "Summary", "--blue"], [/^Agent's answer/, "Agent", "--c3"], [/^Hook (.*)/, "Hook", "--dim"], [/^From (.*)/, "Message", "--c3"],
+];
+
+/** A message of a request, with who it is from in one word. */
+export function sentOf(it: Servo.PagePartFold): Sent {
+  const name = /earlier message/.test(it.name) ? it.name : it.name.replace(/^\d+ /, "");
+  const line = it.preview ?? "";
+  const rest = { size: (it.size ?? "").replace(/ tokens$/, ""), isNew: !!it.new, isOpen: !!it.open, parts: it.parts };
+  for (const [is, role, tone] of ROLES) {
+    const found = is.exec(name);
+    if (!found) continue;
+    const named = found[1];
+    return { role, tone, ...(named ? { head: named, about: line } : { head: line }), ...rest };
+  }
+  // A question to a reviewer is from nobody.
+  return { role: "", tone: "--ink", head: name, about: line, ...rest };
+}
+
+/** What a reviewer was sent, and what it was asked, in the words of the app. */
+export function reviewOf(parts: Servo.PagePart[]): { model: string; notes: string[]; sent: Sent[] } {
+  const sent: Sent[] = [];
+  const notes: string[] = [];
+  let model = "";
+  for (const { head, parts: own } of sectionsOf(parts)) {
+    for (const it of own) {
+      if (it.type === "field" && it.name === "Model") model = it.value;
+      else if (it.type === "note") notes.push(it.text);
+    }
+    if (!head) continue;
+    const rest = own.filter((it) => it.type !== "field" && it.type !== "note");
+    const line = { size: "", isNew: false, parts: rest };
+    if (head.text === "What it was shown") sent.push({ role: "Shown", tone: "--ok", head: "The command, and what it could see", isOpen: true, ...line });
+    else if (head.text === "What it was asked") sent.push({ role: "Asked", tone: "--accent", head: `${rest.length} questions`, isOpen: true, ...line, parts: rest.map(unnumbered) });
+    else sent.push({ role: "System", tone: "--blue", head: head.text, isOpen: false, ...line });
+  }
+  return { model, notes, sent };
+}
+
+/** A question without its id, which repeats its name. The raw request has it. */
+function unnumbered(it: Servo.PagePart): Servo.PagePart {
+  if (it.type !== "fold") return it;
+  const { size: _, ...rest } = it;
+  return rest;
+}
+
+/** What came of a review, from the details of its command. */
+export function verdictOf(details: Servo.PagePart[]): { is: "allowed" | "held" | "other"; said: string; took: string } | null {
+  for (const { head, parts } of sectionsOf(details)) {
+    const how = parts.find((it) => it.type === "field" && it.name === "Reviewer") as Servo.PagePartField | undefined;
+    if (!head || !/^(Reviewed|Held back|Flagged|The review failed)/.test(head.text)) continue;
+    const is = head.text.startsWith("Reviewed") ? "allowed" : head.text.startsWith("Held") ? "held" : "other";
+    return { is, said: head.text, took: /answered in ([^,]+)/.exec(how?.value ?? "")?.[1] ?? "" };
+  }
+  return null;
 }

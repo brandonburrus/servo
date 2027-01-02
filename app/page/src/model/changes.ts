@@ -1,5 +1,8 @@
 import type * as Servo from "servo-protocol";
 import { Diff, type Picked, languageOf } from "./diff";
+import { type Bytes, before } from "./bytes";
+import { codeOf } from "./kinds";
+import { isOfKeys, withoutValues } from "./secrets";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
@@ -35,7 +38,12 @@ export function changedBy(causes: Servo.ChangeCause[] | null | undefined): { tex
 }
 
 /** What stands in the place of lines that can't be shown. */
-export type Shown = { is: "lines"; diff: Diff } | { is: "words"; text: string } | { is: "failed"; problem: Problem };
+export type Shown =
+  /** `hidden` is the same without the values, of a file with keys in it. */
+  | { is: "lines"; diff: Diff; hidden?: Diff }
+  /** One that is no text can show as what it is. */
+  | { is: "words"; text: string; isBinary?: boolean }
+  | { is: "failed"; problem: Problem };
 
 /** What a session changed, as the side panel shows it. */
 export class Changes extends Store {
@@ -194,7 +202,7 @@ export class Changes extends Store {
     void readLines(this.asks, set, file).then((it) => {
       this.asking.delete(key);
       // Who looks at the whole file goes on with that while it changes.
-      if (it.is === "lines" && this.whole.has(path)) it.diff.showAll();
+      if (it.is === "lines" && this.whole.has(path)) for (const one of [it.diff, it.hidden]) one?.showAll();
       // The selection counts lines, which are others now.
       if (this.file && this.keyOf(this.file) === key) this.picked = null;
       this.shown.set(key, it);
@@ -208,9 +216,19 @@ export class Changes extends Store {
     if (isWhole) this.whole.add(this.path);
     else this.whole.delete(this.path);
     this.picked = null;
-    if (isWhole) this.lines.diff.showAll();
-    else this.lines.diff.foldAll();
+    for (const it of [this.lines.diff, this.lines.hidden]) {
+      if (isWhole) it?.showAll();
+      else it?.foldAll();
+    }
     this.changed();
+  }
+
+  /** Names one state of `file`, which is another one once it has other bytes. */
+  stateOf = (file: Servo.ChangedFile) => this.keyOf(file);
+  /** All of `file` as it was before or is after, whatever it is. */
+  contentOf(file: Servo.ChangedFile, side: Servo.ChangeSide): Promise<Bytes> {
+    const set = { ...this.set!, files: [file] };
+    return before((offset) => this.asks.ask("changes.content", { set, side, offset }));
   }
 
   choose(path: string) {
@@ -278,6 +296,10 @@ export async function withoutSession(server: Pick<Server, "ask">, folder: string
         if (["invalid", "untrusted"].includes(Problem.of(error).code ?? "")) return { about: "", files: [], view: UNCOMMITTED } satisfies Servo.ChangeSet;
         throw error;
       }
+    case "changes.content": {
+      const { set, side, offset } = params as Servo.ReadChangedContent;
+      return server.ask("workspaces.file_content", { folder, file: set.files[0]!, side, offset });
+    }
     default: {
       const { set, around } = params as Servo.ReadFileChanges;
       return server.ask("workspaces.file_changes", { folder, file: set.files[0]!, around });
@@ -309,10 +331,13 @@ export function shownOf(it: Servo.FileDiff, file: { path: string; status: Servo.
   if (it.kind === "hunks" && it.hunks.length) {
     const language = languageOf(file.path);
     const hasAll = all?.kind === "hunks" && all.hunks.length === 1;
-    return { is: "lines", diff: hasAll ? new Diff(all.hunks, language, it.hunks) : new Diff(it.hunks, language) };
+    const of = (hunks: Servo.Hunk[], near: Servo.Hunk[]) => (hasAll ? new Diff(hunks, language, near) : new Diff(near, language));
+    const code = codeOf(file.path);
+    const every = hasAll ? all.hunks : [];
+    return { is: "lines", diff: of(every, it.hunks), ...(code && isOfKeys(code) ? { hidden: of(withoutValues(every, code), withoutValues(it.hunks, code)) } : {}) };
   }
   return {
-    is: "words",
+    is: "words", isBinary: it.kind === "binary",
     text:
       it.kind === "binary" ? "This file has no lines to show."
       : it.kind === "filtered" ? "A git filter stands before this file, such as Git LFS, so its lines can’t be compared."

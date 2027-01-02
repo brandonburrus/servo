@@ -1,3 +1,4 @@
+import { drawerOf } from "./diagram";
 import { languageOf } from "./diff";
 import type { Kind } from "./blocks";
 
@@ -49,7 +50,9 @@ export function kindOfBytes(path: string, head: Uint8Array): FileKind {
 /** The ones of `Kind` that a whole file shows as well as a block does. Of a script, all lines are commands, so its lines say as much. */
 const CODE: ReadonlySet<Kind> = new Set(["data", "records", "secret", "cron", "paper", "diff", "log", "page", "http"]);
 export const showsAs = (kind: Kind | null): boolean => kind !== null && CODE.has(kind);
-const DRAWN = /^(?:mermaid|mmd|dot|gv|graphviz|plantuml|puml|wsd)$/;
+
+/** What a file is by its name alone. */
+export const kindByName = (path: string): FileKind => mediaOf(path)?.[0] ?? "other";
 
 /** What a text shows as by its name, without a look into it. */
 export function kindOfText(path: string): FileKind | null {
@@ -60,6 +63,8 @@ export function kindOfText(path: string): FileKind | null {
 /** The language that a block with the text of this file would have. */
 export function codeOf(path: string): string | null {
   const name = path.split("/").at(-1)!.toLowerCase();
+  // It is there to be read, with no values of anybody in it.
+  if (/\.(?:example|sample|template|dist)$/.test(name)) return null;
   if (/^\.env(?:\.|$)|\.env$/.test(name)) return "dotenv";
   if (/^id_(?:rsa|dsa|ecdsa|ed25519)$/.test(name)) return "pem";
   const known: Record<string, string> = { ".npmrc": "npmrc", ".pypirc": "credentials", credentials: "credentials", ".netrc": "netrc", _netrc: "netrc", ".pgpass": "pgpass", ".htpasswd": "htpasswd", ".envrc": "envrc", crontab: "crontab" };
@@ -67,4 +72,5 @@ export function codeOf(path: string): string | null {
   const ends: Record<string, string> = { mmd: "mermaid", mermaid: "mermaid", dot: "dot", gv: "dot", puml: "plantuml", plantuml: "plantuml", patch: "diff", diff: "diff", log: "log", http: "http", rest: "http", tex: "latex", htm: "html", html: "html", jsonl: "jsonl", ndjson: "ndjson", cron: "crontab", ovpn: "pem" };
   return (Object.hasOwn(known, name) ? known[name]! : Object.hasOwn(ends, end) ? ends[end]! : null) ?? languageOf(path);
 }
-export const isDrawn = (language: string | null) => language !== null && DRAWN.test(language);
+/** Whether files in `language` are drawings in words. */
+export const isDrawn = (language: string | null) => drawerOf(language) !== null;

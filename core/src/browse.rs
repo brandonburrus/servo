@@ -269,9 +269,10 @@ impl Browse {
         if was.is_some_and(|was| was != version) {
             return Err(BrowseError::Changed(said()));
         }
+        let size = u64::try_from(opened.stat.st_size).unwrap_or_default();
         let mut file = opened.file;
         let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start(offset))
+        file.seek(SeekFrom::Start(offset.min(size)))
             .and_then(|_| {
                 let most = limit.min(BLOB_PART_MOST as u64);
                 (&mut file).take(most).read_to_end(&mut bytes)
@@ -283,7 +284,6 @@ impl Browse {
             return Err(BrowseError::Changed(said()));
         }
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let size = u64::try_from(opened.stat.st_size).unwrap_or_default();
         Ok(FilePart::new(data, size, version))
     }
 

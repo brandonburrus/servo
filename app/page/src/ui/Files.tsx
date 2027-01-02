@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
+import type { Desk } from "../model/desk";
 import { hint } from "../model/keys";
 import { Diff, excerptOf } from "../model/diff";
 import { NONE, type Edit } from "../model/edits";
@@ -13,6 +14,8 @@ import { useBelow } from "./below";
 import { ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
+import { FileView, TextView, formOf } from "./FileView";
+import { PictureAt } from "./PictureView";
 import type { FindInFile } from "../model/find-in-file";
 import { told } from "../model/words";
 import { FindInText, bringUp, useSought } from "./FindInFile";
@@ -27,8 +30,6 @@ import { useLight } from "./light";
 import { Doc, Pictures } from "./Rich";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 import { Segments } from "./Segments";
-import { FileView } from "../mock/Views";
-import { VIEWS } from "../mock/data";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
@@ -37,13 +38,12 @@ const split = (path: string): [folder: string, name: string] => [isHeld(path) ? 
 const NO_LINES: ReadonlySet<number> = new Set();
 
 /** The files of the folder that a session works in, which can be read and edited here. */
-export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgnored }: {
-  at: Conversation; host: Host; isOpen: boolean; opensFormatted: boolean;
+export function Files({ at, desk, host, isOpen, opensFormatted, showsIgnored, showIgnored }: {
+  at: Conversation; desk: Desk; host: Host; isOpen: boolean; opensFormatted: boolean;
   /** Whether what Git ignores is listed too, in all projects. */
   showsIgnored: boolean; showIgnored: (is: boolean) => void;
 }) {
   useStore(at);
-  Object.assign(window, { shownHere: at });
   const it = useStore(at.files);
   const edits = useStore(it.edits);
   const changes = useStore(at.changes);
@@ -140,7 +140,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
             choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))}
             search={{ of: it.search, withIgnored, ...(repository && !showsIgnored ? { showIgnored: () => flipIgnored(true) } : {}) }}
           />}
-          <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
+          <File at={at} desk={desk} host={host} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
       ) : it.isRead ? <p className="none">No files yet.</p> : <ComingFiles label="Reading the files" side={side} hasTree={hasTree} />}
     </>
@@ -177,13 +177,13 @@ export function More({ find, ignored = null, close, button }: { button: () => El
   );
 }
 
-function File({ at, opensFormatted, change }: {
-  at: Conversation; opensFormatted: boolean; change: Servo.ChangedFile | undefined;
+function File({ at, desk, host, opensFormatted, change }: {
+  at: Conversation; desk: Desk; host: Host; opensFormatted: boolean; change: Servo.ChangedFile | undefined;
 }) {
   const { files, changes } = at;
   const { path, content, picked } = files;
   // A file stands until the next one is read, for the moment that takes.
-  const last = useRef<{ path: string; content: typeof content } | null>(null);
+  const last = useRef<{ path: string; content: NonNullable<typeof content> } | null>(null);
   const isLight = useLight();
   const own = files.pictures;
   const pictures = useMemo(() => own && { isLight, of: (link: string) => own.of(link) }, [own, isLight]);
@@ -192,16 +192,21 @@ function File({ at, opensFormatted, change }: {
   const [comparing, setComparing] = useState<Edit["theirs"]>(null);
   const compared = useMemo(() => (comparing && comparing === edit.theirs ? edit.compared() : null), [comparing, edit, edit.theirs]);
   if (path !== null && content && files.contentPath === path) last.current = { path, content };
+  const seen = last.current;
+  const words = seen?.content.is === "text" ? seen.content.edit.text : seen?.content.is === "lines" ? seen.content.text ?? null : null;
+  const form = useMemo(() => (words === null || !seen ? null : formOf(seen.path, words)), [words, seen?.path]);
   if (path === null) last.current = null;
   if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
   const [folder, name] = split(path);
-  const view = VIEWS[path];
-  const canFormat = (isMarkdown(path) || /\.(csv|svg|ipynb)$/.test(path)) && !isElsewhere(path);
   const text = shown?.is === "text" ? shown : null;
-  const isDoc = canFormat && !!text?.edit.text && isMarkdown(shownPath) && !(files.asSource.get(path) ?? !opensFormatted);
-  const hasView = !!view && !files.asSource.get(path);
+  const canFormat = form !== null || (isMarkdown(path) && !isElsewhere(path));
+  // Values stay hidden until somebody asks for them.
+  const isFormatted = canFormat && !(files.asSource.get(path) ?? (!opensFormatted && !(form?.is === "code" && form.kind === "secret")));
+  const isDoc = isFormatted && !!text?.edit.text && isMarkdown(shownPath);
+  const hasView = isFormatted && form !== null;
+  const show = host.isAway || isHeld(path) ? null : () => host.reveal(isElsewhere(path) ? path : `${files.root}/${path}`);
   const inside = at.pathIn(isElsewhere(path) ? path : `${files.root}/${path}`);
   const marked = shownPath !== path ? undefined : change ? changes.newLinesOf(path) : NO_LINES;
   const bar = picked && text && (
@@ -219,7 +224,7 @@ function File({ at, opensFormatted, change }: {
         <span style={{ flex: 1 }} />
         {canFormat && (
           <Segments label="Show the file as" className="pvw">
-            {([["Formatted", "eye", isDoc || hasView], ["Source", "code", !isDoc && !hasView]] as const).map(([name, icon, isOn]) => (
+            {([["Formatted", "eye", isFormatted], ["Source", "code", !isFormatted]] as const).map(([name, icon, isOn]) => (
               <button key={name} type="button" className={`sg ${isOn ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isOn} onClick={() => files.showAs(path, name === "Source")}>
                 <Ui of={icon} size={14} stroke={1.4} />
               </button>
@@ -239,10 +244,22 @@ function File({ at, opensFormatted, change }: {
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
       )}
-      {!hasView && !compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
-      {hasView ? <FileView key={path} it={view!} path={path} at={at} /> : compared ? (
+      {(!hasView || form.is === "code") && !compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
+      {compared ? (
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
-      ) : text && isDoc ? (
+      ) : hasView && words !== null ? (
+        <TextView
+          key={shownPath} form={form} text={words} path={shownPath} at={at} desk={desk} spot={files.spotOf(shownPath, true)}
+          scrolled={(children) => (
+            <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
+              <Scrolled className={`vwco ${form.is === "code" ? `k-${form.kind}` : ""}`} spot={files.spotOf(shownPath, true)} find={at.inFile} text={words}>{children}</Scrolled>
+            </div>
+          )}
+        />
+      ) : shown?.is === "bytes" ? (
+        <FileView key={`${shown.kind} ${shownPath}`} is={shown.kind} bytes={shown.bytes} path={shownPath} at={at} spot={files.spotOf(shownPath, true)} show={show} />
+      ) : shown?.is === "picture" ? <PictureAt key={shown.url} url={shown.url} name={spelled(shownPath.split("/").at(-1)!)} path={shownPath} />
+      : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
           <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)} find={at.inFile} text={text.edit.text}>
             <Pictures.Provider value={pictures}><Doc
@@ -265,9 +282,7 @@ function File({ at, opensFormatted, change }: {
         <Lines key={shownPath} diff={shown.diff} columns={1} find={at.inFile} label={`The text of ${shownPath}`} />
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-          {shown?.is === "picture" ? (
-            <img src={shown.url} alt={spelled(shownPath.split("/").at(-1)!)} style={{ margin: "auto", maxWidth: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)", objectFit: "contain" }} />
-          ) : !shown ? <ComingText isCode label="Reading the file" /> : <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
+          {!shown ? <ComingText isCode label="Reading the file" /> : <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
         </div>
       )}
     </div>
@@ -275,7 +290,7 @@ function File({ at, opensFormatted, change }: {
 }
 
 /** A formatted file, as far down as it was left. */
-function Scrolled({ spot, find, text, children }: { spot: Spot; find: FindInFile; text: string; children: ReactNode }) {
+function Scrolled({ spot, find, text, className = "md doc", children }: { className?: string; spot: Spot; find: FindInFile; text: string; children: ReactNode }) {
   const box = useSpot(spot);
   const { isOpen } = useStore(find);
   const down = () => {
@@ -292,7 +307,7 @@ function Scrolled({ spot, find, text, children }: { spot: Spot; find: FindInFile
       bringUp(it.getBoundingClientRect(), box.current!);
     },
   });
-  return <div ref={box} data-sought className={`scroll md doc ${isOpen ? "fnr" : ""}`} style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>;
+  return <div ref={box} data-sought className={`scroll ${className} ${isOpen ? "fnr" : ""}`} style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>;
 }
 
 /** The file changed while the owner edited it, and they say which of the two stays. */

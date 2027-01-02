@@ -160,7 +160,7 @@ const SIP = 4096;
 async function ofGzip(it: Bytes, head: Uint8Array, isOver: () => boolean): Promise<Listed> {
   const ends = performance.now() + PATIENCE;
   let at = 0;
-  let some = new Uint8Array();
+  let some: Uint8Array = new Uint8Array();
   let used = 0;
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
     async pull(to) {

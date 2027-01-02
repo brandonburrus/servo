@@ -5,7 +5,7 @@ import { FILES_MOST, listed, rowsIn } from "../src/model/archive";
 import { type Bytes, before, held, opened, sized, whole } from "../src/model/bytes";
 import { codeOf, kindOfBytes } from "../src/model/kinds";
 import { isMarimo, marimoOf, notebookOf } from "../src/model/notebook";
-import { changesIn, numbersIn, seen, sheetOf } from "../src/model/sheet";
+import { changesIn, numbersIn, seen, sheetOf } from "../src/model/values";
 import { Database, columnsIn } from "../src/model/sqlite";
 
 const utf = new TextEncoder();

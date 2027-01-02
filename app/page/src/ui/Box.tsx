@@ -1,8 +1,11 @@
-import { type ReactNode, type RefObject, useContext, useRef, useState } from "react";
+import { type ReactNode, type RefObject, createContext, useContext, useRef, useState } from "react";
 import { LINES_MOST, isLong } from "../model/spoken";
 import { Icon, Ui } from "./icons";
 import { useCopy, useSought } from "./Parts";
 import { Unended } from "./Rich";
+
+/** Whether something long shows all of its rows, as a file does and a block in a conversation doesn't. */
+export const Entire = createContext(false);
 
 /** The first rows of something long, and the button for the others. `count` is how many show when it is open. */
 export function useCut(count: number, own: RefObject<Element | null>, { what = "line", isAll = false } = {}) {
@@ -10,7 +13,7 @@ export function useCut(count: number, own: RefObject<Element | null>, { what = "
   const [isWhole, setWhole] = useState(isAll);
   const [isSought, setSought] = useState(false);
   useSought(own, setSought);
-  const canCut = isLong(count, isOpen);
+  const canCut = isLong(count, isOpen) && !useContext(Entire);
   const isCut = canCut && !isWhole && !isSought;
   const more = count - LINES_MOST;
   return {

@@ -1,3 +1,5 @@
+import type * as Servo from "servo-protocol";
+
 /** A stretch of a file with keys in it. What is hidden shows once it is asked for. */
 export interface Secret {
   text: string;
@@ -130,3 +132,12 @@ export function aboutToken(code: string): { says: string[]; parts: string[] } | 
     parts: [about, claims].filter((it) => it !== null).map((it) => JSON.stringify(it, null, 2)),
   };
 }
+
+/** So many dots stand for a value, however long it is. */
+const DOTS = "•".repeat(10);
+/** What changed in a file with keys in it, without its values. What is picked of it has none either. */
+export const withoutValues = (hunks: Servo.Hunk[], language: string): Servo.Hunk[] =>
+  hunks.map((it) => {
+    const lines = secretsOf(it.lines.map((line) => line.text).join("\n"), language);
+    return { ...it, lines: it.lines.map((line, n) => ({ ...line, text: lines[n]!.map((one) => (one.isHidden ? DOTS : one.text)).join("") })) };
+  });

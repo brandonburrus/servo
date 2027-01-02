@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Conversation, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
+import type { Desk } from "../model/desk";
 import type { Host } from "../model/host";
 import { withHint } from "../model/keys";
 import type { Place } from "../model/place";
@@ -80,7 +81,7 @@ function showTab(top: HTMLElement) {
 }
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, side, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+export function Panel({ at, desk, place, host, isOpen, question, widen, isWide, hasSide, side, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
   /** How wide the sidebar is, 0 while it is hidden. */
   side: number;
   /** What the colors and the fonts are now. */
@@ -90,7 +91,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   question: Room | null;
   /** Make the column of a side question this wide, or as wide as at first. */
   widen: (to: number | null) => void;
-  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
+  at: Conversation; desk: Desk; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
@@ -230,7 +231,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             {tab === null ? <EmptyPanel at={at} host={host} isOpen={isOpen} leavesWide={() => isWide && flipWide()} />
             : canvas !== null ? null
             : widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
-            : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
+            : tab === "Files" ? <Files at={at} desk={desk} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
             : tab === "Workflow" ? <FlowPanel at={at} place={place} isOpen={isOpen} isWide={isWide} open={(agent) => { if (isWide) flipWide(); place.enter(agent); }} />
             : tab === "Plan" ? <PlanTab at={at} isOpen={isOpen} />
