@@ -36,7 +36,7 @@ async function hostOf(): Promise<Host & { shellAnswered?: boolean }> {
  * The windows of the settings and of the panel are the same page, asked for them. Each loads only what it draws, since the
  * whole app takes a while to read, and it starts to before it is known how the app looks.
  */
-const asked = new URLSearchParams(location.search);
+const asked = new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search);
 const page = asked.get("settings");
 document.documentElement.classList.toggle("filled", !asked.has("quick"));
 const settingsParts = () => Promise.all([import("./model/settings"), import("./ui/Settings")]);

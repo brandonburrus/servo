@@ -37,7 +37,7 @@ interface Asked {
 function ownWindow(layout: string): OwnWindow {
   const [left, right] = layout.split(":").map((it) => it.split(",").filter(Boolean) as Press[]);
   const own: OwnWindow = { left: left!, right: right!, press: (it) => console.info(it), grows: () => {} };
-  return new URLSearchParams(location.search).has("settings") ? closes(own) : own;
+  return new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("settings") ? closes(own) : own;
 }
 
 /**
@@ -46,7 +46,7 @@ function ownWindow(layout: string): OwnWindow {
  */
 export class SceneHost implements Host {
   private heard: (lines: string[]) => void = () => {};
-  private readonly at = new URLSearchParams(location.search);
+  private readonly at = new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search);
   private readonly scene: Scene;
 
   /** Whoever draws the scene can lend a browser. */

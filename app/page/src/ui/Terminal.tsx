@@ -7,6 +7,8 @@ import { Beside, PickedBar } from "./PickedBar";
 import { OpenLink } from "./Rich";
 import { Tabs } from "./Tabs";
 import { Screen } from "./screen";
+import { launch } from "../model/launch";
+import { RunFoot, ScriptIcon } from "./Launch";
 
 export const Runs = ({ name }: { name: string }) => <span role="img" aria-label={name} style={{ display: "flex" }}><Icon of="SPIN" /></span>;
 
@@ -24,7 +26,7 @@ export function TerminalPane({ at, terminals, look }: {
         label="Terminals" all="All terminals" moves={(from, to) => terminals.move(all.find((it) => String(it.id) === from)!, all.find((it) => String(it.id) === to)!)}
         tabs={all.map((it) => ({
           id: String(it.id), name: it.name, isOn: it === shown, tip: `${it.name}\nDouble-click to rename`,
-          icon: it.runs ? <Runs name="Running" /> : <Ui of="terminal" size={13} color="var(--dim)" />,
+          icon: launch.runOf(it) ? <ScriptIcon /> : it.runs ? <Runs name="Running" /> : <Ui of="terminal" size={13} color="var(--dim)" />,
           pick: () => terminals.pick(it), close: () => terminals.close(it), keep: () => setNaming(it),
           ...(it === naming ? {
             named: (name: string | null) => {
@@ -89,6 +91,7 @@ function Shown({ at, terminals, it, look }: { at: Conversation; terminals: Termi
         {it.problem && <p className="tbad" role="alert"><Icon of="CROSS" />{it.problem}</p>}
         {it.cantTake && !it.problem && <p className="tbad" role="alert"><Ui of="triangle-alert" size={14} color="var(--need)" />This shell would run several lines at once, so they wait. Copy them instead.</p>}
       </div>
+      {!it.isAsked && <RunFoot terminal={it} at={at} />}
       {it.isAsked && (
         <div className="fkb" role="group" aria-label="Close the terminal">
           <span className="cut" style={{ flex: 1 }}>{it.runs ?? "A command"} is still running.</span>
