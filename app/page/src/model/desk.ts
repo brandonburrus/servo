@@ -408,6 +408,7 @@ export class Desk extends Store implements Listener {
       if (mine !== this.listing) return;
       // The archived ones are listed apart, when the owner wants to see them.
       for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
+      for (const row of all.values()) row.title = this.titleNow(row);
       const before = this.rows;
       this.rows = all;
       for (const row of running) this.put(row);
@@ -466,13 +467,24 @@ export class Desk extends Store implements Listener {
     // An open session says its new name about a second before the list has it.
     const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
-      ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
+      ...row, running: running.running, title: (open?.handle ? open.title : null) ?? this.titleNow(running) ?? row.title ?? null, cwd: running.cwd,
       root: running.root ?? row.root ?? null, worked: running.worked ?? [], chat: !!running.chat,
       // Going on in one brings it back, and what it came to before is no news any more.
       archived: false, ended: null,
     });
     this.follows(running.id);
     return true;
+  }
+
+  /** The names that sessions got here, for as long as Servo's lists can still say the one from before. */
+  private renamed = new Map<string, { was: string; is: string; until: number }>();
+  private renames({ id, title: was }: Servo.SessionRow, is: string | null | undefined) {
+    if (was && is && was !== is) this.renamed.set(id, { was, is, until: Date.now() + 5_000 });
+  }
+  /** What a list calls it, or its newer name. An open session tells that itself, and one that was just closed can't. */
+  private titleNow({ id, title = null }: { id: string; title?: string | null }): string | null {
+    const it = this.renamed.get(id);
+    return it && it.was === title && Date.now() < it.until ? it.is : title;
   }
 
   /** Another window can have made the chat `id` a project. */
@@ -509,7 +521,8 @@ export class Desk extends Store implements Listener {
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
-      if (row.title && !(shown.handle && shown.title)) shown.named(row.title);
+      const title = this.titleNow(row);
+      if (title && !(shown.handle && shown.title)) shown.named(title);
       // It was started elsewhere, such as in a terminal.
       if (shown.viewers > 0 && shown.stage.is === "stored") shown.look();
     }
@@ -540,6 +553,7 @@ export class Desk extends Store implements Listener {
   private marksTitle(it: Conversation): boolean {
     const row = it.session && this.rows.get(it.session);
     if (!row || row.title === it.title) return false;
+    this.renames(row, it.title);
     this.rows.set(row.id, { ...row, title: it.title });
     return true;
   }
@@ -640,6 +654,7 @@ export class Desk extends Store implements Listener {
     if (typeof change.title === "string") this.conversations.get(id)?.named(change.title);
     const row = this.rows.get(id);
     if (!row) return;
+    if (change.title !== undefined) this.renames(row, change.title);
     this.rows.set(id, { ...row, ...change });
     this.regroup();
   }

@@ -112,6 +112,23 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it has the name", () => again.lists.pinned[0]?.name === "Lemons");
     }));
 
+  test("a name stays when the session is closed before the running list has it", () =>
+    inWorld(1, async (world) => {
+      const { desk, id } = await begun(world);
+      const { cwd, title } = desk.row(id)!;
+      const running = { state: "idle", since: new Date().toISOString(), line: "", agents: 0, surfaces: 0, attended: false } as const;
+      const late = { changed: [{ id, cwd, title, running }], removed: [] };
+      desk.manage.rename(id);
+      await desk.manage.renamed(id, "Lemons");
+      await desk.openHere(id)?.end();
+      desk.told("sessions.changed", late);
+      expect(desk.item(id)?.name).toBe("Lemons");
+      expect(desk.conversation(id)?.title).toBe("Lemons");
+      // Another terminal can name it too.
+      desk.told("sessions.changed", { ...late, changed: [{ ...late.changed[0]!, title: "Limes" }] });
+      expect(desk.item(id)?.name).toBe("Limes");
+    }));
+
   test("a name that is typed in the title goes with its session", () =>
     inWorld(2, async (world) => {
       const { desk, place, root, id } = await begun(world);
