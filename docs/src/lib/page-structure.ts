@@ -152,6 +152,13 @@ function shapeCell(cell: Node) {
   else breakValueSentences(cell);
 }
 
+/** Says who may set a key, for a cell that answers the column's question with yes or no. */
+function userOnlyNote(answer: string): Node[] {
+  if (answer === 'Yes') return [{ type: 'text', value: 'User config only' }];
+  if (answer === 'No') return [];
+  return [{ type: 'text', value: answer.replace(/^No, narrows only$/, 'A project can only narrow it') }];
+}
+
 function shapeTable(table: Node) {
   const headers = find(table, 'th').map((header) => text(header).trim());
   const rows = find(table, 'tr')
@@ -175,6 +182,12 @@ function shapeTable(table: Node) {
           'data-label': headers[index],
           'data-col': index === 0 ? 'key' : index === meaning ? 'meaning' : headers[index].toLowerCase(),
         };
+        if (headers[index] === 'Default') {
+          const solid = solidChildren(cell);
+          if (solid.length === 1 && isTag(solid[0], 'code')) cell.properties['data-value'] = '';
+          else if (text(cell).trim() === 'required') cell.properties['data-required'] = '';
+        }
+        if (headers[index] === 'User-only') cell.children = userOnlyNote(text(cell).trim());
       });
     }
     keepTableRoles(table);

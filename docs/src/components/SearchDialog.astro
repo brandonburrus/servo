@@ -6,16 +6,15 @@ import { manifest } from '../lib/site';
 const releases = allReleases(manifest).filter((release) => !isPrerelease(release.version));
 ---
 
-<div class="liquid-root liquid-root--search">
 <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
   <div class="search-bar">
-    <span class="search-icon-wrap" aria-hidden="true"><Icon name="search" size={18} class="search-icon" /></span>
+    <Icon name="search" size={17} />
     <label class="sr-only" for="search-input">Search documentation</label>
     <input
       class="search-input"
       id="search-input"
       type="search"
-      placeholder="Search documentation"
+      placeholder="Search the docs"
       autocomplete="off"
       spellcheck="false"
       role="combobox"
@@ -24,16 +23,20 @@ const releases = allReleases(manifest).filter((release) => !isPrerelease(release
       aria-haspopup="listbox"
       aria-controls="search-results"
     />
-    <button type="button" class="search-close" id="search-close" aria-label="Close search">
-      <Icon name="x" size={14} />
-      <span>Esc</span>
-    </button>
+    <button type="button" class="search-close" id="search-close" aria-label="Close search">Esc</button>
   </div>
-  <div class="search-filters">
-    <label class="search-version-filter" for="search-version">
-      <Icon name="history" size={14} />
-      <span>Version</span>
-    </label>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Search results">
+    <p class="search-status" role="status">Type to search the docs, the reference, and the release notes.</p>
+  </div>
+  <button type="button" class="search-more" id="search-more" hidden>Show more results</button>
+  <span class="sr-only" id="search-count" aria-live="polite"></span>
+  <div class="search-footer">
+    <span class="search-hints" aria-hidden="true">
+      <span><kbd>↑↓</kbd>Move</span>
+      <span><kbd>Enter</kbd>Open</span>
+      <span><kbd>Esc</kbd>Close</span>
+    </span>
+    <label class="sr-only" for="search-version">Version</label>
     <select id="search-version">
       <option value="all">All versions</option>
       {releases.map((release) => (
@@ -42,19 +45,5 @@ const releases = allReleases(manifest).filter((release) => !isPrerelease(release
         </option>
       ))}
     </select>
-    <span id="search-count" aria-live="polite"></span>
-  </div>
-  <div class="search-results" id="search-results" role="listbox" aria-label="Search results">
-    <p class="search-status" role="status">Type to search documentation, reference, and release notes.</p>
-  </div>
-  <button type="button" class="search-more" id="search-more" hidden>Load more results</button>
-  <div class="search-footer" aria-hidden="true">
-    <span class="search-hints">
-      <span><kbd class="kbd-key">↑</kbd><kbd class="kbd-key">↓</kbd> navigate</span>
-      <span><kbd class="kbd-key">↵</kbd> open</span>
-      <span><kbd class="kbd-key">Esc</kbd> close</span>
-    </span>
-    <span class="search-engine"><Icon name="search" size={12} /> Pagefind</span>
   </div>
 </dialog>
-</div>

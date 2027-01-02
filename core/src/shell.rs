@@ -31,6 +31,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::dispatch::{CallScope, Pass, Root};
+use crate::session::tells_of_refusal;
 
 use crate::attached_env::{AttachedEnv, Lent};
 use crate::background::{Adopted, Background, Berth, JobLog, LogRedaction};
@@ -1288,7 +1289,10 @@ impl Shell {
         let output_warning = finished.warning;
         // The shell is told where the file is; the model is told how to name it.
         let named = output_path.as_deref().map(|path| self.named(path));
-        let denials = if stopped.is_none() && (watch_files || !status.success()) {
+        let output = view.text(named.as_deref(), output_warning.as_deref());
+        // The end of a line can hide that a command on it failed, as in `git fetch | tail -3`.
+        let hidden = || watch_files || tells_of_refusal(&output);
+        let denials = if stopped.is_none() && (!status.success() || hidden()) {
             child.denials().await
         } else {
             Vec::new()
@@ -1299,7 +1303,7 @@ impl Shell {
             stopped,
             duration,
             cwd,
-            output: view.text(named.as_deref(), output_warning.as_deref()),
+            output,
             truncation: view.truncation,
             output_path,
             output_warning,
@@ -1373,6 +1377,11 @@ impl Shell {
     /// only the text the model reads, and there it can be a form the shell
     /// expands: `$SESSION/outputs/bash-1.txt` says where the file is in fewer
     /// than half the cells and works as an argument to the next command.
+    /// The home of the user, where that is known.
+    pub(crate) fn home(&self) -> Option<&Path> {
+        self.settings.home.as_deref()
+    }
+
     fn named(&self, path: &Path) -> String {
         self.settings.session_dir.as_ref().map_or_else(
             || path.display().to_string(),

@@ -1,0 +1,27 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  /** The path to the page without the page itself. A group of the sidebar has no address. */
+  trail: { name: string; href?: string }[];
+  /** The address of the page as Markdown, when there is one to copy. */
+  markdown?: string;
+}
+
+const { trail, markdown } = Astro.props;
+---
+
+<div class="docs-crumbs" data-pagefind-ignore="all">
+  <nav aria-label="Breadcrumb">
+    <ol>
+      {trail.map(({ name, href }) => <li>{href ? <a href={href}>{name}</a> : name}</li>)}
+    </ol>
+  </nav>
+  {markdown && (
+    <button type="button" class="copy-button" data-copy-page={markdown}>
+      <Icon name="copy" size={15} class="copy-icon" />
+      <Icon name="check" size={15} class="check-icon" />
+      <span class="copy-label" data-label="Copy page">Copy page</span>
+    </button>
+  )}
+</div>

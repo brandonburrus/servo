@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type How, type Mark, type Name, moved, namesOf, tagOf } from "./names";
+import { type How, type Mark, type Name, type Skill, moved, namesOf, skillsOf, tagOf } from "./names";
 import { isOfPage } from "./browser/marks";
 import { type Said, mentionOf } from "./mention";
 import { Problem, type Server } from "./server";
@@ -136,6 +136,16 @@ export class Attachments {
     const own = this.held.get(text.slice(it.from, it.end)) ?? this.held.get(text.slice(it.from, it.to));
     // Servo is told to read a text only where the owner named it.
     return (own?.is === "text" || own?.is === "folder") && this.markOf(it) === "pasted" ? undefined : own;
+  }
+
+  /** The skills that `text` names, of those that there are. One in what was pasted is text. */
+  skillsIn(text: string, isSkill: (name: string) => boolean): Skill[] {
+    return skillsOf(text).filter((it) => isSkill(it.name) && !this.marks.some((mark) => mark.is === "pasted" && mark.from < it.to && mark.to > it.from));
+  }
+
+  /** The agents that `text` names, of those that there are. A path is always a file's. */
+  agentsIn(text: string, isAgent: (name: string) => boolean): Name[] {
+    return namesOf(text).filter((it) => it.sign === "@" && !it.lines && text[it.from + 1] !== '"' && isAgent(it.path) && !this.at(text, it) && this.markOf(it) !== "pasted");
   }
 
   /** What `text` has attached, in the order that it names it. */
@@ -345,7 +355,7 @@ export class Attachments {
   }
 
   /** What goes with `text` when it is sent. */
-  loadOf(text: string): Load {
+  loadOf(text: string, skills: Skill[] = []): Load {
     const names = namesOf(text);
     const all = this.of(text);
     const lines = all.flatMap((it) => it.excerpt ?? []);
@@ -357,7 +367,11 @@ export class Attachments {
         const own = this.at(text, it);
         return own ? own.is === "text" && !own.excerpt : this.markOf(it) !== "pasted";
       })
-      .map((it) => ({ start: at(it.from), end: at(it.end) }));
+      .map((it) => ({ from: it.from, to: it.end }))
+      // What looks like a skill in the name of a file is part of that.
+      .concat(skills.filter((it) => !names.some((name) => name.from < it.to && name.end > it.from)))
+      .sort((one, other) => one.from - other.from)
+      .map((it) => ({ start: at(it.from), end: at(it.to) }));
     // Two files with the same bytes both go, because the text says the names of both.
     // One line of JSON for each, so that nothing in a comment can look like another one.
     const said = all.flatMap(({ tag, remark }) => (remark ? JSON.stringify({ tag, ...remark }) : []));

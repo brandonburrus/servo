@@ -21,8 +21,9 @@ import { ASKED, type Request, type ToFix, keyOf, readBack, written } from "./fix
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import { type Mention, type Said, saidIn } from "./mention";
-import type { How } from "./names";
+import { type Mention, type Said, calledAs, saidIn } from "./mention";
+import { ofKind } from "./commands";
+import { type How, type Skill, skillsOf } from "./names";
 import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
@@ -76,6 +77,8 @@ interface Letter {
   own?: Attachments;
   way: Way;
   attached: Attachments;
+  /** The owner typed its text, so Servo loads the skills that it names. */
+  isTyped: boolean;
   /** What the owner marked on a page for it. The text says what they said about each. */
   marks: Mark[];
   /** What views of MCP servers want the model to know with it. */
@@ -1183,6 +1186,11 @@ export class Conversation extends Store {
   private get folder(): string | null {
     return this.cwd || null;
   }
+  /** What the files here have to offer in a message, once they were read. */
+  get listed() {
+    return this.desk.listed.of(this.folder);
+  }
+  reads = () => this.desk.listed.read(this.folder);
   /** It was a chat, and goes on in the project at `root`. */
   becomes(root: string, cwd: string) {
     this.root = root;
@@ -1790,7 +1798,8 @@ export class Conversation extends Store {
     this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
-  opens({ path, lines, isFolder, name, held }: Mention) {
+  opens({ path, lines, isFolder, name, held, called }: Mention) {
+    if (called) return;
     const home = this.inside?.of ?? this;
     // Without a side panel a file opens in the owner's editor.
     if (home.isChat) {
@@ -1811,7 +1820,11 @@ export class Conversation extends Store {
   namedIn = (text: string): Said[] => {
     const marks = this.pageMarks.named(text);
     const names = this.attachments.named(text);
-    if (!marks.length) return names;
+    if (!this.inside && !isShell(text)) {
+      const { agents = [] } = this.listed ?? {};
+      names.push(...this.attachments.agentsIn(text, (name) => agents.some((it) => it.name === name)).map((it) => calledAs("agent", it, it.path)));
+      names.push(...this.skillsIn(this.attachments, text).filter((it) => !names.some((one) => one.from < it.to && one.to > it.from)).map((it) => calledAs("skill", it, it.name)));
+    }
     return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
   };
   /** Files are being read for the draft. */
@@ -1877,13 +1890,13 @@ export class Conversation extends Store {
   async findNames(typed: string): Promise<Named> {
     const open = await this.complete({ kind: "file", typed });
     if (open) return namedOf(open);
-    const agents = this.server.ask("agents.list", { cwd: this.folder }).then((it) => it.agents, () => []);
+    const listed = this.listed ? null : this.reads();
     // The folder of a chat is empty when it begins.
     const { paths } = this.isChat ? { paths: [] } : await this.server.ask("files.find", { root: this.root, text: typed });
     const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
     return {
       files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
-      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      agents: (await listed, fitting(this.listed?.agents ?? [], typed, (it) => it.name)),
       isReading: false,
     };
   }
@@ -2160,16 +2173,27 @@ export class Conversation extends Store {
     this.browser?.giveAllBack();
     if (isShell(text)) return void this.shell(text.slice(1).trim());
     const command = COMMAND.exec(text)?.[0];
-    if (command) {
+    if (!command) return this.says(text, way, own);
+    // A command gets all that follows it, but several skills are a message that names them.
+    const goes = () => {
+      if (this.skillsIn(own, text).length > 1 && ofKind(this.knownCommands, command.slice(1)) === "Skill") return this.says(text, way, own);
       this.ofCommand = own;
-      return this.run(command.slice(1), text.slice(command.length));
-    }
+      this.run(command.slice(1), text.slice(command.length));
+    };
+    // Only an open session says which skills there are.
+    if (this.desk.saysAllFor(this) || skillsOf(text).length < 2) goes();
+    else void this.open().then(goes, goes);
+  }
+  private skillsIn = (own: Attachments, text: string): Skill[] => own.skillsIn(text, (name) => ofKind(this.knownCommands, name) === "Skill");
+
+  /** Send `text` as the owner's own words, with what they marked. */
+  private says(text: string, way: Way, own: Attachments) {
     const marks = this.pageMarks.take(text);
     this.browser?.marksWith(null);
     this.canvases.marksWith(null);
     // What Servo did there before is not about these.
     if (marks.length) for (const { tab } of this.browser?.leaves ?? []) if (tab) tab.did = "";
-    this.post(joined(text, marks), way, own, undefined, marks);
+    this.post(joined(text, marks), way, own, undefined, marks, undefined, true);
   }
   private isSent(text: string) {
     this.recall = null;
@@ -2193,7 +2217,7 @@ export class Conversation extends Store {
   }
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
-  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`) {
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`, isTyped = false) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     const { session } = this.inside?.of ?? this;
@@ -2202,7 +2226,7 @@ export class Conversation extends Store {
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
     const views = this.inside || this.requests.has(id) ? [] : this.mcpViews.taken();
-    const letter: Letter = { id, text, way, attached, marks, views, ...(line === undefined ? {} : { line, own }) };
+    const letter: Letter = { id, text, way, attached, isTyped, marks, views, ...(line === undefined ? {} : { line, own }) };
     this.outbox.push(letter);
     this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
@@ -2300,12 +2324,12 @@ export class Conversation extends Store {
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { id, text, attached, marks, views }: Letter) {
+  private async upload(handle: string, { id, text, attached, isTyped, marks, views }: Letter) {
     const request = this.requests.get(id);
     if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
     if (this.handle !== handle) return null;
-    const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
+    const { files, excerpts, expand, beside: printed } = attached.loadOf(text, isTyped ? this.skillsIn(attached, text) : []);
     const attachments: string[] = [];
     for (const it of files) {
       if (it.data === undefined) {

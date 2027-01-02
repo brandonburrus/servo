@@ -20,6 +20,7 @@ mod layout;
 #[cfg(target_os = "linux")]
 mod linux;
 mod listen;
+mod passages;
 mod profile;
 
 pub use ahead::follow_ahead;
@@ -356,6 +357,8 @@ struct SandboxedChild {
     /// `None` when nothing asks what was refused.
     watcher: Option<Arc<Watcher>>,
     credential: Option<Pass>,
+    passages: crate::passages::Passages,
+    started: std::time::Instant,
 }
 
 #[async_trait::async_trait]
@@ -398,6 +401,7 @@ impl ExecChild for SandboxedChild {
             .as_ref()
             .map(Pass::refusals)
             .unwrap_or_default();
+        denials.extend(self.passages.refused_since(self.started));
         let Some(watcher) = self.watcher.clone() else {
             return denials;
         };
@@ -547,6 +551,7 @@ impl Executor for MacosExecutor {
         );
         if !spec.offline {
             self.profile.layout.caches.name_in(&mut spec.env);
+            self.profile.layout.passages.name_in(&mut spec.env);
         }
         // Last, because a later rule wins and two of the rules before it are
         // allows. These only deny, so being last cannot loosen anything.
@@ -555,6 +560,7 @@ impl Executor for MacosExecutor {
         args.extend(spec.args);
         spec.program = "/usr/bin/sandbox-exec".to_owned();
         spec.args = args;
+        let started = std::time::Instant::now();
         let child = self.inner.spawn(spec)?;
         if capabilities.is_some() {
             self.grants.fetch_add(1, Ordering::Relaxed);
@@ -564,6 +570,8 @@ impl Executor for MacosExecutor {
             tag,
             watcher: self.reads_denials.then(|| Arc::clone(&self.watcher)),
             credential,
+            passages: self.profile.layout.passages.clone(),
+            started,
         }))
     }
 

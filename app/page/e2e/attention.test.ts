@@ -34,6 +34,8 @@ test("the answer of a side question that was closed is told over the field", () 
   inApp({ replies: [{ text: "First." }, { text: "Because.", pause: 2 }] }, async (app) => {
     await app.send("One");
     await app.says("First.");
+    // It is closed before Servo says that it began, and stays so.
+    app.shell.slow = 1000;
     await app.send("/btw why?");
     await app.click('aside[aria-label="Side question"] [data-hide]');
     await app.click(".atl-l .atl-a", "Show");

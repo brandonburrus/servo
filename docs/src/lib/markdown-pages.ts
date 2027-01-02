@@ -15,7 +15,7 @@ export async function markdownPaths(section: Section) {
     });
 }
 
-export function markdownResponse(entry: CollectionEntry<'latest'>): Response {
+export function markdownResponse(entry: CollectionEntry<'latest' | 'changelog'>): Response {
   return new Response(plainPage(entry.data, entry.body ?? ''), {
     headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
   });

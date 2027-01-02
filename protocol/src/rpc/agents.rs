@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigScope, ReasoningEffort, Sha256Hex, SpendLimits, Warning};
+use crate::{AgentProgram, ConfigScope, ReasoningEffort, Sha256Hex, SpendLimits, Warning};
 
 /// List the definitions that a session would find.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +29,9 @@ impl ListAgents {
 pub struct DefinedAgents {
     /// By name. Of two with one name, only the one that is used.
     pub agents: Vec<DefinedAgent>,
+    /// The other programs that can be agents there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<DefinedProgram>,
     /// The files that could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
@@ -37,7 +40,37 @@ pub struct DefinedAgents {
 impl DefinedAgents {
     #[must_use]
     pub fn new(agents: Vec<DefinedAgent>, warnings: Vec<Warning>) -> Self {
-        Self { agents, warnings }
+        Self {
+            agents,
+            programs: Vec::new(),
+            warnings,
+        }
+    }
+
+    #[must_use]
+    pub fn with_programs(mut self, programs: Vec<DefinedProgram>) -> Self {
+        self.programs = programs;
+        self
+    }
+}
+
+/// A program of the owner that is started as an agent is, by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DefinedProgram {
+    pub name: AgentProgram,
+    /// What a list says of it.
+    pub description: String,
+}
+
+impl DefinedProgram {
+    #[must_use]
+    pub fn new(name: AgentProgram, description: impl Into<String>) -> Self {
+        Self {
+            name,
+            description: description.into(),
+        }
     }
 }
 

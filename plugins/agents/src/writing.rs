@@ -6,13 +6,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use servo_agent_plugin_sdk::helpers::front_matter;
-use servo_agent_plugin_sdk::protocol::rpc::{AgentText, DefinedAgent, DefinedAgents, WriteAgent};
+use servo_agent_plugin_sdk::protocol::rpc::{
+    AgentText, DefinedAgent, DefinedAgents, DefinedProgram, WriteAgent,
+};
 use servo_agent_plugin_sdk::{
     ConfigScope, PluginConfig, Result, Sha256Hex, SpendLimits, Warning, set_yaml_field,
 };
 
 use crate::catalog;
 use crate::definition::{self, Definition, TURN_LIMITS};
+use crate::render;
 use crate::start::Agents;
 
 /// The fields that an app changes. A file can say more.
@@ -47,7 +50,10 @@ pub fn defined(config: &PluginConfig, editable: &[PathBuf]) -> Result<DefinedAge
             "check the file and its permissions",
         )
     });
-    Ok(DefinedAgents::new(rows.collect(), skipped.collect()))
+    let programs = agents.programs.iter();
+    let programs =
+        programs.map(|it| DefinedProgram::new(it.name, render::program_description(it.name)));
+    Ok(DefinedAgents::new(rows.collect(), skipped.collect()).with_programs(programs.collect()))
 }
 
 /// The definition at `path`, when [`defined`] lists it.
