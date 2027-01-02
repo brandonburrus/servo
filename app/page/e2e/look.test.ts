@@ -24,6 +24,28 @@ test("nothing is see-through, in dark and in light", async () => {
   }
 });
 
+test("no text shows through the button that goes to the end, also under the pointer", async () => {
+  await open("scene=thought");
+  const own = () => page.run(() => getComputedStyle(document.querySelector(".toend")!).backgroundColor);
+  const middle = (css: string) => page.run((css) => {
+    const { x, y, width, height } = document.querySelector(css)!.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  }, css);
+  const grounds: string[] = [];
+  for (const isLight of [false, true]) {
+    await page.run((isLight) => {
+      document.querySelector(".sv")!.classList.toggle("light", isLight);
+      document.querySelector(".toend")!.setAttribute("data-on", "");
+    }, isLight);
+    await page.move(await middle(".fbox"));
+    grounds.push(await own());
+    await page.move(await middle(".toend"));
+    grounds.push(await own());
+  }
+  expect(grounds.every((it) => /^rgb\(/.test(it)), String(grounds)).toBe(true);
+  expect(new Set(grounds).size, String(grounds)).toBe(4);
+});
+
 test("each kind of finished work has its own icon, and the arrow stands after the last of them", async () => {
   await open("scene=thought");
   const work = await page.run(() => [...document.querySelectorAll<HTMLElement>(".fold:not(.in1)")].map((it) => {
