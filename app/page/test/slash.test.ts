@@ -217,7 +217,7 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       say(it, "/goal the tests pass");
       const goal = () => it.transcript.loaded.flatMap(({ block }) => (block.kind === "user" ? [beganBy(typedIn(block.message), block.command)] : []));
       await until("it is there", () => goal()[0]?.used !== undefined);
-      expect(goal()).toMatchObject([{ title: "/goal", words: "The tests pass", side: "Working", used: { turns: "Turn 1 of 50" } }]);
+      expect(goal()).toMatchObject([{ title: "Goal", words: "The tests pass", side: "Working", used: { turns: "Turn 1 of 50" } }]);
       say(it, "/goal end");
       await until("it has ended", () => goal()[0]?.side === "Ended");
       expect(goal()).toHaveLength(1);

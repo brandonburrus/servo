@@ -84,6 +84,10 @@ describe("the colors of a theme", () => {
     expect(colors).toMatchObject({ "--base": "#101a15", "--ink": "#dfe8df", "--accent": "#8fc26a", "--session": "#ff99cc", "--btn": "#8fc26a", "--on": "#000000" });
     for (const at of ["--pane", "--up", "--msg", "--hair", "--sb-side", "--pn-side"]) expect(colors[at]).toBeTruthy();
   });
+  test("give agents the color that they have in the terminal", () => {
+    expect(file({}, { roles: { agent: "#aa88ee" } })).toMatchObject({ "--agent": "#aa88ee" });
+    expect(file({})["--agent"]).toBeUndefined();
+  });
   test("give each sidebar, the field, code and the terminal their own", () => {
     const colors = file({
       "sidebar.background": "#243b5a", "sidebar.text": "#ffe3c2", "panel.background": "#122d30", "field.lights": "#c6f08d", "code.background": "#0a1d20", "terminal.bright_black": "#445566",

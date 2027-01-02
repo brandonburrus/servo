@@ -3,7 +3,7 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import { type Colored, colored } from "../model/colors";
 import type { Said } from "../model/mention";
 import { type Typed, partsOf } from "../model/typed";
-import { mentionNode } from "./Mention";
+import { AGENT_CLASSES, calledClass, mentionNode } from "./Mention";
 
 /** What is named has to be looked at again. */
 export const renamed = StateEffect.define<null>();
@@ -17,6 +17,7 @@ const SPANS: Partial<Record<Typed["kind"], Decoration>> = Object.fromEntries(Obj
 }).map(([kind, name]) => [kind, Decoration.mark({ class: name, ...(PROSE.includes(name) ? {} : UNSPELLED) })]));
 const MARK = Decoration.mark({ class: "mk2" });
 const [NAME, PAGE] = ["at", "at onpage"].map((it) => Decoration.mark({ class: it, ...UNSPELLED })) as [Decoration, Decoration];
+const CALLED = Object.fromEntries(["cmd2", ...Object.values(AGENT_CLASSES)].map((it) => [it, Decoration.mark({ class: it, ...UNSPELLED })]));
 const inks = new Map<string, Decoration>();
 const ink = (color: string) => {
   let it = inks.get(color);
@@ -223,7 +224,7 @@ export class Markdown {
     this.colors = colors;
     for (const it of this.names) {
       if (!it.mention) {
-        all.push((it.isMark ? PAGE : NAME).range(it.from, it.to));
+        all.push((it.isMark ? PAGE : it.called ? CALLED[calledClass(it.called)]! : NAME).range(it.from, it.to));
         continue;
       }
       const one = Decoration.replace({ widget: new Named(text.slice(it.from, it.to), it) }).range(it.from, it.to);

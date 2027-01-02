@@ -54,8 +54,8 @@ mod workflows;
 mod workspaces;
 
 pub use agents::{
-    AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
-    WriteAgent,
+    AgentText, AgentWritten, DefinedAgent, DefinedAgents, DefinedProgram, DeleteAgent, ListAgents,
+    ReadAgent, WriteAgent,
 };
 pub use attention::{Attention, ReadAttention};
 pub use automations::{

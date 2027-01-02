@@ -45,6 +45,16 @@ function linesOf(first?: string, last?: string): [number, number] | null {
   return from > 0 && to >= from ? [from, to] : null;
 }
 
+/** A skill that a message names with a `/`, without the punctuation of the sentence after it. */
+export interface Skill { from: number; to: number; name: string }
+
+/** What can be a skill in `text`. An address and a path are none. */
+export const skillsOf = (text: string): Skill[] =>
+  [...text.matchAll(/(?<!\S)\/(\p{L}[\p{L}\p{N}\-_:]*)(?=[.,;:!?)\]}'"]*(?:\s|$))/gu)].map((it) => {
+    const name = it[1]!.replace(/:+$/, "");
+    return { from: it.index, to: it.index + 1 + name.length, name };
+  });
+
 /** `path` as a message names it. */
 export function tagOf(path: string, lines?: [number, number] | null): string {
   const isPlain = !/[\s"]/.test(path) && !AFTER.test(path) && !LINES.test(path);

@@ -9,18 +9,20 @@ import { Icon, Line, Logo, Ui } from "./icons";
 import { useCopy } from "./Parts";
 import { Bits } from "./Widgets";
 
+const Drawn = ({ it, size }: { it: Lead["drawing"]; size: number }) => (it.isSolid
+  ? <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="currentColor"><path d={it.path} /></svg>
+  : <Line d={it.path} size={size} />);
+
 /** The command at the start of a message. */
 export const LeadText = ({ lead, text, size }: { lead: Lead; text: string; size: number }) => (
   <span className={`stk${lead.tone ? ` sy-${lead.tone}` : ""}`}>
-    {lead.drawing.isSolid
-      ? <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="currentColor"><path d={lead.drawing.path} /></svg>
-      : <Line d={lead.drawing.path} size={size} />}
-    {spelled(text.slice(0, lead.length))}
+    <Drawn it={lead.drawing} size={size} />
+    {lead.says ? <span className="mfd sycn" data-says={lead.says}><span className="hid">{spelled(text.slice(0, lead.length))}</span></span> : spelled(text.slice(0, lead.length))}
   </span>
 );
 
 const Head = ({ it, children }: { it: Began; children?: ReactNode }) => (
-  <header><Line d={it.icon} size={15} /><b className="cut">{spelled(it.title)}</b>{children}</header>
+  <header><Drawn it={{ path: it.icon, isSolid: !!it.isSolid }} size={15} /><b className="cut" title={spelled(it.command)}>{spelled(it.title)}</b>{children}</header>
 );
 
 /** What a widget is to be, and the widget itself once it is on. */
@@ -55,7 +57,7 @@ function PullNumber({ it, at }: { it: Began; at: Conversation }) {
 export function BeganCard({ it, at, order, words, foot }: { it: Began; at: Conversation; order?: number | undefined; words: ReactNode; foot?: ReactNode }) {
   const { side, lines = [], values = [], ticks = [], used } = it;
   return (
-    <section className={`sym sy-${it.tone}`} aria-label={spelled(it.title)}>
+    <section className={`sym${it.tone ? ` sy-${it.tone}` : ""}`} aria-label={spelled(it.title)}>
       {it.isWidget ? <WidgetCard it={it} at={at} order={order} words={words} /> : (
         <>
           <Head it={it}>

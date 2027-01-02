@@ -169,12 +169,12 @@ test("the command stays in the message that asks for a widget, and the model rea
   inApp({ config, replies: [{ text: "I make one." }] }, async (app) => {
     await app.send("/widgets new the time in Tokyo");
     await app.says("I make one.");
-    await app.box(".sym header", "/widgets new");
+    await app.box(".sym header", "New Widget");
     await app.box(".sym .syt", "The time in Tokyo");
     // As it was stored.
     await app.again();
     await app.click('nav[aria-label="Sessions"] [data-id]');
-    await app.box(".sym header", "/widgets new");
+    await app.box(".sym header", "New Widget");
     await app.box(".sym .syt", "The time in Tokyo");
     const [asked] = app.world.requests();
     expect(asked).toContain("the time in Tokyo");

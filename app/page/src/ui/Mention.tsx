@@ -1,5 +1,6 @@
 import { type CSSProperties, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import type { Lead } from "../model/began";
 import { type Mention, type Said, aroundLabel, piecesOf } from "../model/mention";
@@ -60,6 +61,13 @@ export function iconsOf(it: Mention): [name: string, value: string][] {
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);
 }
 
+/** What an agent and a skill are drawn with. */
+const CALLED = { agent: ui.bot, skill: guides["scroll-text"] };
+
+/** An agent has the color that it has in the terminal, where two programs have one of their own. */
+export const AGENT_CLASSES = { agent: "agt", "claude-code": "agt-cl", codex: "agt-cx" } as const;
+export const calledClass = ({ is, of }: NonNullable<Said["called"]>) => (is === "skill" ? "cmd2" : AGENT_CLASSES[of as keyof typeof AGENT_CLASSES] ?? "agt");
+
 function drawing(path: string): Element {
   const make = (name: string, all: Record<string, string>) => {
     const it = document.createElementNS("http://www.w3.org/2000/svg", name);
@@ -74,8 +82,16 @@ function drawing(path: string): Element {
 /** A mention in the message field, with all of its text. */
 export function mentionNode(text: string, name: Said, mention: Mention): HTMLElement {
   const it = document.createElement("span");
-  it.className = classOf(mention);
   it.contentEditable = "false";
+  if (mention.called) {
+    it.className = `stk ${calledClass(name.called!)}`;
+    const own = Object.assign(document.createElement("span"), { className: "mfd sycn" });
+    own.dataset.says = mention.name;
+    own.append(Object.assign(document.createElement("span"), { className: "hid", textContent: text }));
+    it.append(drawing(CALLED[mention.called]), own);
+    return it;
+  }
+  it.className = classOf(mention);
   for (const [key, value] of iconsOf(mention)) it.style.setProperty(key, value);
   if (text.length > LONG && !mention.ref) it.style.whiteSpace = "normal";
   if (mention.ref) {
@@ -202,6 +218,7 @@ function Words({ text, from, to, parts, names, open }: { text: string; from: num
     const link = around.find((it) => it.kind === "link");
     const to = link && (/^\]\((.+)\)$/.exec(text.slice(link.to, own.find((it) => it.kind === "mark" && it.from === link.to)?.to ?? link.to))?.[1] ?? text.slice(link.from, link.to));
     const shown = name?.mention ? <Named text={words} name={name} mention={name.mention} open={open} />
+      : name?.called ? <span className={`stk ${calledClass(name.called)}`} title={spelled(words)}><Line d={CALLED[name.called.is]} size={16} /><Fold text={words} name="sycn" says={name.called.name} /></span>
       : name ? <span className={name.isMark ? "at onpage" : "at"}>{spelled(words)}</span>
       : around.some((it) => it.kind === "code") ? spelled(words) : <Plain text={words} />;
     const linked = to ? <Link to={to} text={words}>{shown}</Link> : shown;
