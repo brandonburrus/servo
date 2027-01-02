@@ -34,6 +34,8 @@ export interface Look {
   terminal?: boolean;
   /** Set to `false` to have no item in the menu bar. */
   bar?: boolean;
+  /** Set to `false` to have no number on the app in the Dock. */
+  badge?: boolean;
   /** The shortcut that opens the quick window from any app, such as `Alt+Cmd+KeyS`. The shell checks and keeps it. */
   quick?: string;
   /** The shortcuts that the owner changed, by what they do, such as `{"new": "Cmd+KeyT"}`. `null` is none. */

@@ -365,6 +365,14 @@ export function answerWith(ask: Ask, choice: Choice, globs: string[]): Servo.Ans
   return choice.answer;
 }
 
+/** Whether the model can be told why `ask` is refused. */
+export const takesReason = ({ choices: [no] }: Ask): boolean => no?.kind === "no" && "permission_id" in no.answer;
+/** The answer `no` with what the owner has to say to the model. */
+export function refusedWith(no: Choice, words: string): Servo.Answer {
+  const reason = words.trim();
+  return reason && "permission_id" in no.answer ? { ...no.answer, answer: { deny: { reason } } } : no.answer;
+}
+
 export function because(cause: Servo.PermissionCause): string {
   const from = (source: string | null | undefined) =>
     !source ? "" : source === "-c" ? " from -c" : ` in ${spelled(short(source))}`;

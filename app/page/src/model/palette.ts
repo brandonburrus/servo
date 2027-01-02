@@ -6,7 +6,7 @@ import { Problem } from "./server";
 import { Search } from "./search";
 import { CHATS, type Item, calls, itemOf } from "./sidebar";
 import { Store } from "./store";
-import { ago } from "./words";
+import { ago, hasWords } from "./words";
 
 export type HitKind = "Sessions" | "In conversations" | "Files" | "Commands" | "Settings";
 export interface Hit {
@@ -32,6 +32,7 @@ export interface Hit {
 const MOST = 5;
 const MOST_AT_FIRST = 3;
 const WAIT = 80;
+const DOCS = "https://getservo.dev/docs/";
 const SETTINGS: [PageId, string, string][] = [
   ["general", "General", "Starting, messages, commands"], ["look", "Appearance", "Theme, colors, fonts, text size"],
   ["keys", "Shortcuts", "The keys of every menu item"],
@@ -94,9 +95,9 @@ export class Palette extends Store {
   get hits(): Hit[] {
     const { place } = this;
     const { desk } = place;
-    const text = this.text.trim().toLowerCase();
+    const text = this.text.trim();
     const most = text ? MOST : MOST_AT_FIRST;
-    const fits = (hit: Hit) => `${hit.name} ${hit.note} ${hit.call ? hit.end : ""}`.toLowerCase().includes(text);
+    const fits = (hit: Hit) => hasWords(`${hit.name} ${hit.note} ${hit.call ? hit.end : ""}`, text);
     const session = (it: Item): Hit => {
       const own = { id: it.id, kind: "Sessions", name: it.name, root: it.root, go: () => place.open(it.id) } as const;
       const call = callIn(desk, it);
@@ -130,7 +131,7 @@ export class Palette extends Store {
       SETTINGS.filter(([page]) => (page !== "browser" || desk.views) && (page !== "keys" || !!desk.host.panel)).map(([page, name, note]): Hit => ({
         id: `page ${page}`, kind: "Settings", name, note, end: "", go: () => desk.host.openSettings(page),
       })).filter(fits),
-    ].flatMap((it) => it.slice(0, most));
+    ].flatMap((it) => (text && it[0]?.kind === "Commands" ? it : it.slice(0, most)));
   }
 
   private get commands(): Hit[] {
@@ -139,8 +140,8 @@ export class Palette extends Store {
     const does = (id: string, name: string, note: string, end: string, go = acts[id]!): Hit =>
       ({ id: `do ${id}`, kind: "Commands", name, note, end, go });
     const own = at?.session && !at.isBlank ? at : null;
-    const id = own?.session ?? "";
-    const item = own && desk.item(id);
+    const item = own && desk.item(own.session!);
+    const canGo = !!item && desk.manage.canGo(item);
     return [
       does("new", "New session", "", hint("new")),
       does("sessions", "All sessions", "Everything that runs or ran", hint("sessions")),
@@ -157,18 +158,31 @@ export class Palette extends Store {
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),
         does("compact", "Compact the conversation", "", "", () => desk.runs(own, "compact", "")),
-        does("rename", "Rename this session", "", "", () => {
-          // Inside an agent the title is the agent's, so the name to type is a step back.
-          if (place.agent) place.enter(null);
-          desk.manage.rename(id, "title");
-        }),
-        does("export", "Export this session…", "Markdown or JSON", "", () => desk.manage.export([id])),
-        ...(item && desk.manage.canGo(item) && !item.isArchived
-          ? [does("archive", "Archive this session", "Hides it from the list", "", () => void desk.manage.archive([id]))] : []),
+        does("rename", "Rename this session", "", hint("rename")),
+        does("export", "Export this session…", "Markdown or JSON", hint("export")),
+        ...(canGo && !item.isArchived ? [does("archive", "Archive this session", "Hides it from the list", hint("archive"))] : []),
+        ...(canGo ? [does("delete", "Delete this session…", "Asks before it does", hint("delete"))] : []),
+        ...(own.isChat ? [] : [does("files", "Show files", "", hint("files"))]),
+        ...(own.branches.now?.repository ? [does("branches", "Switch branch…", "", hint("branches"))] : []),
+        does("inspector", "Inspect this session", "What its context holds", hint("inspector")),
+        ...(own.isWorking ? [does("stop", "Stop", "Ends the turn that runs", hint("stop"))] : []),
+        ...(own.asks.length || own.waitsLater.length ? [does("card", "Go to the question", "", hint("card"))] : []),
+        does("find", "Find in the conversation", "", hint("find")),
+        does("end", "Go to the end", "", hint("end")),
+        ...(own.browser?.canMark ? [does("annotate", "Annotate the page", "", hint("annotate"))] : []),
       ] : []),
+      ...(at ? [
+        does("panel", "Show or hide the side panel", "", hint("panel")), does("model", "Choose the model…", "", hint("model")), does("effort", "Choose the effort…", "", hint("effort")),
+      ] : []),
+      does("sidebar", "Show or hide the sidebar", "", hint("sidebar")),
+      does("next-session", "Next session", "The one below in the sidebar", hint("next-session")),
+      does("previous-session", "Previous session", "The one above in the sidebar", hint("previous-session")),
+      ...(at?.isPanelOpen ? [does("next-tab", "Next tab", "", hint("next-tab")), does("previous-tab", "Previous tab", "", hint("previous-tab"))] : []),
+      does("back", "Back", "", hint("back")), does("forward", "Forward", "", hint("forward")),
       does("memory", "Memory", "What Servo remembers", hint("memory"), () => place.toPage({ is: "memory" })),
       does("reflection", "Reflection", "What Servo learned from your sessions", hint("reflection"), () => place.toPage({ is: "reflection" })),
       does("usage", "Usage", "See what everything cost, by day and model", hint("usage"), () => place.toPage({ is: "usage" })),
+      does("docs", "Servo documentation", "Opens in your browser", "", () => desk.host.openLink(DOCS)),
     ];
   }
 

@@ -185,8 +185,8 @@ test("a file is found by its name at the bottom of the tree", () =>
     await app.page.type("ci.");
     await app.box(".ffr", "ci.yml");
     await app.page.press("Escape");
-    await app.page.type("made.");
-    await app.box(".nofi", "No file named “made.”");
+    await app.page.type("out made");
+    await app.box(".nofi", "No file named “out made”");
     await app.click(".fl .ch", "Show gitignored files");
     await app.box(".ffr", "made.ts");
     await app.click('button[aria-label="Clear"]');

@@ -7,7 +7,7 @@ import { SIZES, briefOf, commandsOf, drawn, linesOf, planOf, runOf } from "../sr
 import { FlowRun, firstOf, stateOf, topsOf } from "../src/model/flow-run";
 import { Flows, flowTitle } from "../src/model/flows";
 import { Problem } from "../src/model/server";
-import { coming, withHours } from "../src/model/words";
+import { coming, dayLine, whenFully, withHours } from "../src/model/words";
 
 const own = (name: string, more: Partial<Servo.OwnAutomation> = {}): Servo.OwnAutomation =>
   ({ name, about: `do ${name}`, state: "on", is_approved: true, today: { cost_micros: 0, runs: 0, tokens: 0 }, ...more });
@@ -178,6 +178,8 @@ test("names and times are as the app says them", () => {
   expect(withHours("every weekday at 09:00; every day at 16:30")).toBe("every weekday at 9:00 AM; every day at 4:30 PM");
   const now = new Date(2026, 0, 5, 8);
   expect([5, 6, 7, 15].map((day) => coming(new Date(2026, 0, day, 9).toISOString(), now))).toEqual(["today at 9:00 AM", "tomorrow at 9:00 AM", "Wednesday at 9:00 AM", "Jan 15 at 9:00 AM"]);
+  expect([5, 4, 1, -20, -400].map((day) => dayLine(new Date(2026, 0, day, 23).toISOString(), now))).toEqual(["Today", "Yesterday", "Thursday", "Dec 11", "Nov 26, 2024"]);
+  expect(whenFully(new Date(2026, 0, 4, 21, 5).toISOString(), now)).toBe("Sunday, January 4 at 9:05 PM");
 });
 
 test("in a narrow place the steps for each entry are drawn once", () => {

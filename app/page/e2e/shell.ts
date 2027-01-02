@@ -409,7 +409,7 @@ export class Shell {
       // The page is drawn, so the window can show itself.
       case "drawn": return void (this.isSeen = true);
       case "settings_opened": return this.settings;
-      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press":
+      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press": case "close_window":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);
