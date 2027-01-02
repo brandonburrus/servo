@@ -4,6 +4,7 @@ import { Automations } from "./automations";
 import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
+import { Dictation } from "./dictation";
 import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
 import { Flows } from "./flows";
@@ -47,6 +48,7 @@ export class Desk extends Store implements Listener {
   readonly server: Server;
   readonly notices: Notices;
   readonly prompts: Prompts;
+  readonly dictation: Dictation;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
   /** What starts by itself. */
@@ -110,6 +112,7 @@ export class Desk extends Store implements Listener {
     this.notices = new Notices(this, host);
     this.prompts = new Prompts(this.server);
     this.manage = new Manage(this);
+    this.dictation = new Dictation(this.server, host, (text) => this.manage.tell(text));
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
     this.attention = new Attention(() => this.server);
@@ -158,6 +161,7 @@ export class Desk extends Store implements Listener {
     this.own = own;
     this.showsTerminal = look.terminal ?? false;
     this.withBrowser(look.browser !== false);
+    this.dictation.isKnown = !!look.hears;
     await this.readHanded();
     this.asksFirst();
     void this.notices.start();
@@ -298,6 +302,7 @@ export class Desk extends Store implements Listener {
     // Their pull requests are asked for once each is known.
     for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
     this.prompts.read();
+    this.dictation.read();
     this.readGitHub();
     void this.list();
     this.readSettings();
@@ -315,6 +320,7 @@ export class Desk extends Store implements Listener {
   lost() {
     this.listing += 1;
     clearInterval(this.sweep);
+    this.dictation.lost();
     // Also the ones that nobody looks at. What was open has no handle any more, and the next Servo gives the same ones again.
     for (const it of this.everyone) it.wasLost();
   }
@@ -345,6 +351,7 @@ export class Desk extends Store implements Listener {
     this.readSettings();
     this.readWidgets();
     this.readGitHub();
+    this.dictation.read();
     for (const one of this.conversations.values())
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
     this.changes += 1;
@@ -957,6 +964,7 @@ export class Desk extends Store implements Listener {
       const { handle, params: said } = params as Servo.InSession<unknown>;
       return as(handle)?.told(method.slice("session.".length), said);
     }
+    if (method.startsWith("voice.")) return this.dictation.told(method, params);
     switch (method) {
       case "sessions.changed": return this.sessionsChanged(params as Servo.SessionsChanged);
       case "sessions.moved": {
