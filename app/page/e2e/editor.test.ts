@@ -25,7 +25,7 @@ test("grows from three lines on, and both sizes have the same text, caret, and s
     await wait(700);
     await page.press("Shift", "Enter");
     await page.type("three");
-    await page.press("ArrowLeft");
+    await page.press("Left");
     await app.click(".widen");
     await isLarge(app);
     await wait(750);
@@ -99,11 +99,11 @@ test("names another session after an &, which its model is told and a click open
     await page.type("tit");
     await page.press("Enter");
     await page.type("and &nobody");
-    await app.box(`${FIELD} .fses`, "The title");
+    await app.box(`${FIELD} .fses`);
     expect(await textOf(app, FIELD)).toBe('Ask &"The title" and &nobody');
     await page.press("Enter");
     await app.says("Second.");
     expect(app.world.requests().filter((it) => it.includes("Ask &")).at(-1)).toMatch(/names these sessions:\\n- &\\"The title\\" is session 0/);
-    await app.click(".me .fses", "The title");
+    await app.click(".me .fses");
     await app.says("First.");
   }));
