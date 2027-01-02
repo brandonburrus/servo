@@ -92,6 +92,8 @@ fn main() {
             mac::quick::quick_key,
             commands::quit,
             #[cfg(target_os = "macos")]
+            mac::browser::browser_nears,
+            #[cfg(target_os = "macos")]
             mac::browser::browser_start,
             #[cfg(target_os = "macos")]
             mac::browser::browser_open,

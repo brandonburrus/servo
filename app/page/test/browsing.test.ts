@@ -53,12 +53,16 @@ class Played implements Views_ {
   closed: string[] = [];
   /** What was said to do with each file that a page gave. */
   taken: [id: number, isTaken: boolean][] = [];
+  neared = 0;
   /** The size that Chromium knows of the next file, and how it goes on once it may come. */
   size: number | null = 12;
   writes = (say: (got: number, is: "loading" | "done" | "stopped") => void) => say(12, "done");
   private given = 0;
   private wires = new Map<string, Wire>();
   constructor(private readonly chromium: Chromium) {}
+  nears() {
+    this.neared += 1;
+  }
   async start(_: object, heard: (told: Told) => void) {
     this.heard = heard;
   }
@@ -188,6 +192,14 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
   const allows = () => {
     decision = { decision: "once" };
   };
+
+  it("gets ready when the owner looks at it, and no more once Chromium runs", async () => {
+    browser.nears();
+    expect(played.neared).toBe(1);
+    await run("open", own());
+    browser.nears();
+    expect(played.neared).toBe(1);
+  });
 
   it("has no tab any more once Chromium closed it by itself", async () => {
     await run("open", own());

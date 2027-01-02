@@ -1,6 +1,7 @@
 //! The browser: Chromium as views of the app's window, driven by its developer protocol in this process.
 //! The page has all of the logic. What Chromium shares with the app is only here.
 
+mod ahead;
 mod chromium;
 mod downloads;
 mod pump;
@@ -187,6 +188,12 @@ type Answer = Result<(), String>;
 fn on_main(app: &AppHandle, work: impl FnOnce() + Send + 'static) -> Answer {
     app.run_on_main_thread(work)
         .map_err(|error| error.to_string())
+}
+
+/// The owner looks at the browser, so a tab is likely to come.
+#[tauri::command]
+pub fn browser_nears() {
+    ahead::read();
 }
 
 /// Start Chromium, or only hear of it from now on when it runs already.

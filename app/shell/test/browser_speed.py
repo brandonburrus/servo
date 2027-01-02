@@ -2,7 +2,8 @@
 
 browser_speed.py <Servo.app>
 
-How soon the first tab shows its page after the app started, what Chromium takes before there is a tab, and what the
+How soon the first tab shows its page after the app started, also when the Mac has read nothing of Chromium since it
+started (`sudo purge`, where that needs no password), what Chromium takes before there is a tab, and what the
 proxy adds to a request. How soon a click is answered and a page is read is measured by `SPEED=1` in `app/page/test/browser.test.ts`.
 """
 
@@ -22,7 +23,7 @@ from pathlib import Path
 from app import COMMAND, FAILED, OPTION, RETURN, App, B, Screen, Server, Site, box, check, key, runs, write
 from speed import picture, press
 
-STARTS = 5
+STARTS = 4
 REQUESTS = 200
 FIRSTS = 20
 FORGETS_AFTER = 1.1
@@ -41,6 +42,14 @@ def processes(of: int) -> list[tuple[int, str]]:
     listed = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,comm="], capture_output=True, text=True, check=True).stdout
     rows = [line.split(None, 3) for line in listed.splitlines()]
     return [(int(rss) // 1024, Path(name).name) for _, parent, rss, name in rows if int(parent) == of and Path(name).name != "servo"]
+
+
+def rests() -> None:
+    """Wait until the Mac is done with what ran before. A build keeps its Spotlight and its scanner busy for minutes."""
+    until = time.monotonic() + 120
+    while (load := os.getloadavg()[0]) > 2 * (os.cpu_count() or 1) and time.monotonic() < until:
+        time.sleep(5)
+    print(f"load: {load:.1f}", flush=True)
 
 
 def own(of: int) -> int:
@@ -83,6 +92,8 @@ def first_tab(app: App, address: str, is_first: bool) -> float | None:
                 after = processes(app.process.pid)
                 print(f"memory with a tab: {own(app.process.pid)} MB in the app, and {after}", flush=True)
             return (at - began) * 1000
+        # Pictures without a pause keep a whole processor busy, which Chromium's processes want too.
+        time.sleep(0.02)
     check("the page is there", False)
     Screen().show("first-tab")
     return None
@@ -159,15 +170,20 @@ def main() -> None:
     threading.Thread(target=site.serve_forever, daemon=True).start()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     proxied(app / "Contents/Helpers/servo", site.server_port)
-    found = []
-    for at in range(STARTS):
-        with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
-            took = first_tab(running, f"localhost:{site.server_port}/", at == 0)
-            if took is not None:
-                found.append(took)
-                print(f"first tab: {took:.0f} ms", flush=True)
-    if found:
-        says("the first tab after the app started", found, 2000)
+    rests()
+    for what, empties in (("after the app started", False), ("after the Mac started", True)):
+        found = []
+        for at in range(STARTS):
+            if empties and subprocess.run(["sudo", "-n", "purge"]).returncode:
+                print("skipped: this Mac wants a password to forget what it read", flush=True)
+                break
+            with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
+                took = first_tab(running, f"localhost:{site.server_port}/", at == 0 and not empties)
+                if took is not None:
+                    found.append(took)
+                    print(f"first tab: {took:.0f} ms", flush=True)
+        if found:
+            says(f"the first tab {what}", found, 2000)
     if FAILED:
         sys.exit(f"{len(FAILED)} did not hold")
 

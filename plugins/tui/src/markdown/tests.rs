@@ -1022,6 +1022,7 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
     let documents = [
         "one paragraph that grows with words\n\nsecond paragraph grows too\n\nand a third\n",
         "# Heading\n\n- item one\n- item two grows\n\n> a quote grows here\n",
+        "Before.\n\n> [!WARNING]\n> An alert grows here.\n\nAfter.\n",
         "Before the fence.\n\n```rust\nfn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n```\n\nAfter the fence grows.\n",
         "Intro\n\n~~~\nplain text\nmore plain text\n~~~\n\nTail\n",
         "A paragraph.\n\n    indented code\n    second line\n\n1. first\n2. second\n",
@@ -1595,4 +1596,47 @@ fn a_question_keeps_its_line_breaks_outside_of_code() {
         kept,
         "One  \ntwo\n\n| a |\n|---|\n```sh\nx\ny\n```\nend  \nit"
     );
+}
+
+/// GitHub's five alerts have their name over what they say, in a tone of their own that
+/// the spine has too, and nobody is quoted, so the prose stands upright.
+#[test]
+fn an_alert_has_its_name_and_a_tone() {
+    let chrome = chrome();
+    for (mark, name, tone) in [
+        ("NOTE", "Note", chrome.steer),
+        ("tip", "Tip", chrome.heading),
+        ("IMPORTANT", "Important", chrome.agent),
+        ("WARNING", "Warning", chrome.warn),
+        ("CAUTION", "Caution", chrome.alert),
+    ] {
+        let lines = render(&format!("> [!{mark}]\n> Mind *this*.\n>\n> - one\n"), 80);
+        assert_eq!(
+            text(&lines),
+            [
+                format!("│ {name}"),
+                "│ Mind this.".into(),
+                "│".into(),
+                "│ • one".into()
+            ]
+        );
+        let title = span_of(&lines, name).style;
+        assert_eq!(title.fg, tone.fg);
+        assert!(title.add_modifier.contains(Modifier::BOLD));
+        assert!(lines.iter().all(|line| line.spans[0].style.fg == tone.fg));
+        let prose = span_of(&lines, "Mind").style;
+        assert!(!prose.add_modifier.contains(Modifier::ITALIC));
+    }
+}
+
+/// What GitHub shows as a plain quote is one here too, and an alert that is still being
+/// written has its name already.
+#[test]
+fn only_a_mark_alone_on_its_line_makes_an_alert() {
+    assert_eq!(
+        text(&render("> [!NOTE] Title\n> Body", 80)),
+        ["│ [!NOTE] Title Body"]
+    );
+    assert_eq!(text(&render("> [!info]\n> Body", 80)), ["│ [!info] Body"]);
+    assert_eq!(text(&render("> [!NOTE]\n", 80)), ["│ Note"]);
 }

@@ -15,6 +15,10 @@ fn call(app: &AppHandle, line: &Value) -> Result<(), String> {
     let wrong = |error: serde_json::Error| error.to_string();
     let tab = || line["tab"].as_str().unwrap_or_default().to_owned();
     match line["do"].as_str().unwrap_or_default() {
+        "near" => {
+            browser::browser_nears();
+            Ok(())
+        }
         "start" => {
             let heard = Channel::new(|body| {
                 if let tauri::ipc::InvokeResponseBody::Json(text) = body {
