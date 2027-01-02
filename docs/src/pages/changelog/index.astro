@@ -19,10 +19,15 @@ const anchors = entries
 <ReleasePage entry={entry} front>
   <script is:inline define:vars={{ anchors }}>
     // `v0-1-0` also begins `v0-1-0-rc-1`, so the longest anchor that fits is the one meant.
-    const wanted = window.location.hash.slice(1);
-    const match = anchors
-      .filter(([anchor]) => wanted === anchor || wanted.startsWith(`${anchor}-`))
-      .sort((a, b) => b[0].length - a[0].length)[0];
-    if (match) window.location.replace(match[1] + (wanted === match[0] ? '' : `#${wanted}`));
+    const follow = () => {
+      const wanted = window.location.hash.slice(1);
+      const match = anchors
+        .filter(([anchor]) => wanted === anchor || wanted.startsWith(`${anchor}-`))
+        .sort((a, b) => b[0].length - a[0].length)[0];
+      if (match) window.location.replace(match[1] + (wanted === match[0] ? '' : `#${wanted}`));
+    };
+    follow();
+    window.addEventListener('hashchange', follow);
+    document.addEventListener('astro:before-swap', () => window.removeEventListener('hashchange', follow), { once: true });
   </script>
 </ReleasePage>

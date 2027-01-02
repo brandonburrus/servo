@@ -175,6 +175,8 @@ function initPage() {
     menuToggle.setAttribute('aria-expanded', String(open));
     menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
     root.classList.toggle('menu-open', open);
+    /* The menu covers the page, so the keyboard must not reach what is behind it. */
+    for (const behind of document.querySelectorAll('#main, .site-footer')) behind.inert = open;
     if (open) {
       const current = mobileNav.querySelector('[aria-current="page"]');
       if (current) revealInContainer(current, mobileNav, 'auto');
@@ -251,6 +253,8 @@ function initPage() {
   const sidebarSlugs = new Set(
     Array.from(document.querySelectorAll('.sidebar-disclosure'), (button) => button.dataset.sidebarSlug).filter(Boolean),
   );
+  const sidebars = document.querySelectorAll('.sidebar-children, .sidebar-chevron');
+  for (const element of sidebars) element.style.transition = 'none';
   for (const slug of sidebarSlugs) {
     const trail = Array.from(document.querySelectorAll('[data-sidebar-trail]')).some(
       (item) => item.dataset.sidebarTrail === slug,
@@ -261,6 +265,10 @@ function initPage() {
     const expanded = trail || (typeof savedSidebar[slug] === 'boolean' ? savedSidebar[slug] : fallback);
     setSidebarState(slug, expanded);
   }
+  /* What was folded before is folded at once. Reading the layout applies it before the
+     transitions return. */
+  void document.body.offsetHeight;
+  for (const element of sidebars) element.style.transition = '';
 
   for (const button of document.querySelectorAll('.sidebar-disclosure')) {
     button.addEventListener(
@@ -353,10 +361,10 @@ function initPage() {
     }
   }
 
-  function flashCopied(button) {
-    button.dataset.copied = 'true';
+  function flashCopied(button, copied = true) {
+    button.dataset.copied = String(copied);
     const label = button.querySelector('.copy-label');
-    if (label) label.textContent = 'Copied';
+    if (label) label.textContent = copied ? 'Copied' : 'Could not copy';
     clearTimeout(button._copyTimer);
     copyTimers.delete(button._copyTimer);
     button._copyTimer = setTimeout(() => {
@@ -387,6 +395,7 @@ function initPage() {
     });
     try {
       const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
+      blob.catch(() => {});
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
       return true;
     } catch (error) {
@@ -398,7 +407,11 @@ function initPage() {
     button.addEventListener(
       'click',
       async () => {
-        if (await copyPage(button.dataset.copyPage)) flashCopied(button);
+        const copied = await copyPage(button.dataset.copyPage);
+        flashCopied(button, copied);
+        const announcer = document.getElementById('page-announcer');
+        if (announcer) announcer.textContent = copied ? 'Copied the page' : 'Could not copy the page';
+
       },
       { signal },
     );
