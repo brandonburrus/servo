@@ -95,8 +95,14 @@ def on_screen(app, home):
         # It also says so in a window, which waits for the owner.
         it = start(*args, **env)
         until(f"a window says {says!r}", lambda: in_front() == "Servo")
-        xdotool("key", "Escape")
-        code = it.wait(LIMIT)
+
+        def ends():
+            # The window that is in front may still be that of the last one.
+            xdotool("key", "Escape")
+            time.sleep(0.2)
+            return it.poll() is not None
+        until("Escape closes it, and ends the app", ends)
+        code = it.returncode
         said = it.stderr.read()
         assert code == 2 and says in said, (code, said)
 
