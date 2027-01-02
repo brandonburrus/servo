@@ -337,9 +337,14 @@ export class Tab {
       return kind ? new Blob([decodeURIComponent(text!)], { type: kind }) : null;
     }
     if (!/^https?:/.test(url)) return null;
-    this.iconsAsked.add(url);
-    if (!(await this.peek<boolean>("loads", url))) return null;
-    const { content, base64Encoded } = await this.cdp.send("Page.getResourceContent", { frameId: this.main, url });
+    let got: Told = {};
+    // Chromium itself looks for the icon at the same time, and can have neither of the two then. It has what is loaded after that.
+    for (let tries = 0; tries < 3 && !got.content; tries += 1) {
+      this.iconsAsked.add(url);
+      if (!(await this.peek<boolean>("loads", url))) return null;
+      got = await this.cdp.send("Page.getResourceContent", { frameId: this.main, url }).catch(() => ({}));
+    }
+    const { content, base64Encoded } = got;
     if (!content || content.length > ICON_MOST) return null;
     const bytes = base64Encoded ? bytesOf(content) : new TextEncoder().encode(content);
     // Every other kind is known by how it begins.
