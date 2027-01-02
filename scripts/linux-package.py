@@ -47,6 +47,26 @@ profile servo-app /usr/bin/servo-app flags=(unconfined) {
 }
 """
 
+# Who sits at the computer may start the updater as root, with the administrator's password each time.
+POLKIT = f"""\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="{ID}.update">
+    <description>Update Servo</description>
+    <message>Updating Servo needs the password of an administrator</message>
+    <icon_name>{ID}</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/{NAME}/update</annotate>
+  </action>
+</policyconfig>
+"""
+
 # A system without AppArmor, or with one that is too old for the rule, does not need it.
 AFTER_INSTALL = """\
 #!/bin/sh
@@ -93,7 +113,8 @@ Version: {version}
 Architecture: {architecture}
 Maintainer: Servo (https://getservo.dev)
 Installed-Size: {size}
-Depends: libc6 (>= {glibc}), libwebkit2gtk-4.1-0, libgtk-3-0, bubblewrap, xdg-dbus-proxy, util-linux
+Depends: libc6 (>= {glibc}), libwebkit2gtk-4.1-0, libgtk-3-0, bubblewrap, xdg-dbus-proxy, util-linux, curl, ca-certificates
+Recommends: pkexec | policykit-1
 Section: devel
 Priority: optional
 Homepage: https://getservo.dev
@@ -118,6 +139,8 @@ def copy(source: Path, path: Path, mode: int = 0o644) -> None:
 def stage(app: Path, servo: Path, root: Path, version: str, architecture: str) -> None:
     copy(app, root / "usr/bin/servo-app", 0o755)
     copy(servo, root / "usr/bin/servo", 0o755)
+    copy(ROOT / "app/shell/linux/update", root / f"usr/lib/{NAME}/update", 0o755)
+    write(root / f"usr/share/polkit-1/actions/{ID}.update.policy", POLKIT)
     write(root / f"usr/share/applications/{ID}.desktop", DESKTOP)
     copy(ROOT / "app/shell/icons/icon.png", root / f"usr/share/icons/hicolor/512x512/apps/{ID}.png")
     copy(ROOT / "LICENSE.md", root / f"usr/share/doc/{NAME}/copyright")

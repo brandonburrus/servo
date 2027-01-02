@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the package of the Linux app, use the app from it, and remove it again.
+# Install the package of the Linux app, use the app from it, and remove it again. Then try its updater.
 #
 #   app/shell/test/package.sh <package> [--needs-its-rule]
 #
@@ -40,3 +40,5 @@ if root grep -qs '^servo-app ' /sys/kernel/security/apparmor/profiles; then
   exit 1
 fi
 echo "the package is gone, with its rule"
+
+root python3 "$here/update.py"

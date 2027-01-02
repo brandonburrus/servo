@@ -44,9 +44,11 @@ class LinuxPackage(unittest.TestCase):
                     "etc/apparmor.d/servo-app": 0o644,
                     "usr/bin/servo": 0o755,
                     "usr/bin/servo-app": 0o755,
+                    "usr/lib/servo-agent-app/update": 0o755,
                     "usr/share/applications/dev.getservo.app.desktop": 0o644,
                     "usr/share/doc/servo-agent-app/copyright": 0o644,
                     "usr/share/icons/hicolor/512x512/apps/dev.getservo.app.png": 0o644,
+                    "usr/share/polkit-1/actions/dev.getservo.app.update.policy": 0o644,
                 },
             )
             control = (root / "DEBIAN/control").read_text()
