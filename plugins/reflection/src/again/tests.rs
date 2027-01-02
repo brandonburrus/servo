@@ -189,6 +189,7 @@ async fn a_line_that_did_not_help_can_become_a_hook() {
     let there = world.reflection.suggestions();
     let hook = Does::Hook {
         command: "task fmt".to_owned(),
+        from: None,
     };
     assert_eq!((there.len(), &there[1].does), (2, &hook));
     // A question before a command that went against it comes first.

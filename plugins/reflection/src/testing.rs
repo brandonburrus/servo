@@ -436,6 +436,10 @@ impl HookSources for Hooks {
             vec!["docs".to_owned()],
         )]
     }
+
+    fn find_all(&self) -> Vec<CommandHook> {
+        self.find()
+    }
 }
 
 /// Skills of front matter with `name`, `description`, and maybe `user-invocable`.

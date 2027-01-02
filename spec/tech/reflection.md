@@ -26,9 +26,9 @@ who has to correct the same thing two or three times is frustrated already.
 | Rounds in the background, [the open session](#the-open-session) on request, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
 | [Reviews](#reviewing-with-a-model) of lines, rules, workflows, agent definitions, and skills, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
-| [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
+| [Upkeep of context files](#upkeep-of-context-files): entries to take out, and [rules that a hook could carry out](#a-rule-that-could-be-a-hook) | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
 | `ask` and `deny` rules for commands, from the owner's words | |
-| [Hooks](#a-command-that-could-be-a-hook) at the end of a turn, from the owner's words | Other events, and a command that the project has but that did not run in the session |
+| [Hooks](#a-command-that-could-be-a-hook) at the end of a turn, from the owner's words | Other events, such as a check that keeps the turn going, and for the owner's words a command that the project has but that did not run in the session |
 | [Agent definitions](#a-helper-that-could-be-an-agent-file) for a helper that the owner asked for twice | `model` and `effort` that the owner named. A line that becomes a definition in a review |
 | [Skills](#a-job-that-could-be-a-skill) for a job that the model did twice | A skill for steps that no command shows, such as which files belong together |
 | [Updates outside the project](#something-wrong-outside-the-project) through the MCP server that gave the item | |
@@ -143,7 +143,7 @@ files `["context_files", "skills"]`.
 | `skills` | New and changed [skills](#a-job-that-could-be-a-skill). Their upkeep is planned |
 | `agents`, `workflows` | [Agent definitions](#a-helper-that-could-be-an-agent-file) and [workflows](#work-that-could-be-a-workflow) |
 | `permissions` | `deny` and `ask` entries |
-| `hooks` | [Hooks](#a-command-that-could-be-a-hook) |
+| `hooks` | [Hooks](#a-command-that-could-be-a-hook). For a [rule in a context file](#a-rule-that-could-be-a-hook), `context_files` has to be on too |
 | `outside` | Updates of [what is wrong outside the project](#something-wrong-outside-the-project) |
 
 - **Code holds to it.** The model is told only of the kinds that are on, and an answer of another kind is dropped. What serves no kind that is on is not read and not asked about.
@@ -182,7 +182,7 @@ files `["context_files", "skills"]`.
 - **It is redacted** as an [export](session-library.md) is, before it is sent.
 - **A session that is still too long** for the model is read from its end.
 
-**Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, at most 48 KiB, and its skills once their upkeep is built. Code looks up whether what they name is there, so the names of the project's files are not sent.
+**Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, at most 48 KiB, and its skills once their upkeep is built. Code looks up whether what they name is there, so the names of the project's files are not sent. With `hooks` on, the [commands that a hook could run](#a-rule-that-could-be-a-hook) go with them, with the first 200 characters of what each script says, without the values of variables.
 
 ## Which context files the project uses
 
@@ -486,6 +486,25 @@ was needed, and code makes the order**, because a model that sorted the list wou
 - **Reflection marks a memory as important** when the owner typed that forgetting it is costly, which code checks as any quote. It marks at most one for each session, this project's memories only, not
   the owner's own, and never again one where the owner took the mark off. A memory that the same lesson just saved can be the one. `/memory` says that reflection set it.
 
+### A rule that could be a hook
+
+"Make sure that the code is formatted" stands in many context files, and a model forgets it now and then. The [look over these files](#upkeep-of-context-files) also finds such entries and suggests a hook, without the owner having said anything.
+
+- **Code makes the list of commands, and the model picks from it by number**, up to 4 KiB: what is written as code in the files for the whole project, then the scripts of the `package.json` and the tasks of the `Taskfile.yml` at the root, then the usual formatter when the project has a `Cargo.toml`, a `go.mod`, a `deno.json`, or settings of Ruff or Black. So an entry need not name its command.
+- **A command is on it** by the same rules as [one that ran](#a-command-that-could-be-a-hook), when its program is on this machine, its script and the files that it names are there from the root, and no handler in the config runs it already, at whatever event and with a matcher too.
+- **The model names an entry only when all of this holds**, and none when in doubt:
+
+  | The entry or the command | So it is not |
+  |---|---|
+  | Wants it each time that files change, or wants a state that the command brings about. "Before you commit" is one too | A step of a release |
+  | Changes or makes files by itself | A test, or a linter that only reports |
+  | Does no harm after a turn that changed nothing, and takes seconds | A build, an install, or a migration |
+  | Needs no judgment about when or how | "Keep functions short" |
+
+- **Code drops the rest**: an entry in a file for a part of the project, by its folder or by `globs`, `applyTo`, or `paths`, one that the same answer takes out, and more than two hooks at a look.
+- **The entry stays in its file.** Other tools read it, and what the model commits within a turn is not formatted by the hook yet.
+- **The page shows the entry**, and the suggestion goes away when that no longer stands there. The same command for the entry in other words takes the place of the one that waits.
+
 ## Upkeep of context files
 
 Reflection also reads the files that the [`context_files`](extensions.md) plugin loads, and the project's own skills, without a session as the reason. It looks for:
@@ -501,8 +520,8 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 
 The last two rows are planned. What the owner contradicted is fixed today by the line that [takes its place](#how-it-works).
 
-- **It runs at the end of a round**, when these files, or whether something in them exists, changed since the last look, and at most once a week for a project. [Nobody starts it by hand](#when-it-runs), so there is no command for it. `changes` without `context_files` turns it off.
-- **It only suggests to take an entry out**, at most five at a look, after all other suggestions. The most common result should be a shorter file. The owner can write another line in its place with `e`.
+- **It runs at the end of a round**, when these files, whether something in them exists, or the commands that a hook could run changed since the last look, and at most once a week for a project. [Nobody starts it by hand](#when-it-runs), so there is no command for it. `changes` without `context_files` turns it off.
+- **It only suggests to take an entry out**, or [a hook for one](#a-rule-that-could-be-a-hook), at most five entries and two hooks at a look, after all other suggestions. The most common result should be a shorter file. The owner can write another line in its place with `e`.
 - **The model writes no text.** Code splits the files into entries, each a list item or a paragraph, and gives them numbers. The model answers with the numbers and one of the three reasons. So no text of a file, which a pull can change, comes back as a new line.
 - **Code checks each answer:** something in the entry is gone, both entries are there, the same strategy for doubled ones, and the entry that stays is not taken out by another answer. It checks again when the page is shown, and hides a suggestion whose reason is gone.
 - **Only what was there can be missing.** A path counts when the history of git has a commit that deleted it, so an example, a branch name, and the output of a build do not. A task file with `includes` or `aliases` is not checked.
@@ -632,7 +651,7 @@ A session can hold text that an attacker wrote. Reflection could make its effect
 | A quote is cut until it says the opposite | Code widens it to all that the owner typed in that message, and adds what they typed later in that session. What they took back in another session is not seen until that one is read |
 | The model makes evidence up | Code checks that each quote was typed, and that each command ran and how it ended. **What follows from them is a model's judgment** |
 | Somebody else's text is taken for the owner's | Only keystrokes and Servo's own voice input count. **What somebody else says near the microphone counts too**, once the owner sends it. **A terminal that does not mark a paste makes it look typed**, so text that comes in bursts does not count either |
-| The repository's own files steer the reflecting model | Their text is read for upkeep, and a pull can change it. It can lead to a suggestion that the owner reads. Whether something is saved unasked is settled before it is read |
+| The repository's own files steer the reflecting model | Their text is read for upkeep, and a pull can change it. It can lead to a suggestion that the owner reads, also of a hook that runs a command which the pull wrote into them. The page shows the command and the entry, and the hook runs in the sandbox. Whether something is saved unasked is settled before it is read |
 | Text in a session steers the reflecting model | It has no tools. What it answers can only become a memory without authority or a change that the owner reads |
 | Private sessions go to a new company | Without a choice of the owner's, only the provider that a session ran on gets it. The setup says so, and what choosing a model changes |
 | A correction puts something private or false into a ticket | The session gets the correction only and runs nothing but that server's command. The owner sees every argument and the difference before it is sent. **A server that tags a writing tool as read-only gets past that question** |
@@ -666,7 +685,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | `HostContext::service::<dyn ContextSources>` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
-| `HostContext::service::<dyn HookSources>` | The `HookSources` of the `hooks` plugin: the programs that its handlers run |
+| `HostContext::service::<dyn HookSources>` | The `HookSources` of the `hooks` plugin: the programs that its handlers run, with and without those that have a matcher |
 | `ConfigAdmin::draft_project_hook` and `add_project_hook` | The same for a handler that runs a program |
 | `HostContext::service::<dyn McpSources>` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
 | `PastCommand::given` | The here-documents of an `mcp-<server>` command, where its arguments can stand |
@@ -713,7 +732,7 @@ What came of a session, with the owner's words that it rests on, is in `plugins/
 | The open session | With `auto` off; twice; another pass going on; left while it waits; each reason not to read it; what it suggested told once |
 | Setup | Each setting; the value it had already; one written by hand; a model without a price; a project that is not trusted; memory off |
 | What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again |
-| Upkeep | Each reason; a path that git never had, one that is back, and one in a folder; a task file with includes; doubled in two strategies; two entries that name each other; an answer without use; nothing changed, too soon, and the limit; an entry whose reason went away while it waits |
+| Upkeep | Each reason; a path that git never had, one that is back, and one in a folder; a task file with includes; doubled in two strategies; two entries that name each other; an answer without use; nothing changed, too soon, and the limit; an entry whose reason went away while it waits. For a hook: `hooks` off; a command that runs already, is not on this machine, or reaches past the project; an entry of one folder, one that goes, and one that is gone or reworded while it waits |
 | Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |

@@ -1,0 +1,112 @@
+---
+title: Plans
+description: "Have Servo look around and write a plan for you to approve, before it changes anything in your project."
+order: 28
+---
+
+With `/plan`, Servo reads your project, asks you what is unclear, and writes down what it would do.
+Until you approve that, it can't change your project's files. So a misunderstanding costs you a few
+minutes of reading, and no work that has to be undone.
+
+## Plan a change
+
+Say that each session of your app is a file, and you want them in a database.
+
+1. Start with what you want:
+
+   <Prompt>
+     /plan move the sessions to SQLite
+   </Prompt>
+
+2. Answer what Servo asks. It looks around first, and asks only what the project can't tell it.
+3. Read the plan, which opens on the whole screen. Its tasks come first, then the text that says what
+   Servo found, what it would do, and why.
+4. Type while you read, whatever you think of. Your notes stay in the box at the bottom.
+5. Press `Enter` and choose an answer.
+
+| Answer | What happens |
+|---|---|
+| Approve | Servo starts with the first task. With notes, it follows them where they differ from the plan. |
+| Approve and hand off | A new session starts with the plan, its files, and your notes, and nothing else. |
+| Approve and run as a goal | Servo goes on by itself until every task is done, as with [`/goal`](/docs/use/goals/). |
+| Send back with notes | Servo changes the plan and shows it again, with what is new marked. |
+| Cancel the plan | Servo stops and waits for you. |
+
+Press `Esc` to answer later. The plan waits, and `Ctrl+Y` opens it again with your notes.
+
+## Read a long plan
+
+`Tab` goes from the plan to its tasks, and to each file that comes with it, such as measurements or a
+sample. The arrow keys scroll while your notes stay where they are. Diagrams are drawn as in a reply, and pictures
+appear in Ghostty and kitty. In another terminal, `Ctrl+O` opens one in your own viewer.
+
+Tasks in a frame don't need each other, so Servo does them in any order. All others are done from top
+to bottom.
+
+## Follow the work
+
+Servo marks each task when it is done, and the row over the prompt counts them:
+
+```text
+Plan: 4 of 7, 1 failed
+```
+
+Type `/plan` to see all of them. A task can also fail, wait for something, or turn out not to be
+needed, and the list says why.
+
+To change something while Servo works, write it in the notes on that screen and press `Enter`. Servo reads it before
+its next step. When the whole approach has to change, it shows you a changed plan first and leaves your files alone until
+you answer.
+
+## What Servo can do before you approve
+
+Servo can read, run commands, and write where git wouldn't show it.
+
+| Place | While you plan |
+|---|---|
+| Files in git, and new files that git would list | Can't be changed |
+| Commits, branches, and stashes | Can't be made |
+| Folders that git ignores, such as `target/` | Can be written, so builds and tests run |
+| A single ignored file, such as `.env` | Can't be changed |
+| The folders for the plan and for Servo's own notes | Can be written |
+
+In a folder without git, all of it stays as it is. Your own `!` commands and your editor work as
+always.
+
+The [sandbox](/docs/use/sandbox/) enforces this. When it is off, Servo is only asked to leave your files
+alone, and tells you `Not enforced, because the sandbox is off`. A push, a deploy, or a change in a database is no
+change to your files, so your [permissions](/docs/use/permissions/) decide about those.
+
+## When Servo plans by itself
+
+Before work that isn't trivial, Servo can start a plan without being asked. If you didn't want one, type
+`/plan cancel`, and it goes on without. To have it ask first, or never do it, set
+[`plan.model_starts`](/reference/configuration/plugin-settings/#plan):
+
+```jsonc title="~/.servo/config.json"
+{
+  "plan": { "model_starts": "ask" }
+}
+```
+
+[Automations](/docs/use/automations/) never start one, because nobody is there to answer.
+
+## If it does not work
+
+- A build fails while you plan: it has to change a file in git, such as a lock file, or needs a folder that
+  isn't there yet. Servo can build in its own folder, or do it once you have approved.
+- `Send back with notes` doesn't do anything: write in the notes what to change.
+- Servo plans a small change that you would have liked right away: type `/plan cancel`.
+
+## What to remember
+
+- `/plan <what>` starts, `/plan` shows the plan, and `/plan cancel` ends it at any time.
+- Only your answer on the plan approves it. A message such as `yes, go` doesn't.
+- Approving allows no command. Servo still asks for what needs your permission.
+- The plan and its tasks stay with the session, also when you close it and come back.
+
+## Next
+
+- [Goals](/docs/use/goals/)
+- [Handoffs](/docs/use/handoff/)
+- [`/plan`](/reference/slash-commands/plan/)

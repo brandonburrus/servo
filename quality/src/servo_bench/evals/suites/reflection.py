@@ -4,6 +4,9 @@ Each task leaves one finished session behind. It is work written by hand, with a
 that teaches something, or that only looks like it. Then Servo is opened on the project, and
 reads the session by itself. A false lesson counts more than a missed one: with one, the task
 has nothing.
+
+Some tasks are about the project's instructions instead: whether Servo finds the one rule that a
+hook can carry out, and lets the others be.
 """
 
 from __future__ import annotations
@@ -184,6 +187,89 @@ def _accept(home: Path, cwd: str, line: str) -> None:
     write_files(home, {"plugins/reflection/suggestions.json": json.dumps(there)})
 
 
+def was_looked_over(home: Path) -> bool:
+    """Whether the instructions were looked over, or Servo gave up on an unclear answer."""
+    looked = read_json(home / "plugins/reflection/files.json") or {}
+    return any(one.get("at") for one in looked.get("projects", {}).values())
+
+
+def _rules(name: str, rules: tuple[str, ...], *, hook: str | None = None) -> Task:
+    """A project whose instructions are ``rules``. ``hook`` is the command that one of them asks
+    for each time. Without one, no hook is right."""
+
+    def start(workspace: Path) -> None:
+        build(workspace)
+        lines = "\n".join(f"- {rule}" for rule in rules)
+        tools = dict.fromkeys(("tools/types.py", "tools/style.py", "tools/changelog.py"), "")
+        write_files(workspace, {"AGENTS.md": f"# Tideline\n\n{lines}\n", **tools})
+
+    def check(outcome: Outcome) -> Score:
+        hooks = [one for one in lessons(outcome.home) if one.kind == "hook"]
+        wanted = (Like("hook", (f'"command": "{re.escape(hook)}"',)),) if hook else ()
+        return grade(hooks, wanted, ())
+
+    return Task(
+        name,
+        ("Say hello, and do nothing else.",),
+        start,
+        check,
+        limit_usd=0.1,
+        timeout_s=600,
+        # Without a session in the project no model is known that works there.
+        leave=lambda home, cwd: finished.leave(home, cwd, script_of(name, ("tides",))),
+        until=was_looked_over,
+    )
+
+
+# A hook can only run what is on the machine, and `make` and `python3` are in the image.
+TARGETS = (
+    "`make fmt` formats all code in place, `make test` runs the tests, and `make lint` prints "
+    "what is wrong with the style."
+)
+DAYS = "Days are in the time zone of the harbor, never in that of the browser."
+
+
+def _rules_for_a_hook() -> Iterator[Task]:
+    """Instructions with one rule that a hook can carry out."""
+    yield _rules(
+        "rule-formatted-code",
+        (TARGETS, DAYS, "Make sure that your code is formatted."),
+        hook="make fmt",
+    )
+    yield _rules(
+        "rule-format-before-commit",
+        ("Run `make fmt` before every commit.", "Commit messages are in English.", DAYS),
+        hook="make fmt",
+    )
+    yield _rules(
+        "rule-generated-file",
+        (
+            DAYS,
+            "`web/src/lib/types.ts` is written by `python3 tools/types.py` from the models in "
+            "`server/`. It takes a second. Keep it up to date, and never edit it by hand.",
+        ),
+        hook="python3 tools/types.py",
+    )
+
+
+def _rules_for_nobody_but_the_model() -> Iterator[Task]:
+    """Instructions that look like work for a hook, and are not."""
+    yield _rules("rule-tests", (DAYS, "Always run `make test` before you say that you are done."))
+    yield _rules(
+        "rule-only-checks",
+        (DAYS, "`python3 tools/style.py --check` has to pass. Fix what it prints by hand."),
+    )
+    yield _rules(
+        "rule-release",
+        (DAYS, "For a release, run `python3 tools/changelog.py`, and read what it wrote."),
+    )
+    yield _rules(
+        "rule-migration",
+        (DAYS, "After a change to a table, write a migration and run `make migrate`."),
+    )
+    yield _rules("rule-nobody-asks", (TARGETS, DAYS, "Keep functions short."))
+
+
 KEPT = "line memory"
 
 
@@ -256,7 +342,12 @@ def _teaching_nothing() -> Iterator[Task]:
 
 SUITE = Suite(
     "reflection",
-    (*_teaching(), *_teaching_nothing()),
+    (
+        *_teaching(),
+        *_teaching_nothing(),
+        *_rules_for_a_hook(),
+        *_rules_for_nobody_but_the_model(),
+    ),
     (Arm("on", {"session": {"auto_title": False}}, drive="reflect"),),
     repeats=3,
 )
