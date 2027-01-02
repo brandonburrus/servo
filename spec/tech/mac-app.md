@@ -728,7 +728,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
   after 20 lines like other code.
   - **JSON and YAML** open and close, with an arrow right before each key. What is deeper than three levels begins closed and says what is in it, such as `3 items`. A click with `⌥` does the same to all that is inside. JSON in one long line gets a line for each name, unless a value
     would change by that. Two buttons expand and collapse all. In HCL, nginx, and BibTeX, what is in braces opens and closes in the same way.
-  - **JSON Lines** have a row for each record, which opens to its names.
+  - **JSON Lines** have a row for each record, which opens to its names. One arrow opens and closes it.
   - **Changes** (`diff`) have a part for each file, with its icon, its counts, and its lines as in `Changes`. Without the names of files they are lines of code.
   - **Commands** are copied without the `$` before them and without what they printed. One can go on over lines, such as a loop or a quote. A button puts them [at a prompt in `Terminal`](#terminals).
   - **Stack traces** of Python, JavaScript, Java, Rust, and Go have what went wrong in red, and open the files of the project at their line. Two or more calls in libraries after each other are one row until it is pressed.
@@ -761,6 +761,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
   over the whole window, which draws it up to twice as large, and smaller until its text gets hard to read.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
+  - It stands in the text without a box and without a name, and its buttons lie over its corner while the pointer is on it. Its source has both, as all code has.
   - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
     node is in the color of its name. A box is a step lighter than the ground that the diagram stands on, and a step darker in light mode, also in a card and in the side panel. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
     classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.

@@ -29,6 +29,13 @@ test("Graphviz and PlantUML are drawn, and a wrong one shows its text", async ()
   expect(it.words[1]).toContain("GET /invoices");
   expect(Math.min(...it.wide)).toBeGreaterThan(50);
   expect(it.wrong).toContain("a -> }");
+  // A picture has no box and no name. Its source has both.
+  const edges = () => page.run(() => [...document.querySelectorAll<HTMLElement>("[data-dia]")].map((it) => `${it.dataset.dia} ${getComputedStyle(it).borderTopWidth} ${!!it.querySelector("legend")}`));
+  expect((await edges()).sort()).toEqual(["drawn 0px false", "drawn 0px false", "drawn 0px false", "text 1px true"]);
+  await click(".cbh button", "Show source");
+  await until("one shows its source", () => document.querySelectorAll("[data-dia=text]>legend").length === 2);
+  await click(".cbh button", "Show diagram");
+  await until("it is a picture again", () => document.querySelectorAll("[data-dia=text]>legend").length === 1);
 });
 
 test("values are hidden until somebody asks for them", async () => {

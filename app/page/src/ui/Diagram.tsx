@@ -2,7 +2,7 @@ import { type ReactNode, createElement, useEffect, useId, useLayoutEffect, useMe
 import type { Diagrams } from "../model/diagram";
 import type { Drawing, Shape } from "../model/drawing";
 import { Dialog } from "./Dialog";
-import { Icon, Line } from "./icons";
+import { Icon, Line, Ui } from "./icons";
 import { useCopy, useSought } from "./Parts";
 
 const GROW = "M9.5 2.500H13.500V6.500M13.500 2.500 9 7M6.500 13.500H2.500V9.500M2.500 13.500 7 9";
@@ -63,7 +63,7 @@ function Whole({ it, id, close }: { it: Drawing; id: string; close: () => void }
   );
 }
 
-/** A fence with a diagram in it: its picture, or its text while there is none and when the owner asks for it. */
+/** A fence with a diagram in it: its picture, or its text while there is none and when the owner asks for it. The picture has no box and no name. */
 export function Diagram({ code, by, title, isOpen, children }: { code: string; by: Diagrams; title: ReactNode; isOpen: boolean; children: ReactNode }) {
   const isLight = useIsLight();
   const id = useId().replace(/\W/g, "");
@@ -93,6 +93,8 @@ export function Diagram({ code, by, title, isOpen, children }: { code: string; b
   const scale = Math.max(SMALLEST, Math.min(1, fits));
   const picture = useMemo(() => drawing && <Picture it={drawing} id={id} label="Diagram" scale={scale} />, [drawing, id, scale]);
   const shows = !!picture && !isSource && !isSought;
+  const isWaiting = now === undefined && !drawing;
+  const isAlone = shows || (isWaiting && !isOpen && !isSought);
 
   // A search goes to a word of the text, which is shown for as long as it is there.
   useSought(own, setSought);
@@ -110,15 +112,16 @@ export function Diagram({ code, by, title, isOpen, children }: { code: string; b
   }, [drawing, shows]);
 
   return (
-    <fieldset className={`cb ${picture || isOpen ? "" : "nop"}`} ref={own} data-seek data-dia={shows ? "drawn" : "text"}>
-      <legend>{title}</legend>
+    <fieldset className={`cb ${isAlone ? "bare" : picture || isOpen ? "" : "nop"}`} ref={own} data-seek data-dia={shows ? "drawn" : "text"}>
+      {!isAlone && <legend>{title}</legend>}
       <div className="cbh">
-        {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
+        {shows && <button type="button" className="ib sm" aria-label="Show source" title="Show source" onClick={() => setSource(true)}><Ui of="code" size={16} /></button>}
+        {picture && !shows && <button type="button" className="tx" aria-pressed onClick={() => (setSource(false), setSought(false))}>Show diagram</button>}
         {shows && fits < 1 && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}
         <button type="button" className="ib sm" aria-label="Copy the diagram" title="Copy the diagram" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
       </div>
       {/* A search counts the words of the text also while the picture is shown. */}
-      <pre hidden={shows} style={now === undefined && !drawing ? { visibility: "hidden" } : {}}>{children}</pre>
+      <pre hidden={shows} style={isWaiting ? { visibility: "hidden" } : {}}>{children}</pre>
       {shows && <div className="scroll diap" ref={place}><div className="dia">{picture}</div></div>}
       {isWhole && drawing && <Whole it={drawing} id={`${id}w`} close={() => setWhole(false)} />}
     </fieldset>

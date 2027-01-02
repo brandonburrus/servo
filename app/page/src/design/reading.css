@@ -125,6 +125,8 @@
 .tbf{display:flex;margin:0 2px 6px;color:var(--dim);font-size:12px}
 /* A button over code has a ground of its own only under the pointer. */
 .cb:not(:hover,:focus-within)>.cbh>:is(.ib:not(.on),[aria-pressed=false]){opacity:0}.cb pre{tab-size:4}
+/* A diagram stands in the text as it is. Its buttons lie over its corner, under the pointer. */
+.cb.bare{border:0;border-radius:0;overflow:visible}.bare>.diap{padding:0}.bare>.cbh{position:absolute;z-index:1;top:0;right:0;height:auto;padding:2px;gap:2px;border-radius:9px;background:var(--up)}.bare:not(:hover,:focus-within)>.cbh:not(:has(.on)){opacity:0;pointer-events:none}
 .cbs .ib:disabled{opacity:.35}
 /* Records, keys, and times */
 .rcd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rcd>.dar{z-index:1}.rco{margin-left:-14px}.sv .rco .cbm{font-family:var(--ui)}

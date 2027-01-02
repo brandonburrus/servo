@@ -72,7 +72,9 @@ test("a question in Markdown has its diagram and what it asks in view, also wher
     const [name, mark] = [".choice .chn>span", ".choice .chn>em"].map((it) => document.querySelector(it)!.getBoundingClientRect());
     return Math.abs(name!.top + name!.height / 2 - mark!.top - mark!.height / 2);
   }), "Recommended is on the line of the choice's name").toBeLessThan(2);
-  await page.size(1440, 900);
+  // So narrow that the diagram is drawn smaller.
+  await page.size(1000, 900);
+  await until("there is more of it to see", () => !!document.querySelector('.qpm button[aria-label="Show the whole diagram"]'));
   const drawn = await page.run(() => document.querySelector(".qpm svg[role=img]")!.getBoundingClientRect().width);
   // The buttons of a block show under the pointer.
   await page.move(await page.run(() => {
