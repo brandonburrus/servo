@@ -125,6 +125,82 @@ fn what_is_not_committed_can_be_read_without_a_session() {
 }
 
 #[test]
+fn what_a_reply_names_is_found_in_its_project() {
+    at_home(
+        "rpc::tests::branching::what_a_reply_names_is_found_in_its_project",
+        |root| async move {
+            let project = project(&root);
+            std::fs::write(project.join("docs/new.md"), "new\n").expect("written");
+            std::fs::create_dir_all(project.join("src/ui")).expect("a folder");
+            std::fs::write(project.join("src/ui/page.ts"), "1\n").expect("written");
+            let head = git_in(&project, &["rev-parse", "HEAD"]);
+            let (head, whole) = (head.trim(), project.join("README"));
+            let mut other = Other::greeting(&app(&root)).await;
+            // The project is not trusted, and nothing of it runs for this.
+            let names = [
+                "new.md",
+                "README",
+                "../README",
+                "docs/",
+                "ui/page.ts",
+                &head[..8],
+                "feature/sheds",
+                "main",
+                "../../project/README",
+                "/etc/hosts",
+                "no-such",
+                whole.to_str().expect("UTF-8"),
+            ];
+            let ask = json!({"folder": project.join("docs"), "names": names});
+            let said = other.call("workspaces.named", ask).await;
+            assert_eq!(said["result"]["root"], json!(project), "{said}");
+            let of = |name: &str| {
+                let found = said["result"]["found"].as_array().expect("names");
+                let it = found.iter().find(|it| it["name"] == name);
+                it.map(|it| it["thing"].clone()).unwrap_or_default()
+            };
+            for (name, is, path) in [
+                ("new.md", "file", "docs/new.md"),
+                ("README", "file", "README"),
+                ("../README", "file", "README"),
+                (names[11], "file", "README"),
+                ("docs/", "folder", "docs"),
+                ("ui/page.ts", "file", "src/ui/page.ts"),
+            ] {
+                assert_eq!(of(name), json!({"is": is, "path": path}), "{name}");
+            }
+            let commit = of(&head[..8]);
+            assert_eq!(
+                (&commit["is"], &commit["id"]),
+                (&json!("commit"), &json!(head))
+            );
+            assert_eq!(commit["files"], 1, "{commit}");
+            let branch = of("feature/sheds");
+            assert_eq!(
+                (&branch["is"], &branch["local"]),
+                (&json!("branch"), &json!(true))
+            );
+            assert_eq!(branch["current"], Value::Null, "{branch}");
+            assert_eq!(of("main")["current"], true);
+            for no in ["../../project/README", "/etc/hosts", "no-such"] {
+                assert_eq!(of(no), Value::Null, "{no}");
+            }
+
+            let many = vec!["a"; 201];
+            let ask = json!({"folder": project, "names": many});
+            assert_eq!(
+                refused(&mut other, "workspaces.named", ask).await,
+                "invalid"
+            );
+            let plain = root.canonicalize().expect("a folder").join("plain");
+            std::fs::create_dir(&plain).expect("a folder");
+            let ask = json!({"folder": plain, "names": ["a"]});
+            assert_eq!(refused(&mut other, "workspaces.named", ask).await, "denied");
+        },
+    );
+}
+
+#[test]
 fn only_folders_the_app_may_read_have_branches() {
     at_home(
         "rpc::tests::branching::only_folders_the_app_may_read_have_branches",

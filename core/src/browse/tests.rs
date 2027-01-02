@@ -456,3 +456,43 @@ fn a_folder_that_the_repository_around_it_ignores_goes_by_its_own_rules() {
     assert_eq!(found.ignored, ["note.log"]);
     assert_eq!(found.paths, ["note", "note.log"]);
 }
+
+#[test]
+fn a_file_is_known_by_its_path_and_by_the_end_of_it() {
+    let project = Project::with(&[
+        ("src/ui/page.ts", ""),
+        ("src/model/page.ts", ""),
+        ("src/model/other-page.ts", ""),
+        ("src/secret.ts", ""),
+        ("built/only.ts", ""),
+        (".gitignore", "built/\n"),
+    ]);
+    fs::create_dir(project.path(".git")).unwrap();
+    symlink("/etc", project.path("link")).unwrap();
+    let browse = project.without(&["src/secret.ts"]);
+    assert_eq!(browse.kind("src/ui/page.ts"), Some(EntryKind::File));
+    assert_eq!(browse.kind("src/ui"), Some(EntryKind::Folder));
+    for no in ["src/secret.ts", "link", "link/hosts", "../other", "no/such"] {
+        assert_eq!(browse.kind(no), None, "{no}");
+    }
+    let ends = [
+        "ui/page.ts",
+        "page.ts",
+        "other-page.ts",
+        "secret.ts",
+        "only.ts",
+        "ui",
+    ];
+    assert_eq!(
+        browse.ending(&ends),
+        [
+            Some("src/ui/page.ts".to_owned()),
+            None,
+            Some("src/model/other-page.ts".to_owned()),
+            None,
+            None,
+            None,
+        ]
+    );
+    assert!(browse.ending(&[]).is_empty());
+}

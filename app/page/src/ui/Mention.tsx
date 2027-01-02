@@ -49,7 +49,7 @@ const hide = () => tips.hide();
 /** What is no file has an icon of its own. */
 const drawnOf = (it: Mention) => (it.isFolder ? "folder" : it.isTerminal ? "terminal" : null);
 const classOf = (it: Mention) => `at fm${drawnOf(it) ? " fd" : ""}`;
-function iconsOf(it: Mention): [name: string, value: string][] {
+export function iconsOf(it: Mention): [name: string, value: string][] {
   if (drawnOf(it)) return [];
   const { dark, light } = iconUrlsOf(it.path ?? it.name);
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);

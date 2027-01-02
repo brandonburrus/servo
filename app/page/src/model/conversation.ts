@@ -33,6 +33,7 @@ import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { CHATS, rootOf } from "./sidebar";
 import { Slash } from "./slash";
+import { Spoken } from "./spoken";
 import { Store } from "./store";
 import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
@@ -198,6 +199,8 @@ export class Conversation extends Store {
     if (!this.isChat && !this.inside && this.session) this.commandEdits.look(callsIn(blocks));
   }
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => (this.isChat ? null : this.cwd));
+  /** What its replies name. */
+  readonly spoken = new Spoken(() => this.server, () => (this.isChat ? null : this.cwd));
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. */
   browser: Browser | null = null;
@@ -1112,6 +1115,7 @@ export class Conversation extends Store {
   private hasMoved() {
     void this.branches.read();
     this.files.touch();
+    this.spoken.forget();
     if (this.isNew) this.changes.starts();
     else this.changes.touch();
     this.changed();
@@ -1284,6 +1288,7 @@ export class Conversation extends Store {
         this.seeksWork();
         void this.branches.read();
         this.files.touch();
+        this.spoken.touch();
       }
     }
     if (state.agents) {
@@ -1484,6 +1489,7 @@ export class Conversation extends Store {
     if (this.isChat) return;
     this.changes.touch();
     this.files.touch();
+    this.spoken.touch();
     this.seeksWork();
     // Somebody who closed the panel needs to know nothing, and who looks at the files in it is told by them.
     const isSeen = this.isPanelOpen && this.changes.view.kind === "session" && (this.panelTab === "Files" || this.panelTab === "Changes");
@@ -1695,6 +1701,12 @@ export class Conversation extends Store {
     if (held) home.files.hold(name, held.id, held.read);
     else if (path !== null) home.files.goTo(isElsewhere(path) ? path : plainPath(`${this.cwd}/${path}`), lines, isFolder);
     home.showPanel(true, "Files");
+  }
+  /** Show in the panel what the commit changed. */
+  showsCommit(id: string) {
+    const home = this.inside?.of ?? this;
+    home.changes.look({ kind: "commit", id });
+    home.showPanel(true, "Changes");
   }
   /** What the draft names, to draw it. */
   namedIn = (text: string): Said[] => {
@@ -2529,6 +2541,7 @@ export class Conversation extends Store {
     this.base = null;
     void this.branches.read();
     this.files.touch();
+    this.spoken.touch();
     this.changes.starts();
     this.usualMode = null;
     this.hasUsual = false;

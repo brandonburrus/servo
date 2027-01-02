@@ -25,6 +25,11 @@ pub enum ChangeView {
     Uncommitted,
     /// From where this branch left the default branch until now.
     Branch,
+    /// What one commit changed, compared with its first parent. A source offers it in no list.
+    Commit {
+        /// Its hash, or as much of it as names no other.
+        id: String,
+    },
     /// What an agent did in the worktree it has of its own.
     Agent {
         /// As the session names it, which is [`AgentInfo::id`](crate::AgentInfo::id).
@@ -37,6 +42,12 @@ impl ChangeView {
     #[must_use]
     pub fn agent(id: impl Into<String>) -> Self {
         Self::Agent { id: id.into() }
+    }
+
+    /// The view of what the commit `id` changed.
+    #[must_use]
+    pub fn commit(id: impl Into<String>) -> Self {
+        Self::Commit { id: id.into() }
     }
 
     /// The view of what the command of `call` changed.

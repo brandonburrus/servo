@@ -29,7 +29,8 @@ import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
-import { PullCard, PullsNear } from "./PullLinks";
+import { LinkCard } from "./LinkCard";
+import { PullsNear } from "./PullLinks";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -277,14 +278,16 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   const near = useMemo(() => ({ at, desk }), [at, desk]);
   return (
     <PullsNear.Provider value={near}>
-      <PullCard me={at.me} />
+      <LinkCard />
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
           style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
-            if (button) read.current?.keep(button);
+            // Code opens above its button, and then its first lines are what stays.
+            const held = button?.matches(".cbm[aria-expanded=false]") ? button.parentElement : button;
+            if (held) read.current?.keep(held);
           }}
         >
           {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}

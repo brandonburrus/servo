@@ -18,6 +18,7 @@ use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
 use servo_agent_plugin_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
 
 use super::agent::{Repo, STARTS, Tree};
+use super::named::is_hash;
 use servo_agent_plugin_sdk::helpers::git::HostGit;
 
 use super::{Checkout, HEAD_COMMIT, Refusal, finished, private_dir, unwritable};
@@ -86,6 +87,8 @@ pub(crate) enum From {
         branch: Option<String>,
         default: String,
     },
+    /// What a commit was made on, which is named by its hash and the first line of its message.
+    Parent { commit: String, subject: String },
     /// Where an agent started. `there` is whether its worktree still is.
     Agent { there: bool },
 }
@@ -194,6 +197,53 @@ impl Compared {
             from: From::Branch {
                 branch: self.checkout.branch().map(str::to_owned),
                 default: default.to_owned(),
+            },
+            root: Some(self.checkout.root.clone()),
+        })
+    }
+
+    /// The files that the commit `id` changed, compared with its first parent.
+    pub(crate) fn commit(&self, id: &str) -> Result<Difference, Refusal> {
+        let gone = || Refusal::new(format!("there is no commit {id} here"));
+        // Anything else could name something that is no commit, or be an option of git's.
+        if !is_hash(id) {
+            return Err(gone());
+        }
+        let own = Repo::at(&self.checkout.root)?;
+        let said = own.git(&[
+            "log",
+            "-1",
+            "--no-show-signature",
+            "--format=%H%n%P%n%s",
+            &format!("{id}^{{commit}}"),
+            "--",
+        ]);
+        let said = said.map_err(|_| gone())?;
+        let mut lines = said.lines();
+        let mut next = || lines.next().unwrap_or_default();
+        let (commit, parents, subject) = (next(), next(), next());
+        // A branch can be called like one.
+        if !commit.starts_with(id) {
+            return Err(gone());
+        }
+        let to = commit_tree(&own, commit)?;
+        let parent = parents
+            .split(' ')
+            .next()
+            .filter(|parent| !parent.is_empty());
+        let from = parent.map(|parent| commit_tree(&own, parent)).transpose()?;
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let private = self.private(&own, &self.checkout)?;
+        let from = match from {
+            Some(from) => from,
+            None => private.text(&["hash-object", "-t", "tree", "-w", "--stdin"], b"")?,
+        };
+        let files = compare::files(|args, stdin| private.run(args, stdin), &from, &to);
+        Ok(Difference {
+            files: files.map_err(refused)?,
+            from: From::Parent {
+                commit: commit.to_owned(),
+                subject: subject.to_owned(),
             },
             root: Some(self.checkout.root.clone()),
         })

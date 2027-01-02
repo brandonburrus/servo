@@ -9,6 +9,7 @@ pub mod agent;
 pub(crate) mod compared;
 mod guard;
 pub mod include;
+pub mod named;
 pub mod take;
 pub mod turns;
 

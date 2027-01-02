@@ -48,6 +48,17 @@ impl Browse {
         }
     }
 
+    /// The one file whose path ends with each of `ends`, such as `ui/page.ts`. Nothing where
+    /// several do. What git ignores is not looked at.
+    pub fn ending(&self, ends: &[&str]) -> Vec<Option<String>> {
+        if ends.is_empty() {
+            return Vec::new();
+        }
+        let names = self.names(true, false);
+        let only = |end: &&str| names.own.only_file(end).map(str::to_owned);
+        ends.iter().map(only).collect()
+    }
+
     fn names(&self, by_name: bool, ignored: bool) -> Arc<Names> {
         let held = || self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let known = held().as_ref().and_then(|(at, names)| {
