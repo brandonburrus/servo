@@ -260,6 +260,14 @@ export function plain(schema: JsonSchema, root = schema, depth = 0): JsonSchema 
       node = parts.reduce<Node>((all, one) => both(all, plain(one!, root, depth + 1)), node);
     }
   }
+  if (depth === 0 && node["$ref"] !== undefined && !isNode(node["properties"])) {
+    // Providers want to see an object there.
+    const there = resolved({ $ref: node["$ref"] }, root);
+    if (there && there["$ref"] === undefined) {
+      delete node["$ref"];
+      node = { ...there, ...node };
+    }
+  }
   if (node["$ref"] !== undefined && isNode(node["properties"])) {
     const there = resolved({ $ref: node["$ref"] }, root);
     delete node["$ref"];

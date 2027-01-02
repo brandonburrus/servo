@@ -127,11 +127,15 @@ class _Running:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._pid = os.getpid()
         self._program: Program | None = None
         self._unused: weakref.finalize[[], _Running] | None = None
 
     async def program(self, options: Options) -> Program:
         """The `servo` that runs, or a new one."""
+        if self._pid != os.getpid():
+            # Another thread could have had it when this process was made.
+            self._lock, self._pid = threading.Lock(), os.getpid()
         with self._lock:
             program = self._program
             if program is None or program.is_over:
@@ -266,7 +270,7 @@ class _Described:
         program = await self._running.program(options)
         started = {"chat": True} if workspace is None else {"cwd": workspace}
         which: dict[str, Any] = {"new": started} if id is None else {"id": id}
-        opening = await program.call("sessions.open", {**which, "agent": agent})
+        opening = await program.open_session({**which, "agent": agent})
         opened = opening.get("opened")
         if not opened:
             raise _needs((opening.get("needs") or {}).get("kind"))

@@ -9,9 +9,10 @@ import threading
 import unittest
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from dataclasses import make_dataclass as create_dataclass
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 from typing_extensions import NotRequired
 
 from servo_agent_sdk import (
@@ -70,6 +71,22 @@ class Two(BaseModel):
     kind: Literal["two"]
     note: str = "none"
     more: None
+
+
+class Node(BaseModel):
+    name: str
+    below: list[Node] = []
+
+
+@dataclass
+class Cat:
+    name: str
+
+
+@dataclass
+class Dog:
+    name: str
+    breed: str
 
 
 class Trip(TypedDict):
@@ -139,6 +156,38 @@ class TypesTest(unittest.TestCase):
         self.assertLessEqual({"One", "One2", "Two"}, set(schema["$defs"]))
         self.assertIn("#/$defs/One2", str(schema["properties"]["other"]))
 
+    def test_one_of_several_types_is_the_one_that_was_written(self) -> None:
+        dog = {"name": "Rex", "breed": "lab"}
+        self.assertEqual(answer(Cat | Dog, dog), Dog("Rex", "lab"))
+        self.assertIs(type(shape_of(float | int, "x").read(3)), int)
+
+    def test_definitions_that_only_look_the_same_stay_apart(self) -> None:
+        def item(kind: Any) -> Any:
+            inner = create_model("Kind", at=(kind, ...))
+            return create_model("Holder", item=(create_model("Item", kind=(inner, ...)), ...))
+
+        both = create_dataclass("Both", [("one", item(int)), ("two", item(str))])
+        schema = shape_of(both, "x").schema
+        for name, kind in (("one", "integer"), ("two", "string")):
+            at = schema["properties"][name]["properties"]["item"]
+            for field_name in ("kind", "at"):
+                at = schema["$defs"][at["$ref"][8:]]["properties"][field_name]
+            self.assertEqual(at["type"], kind)
+
+    def test_an_answer_that_has_itself_in_it_is_an_object_at_its_root(self) -> None:
+        schema = strict(plain(shape_of(Node, "x").schema))
+        self.assertEqual((schema["type"], "$ref" in schema), ("object", False))
+        made = answer(Node, {"name": "a", "below": [{"name": "b", "below": None}]})
+        self.assertEqual(made, Node(name="a", below=[Node(name="b")]))
+
+    def test_what_has_no_schema_is_an_error_of_the_agent(self) -> None:
+        class Broken(BaseModel):
+            at: Nowhere  # type: ignore[name-defined] # noqa: F821
+
+        for kind in (dict[int, str], Broken):
+            with self.assertRaises(InvalidAgentError):
+                shape_of(kind, "x")
+
     def test_what_does_not_fit_says_where(self) -> None:
         for value, path in [
             ({"kind": "boat", "parts": [], "weight": 1}, "kind"),
@@ -198,6 +247,49 @@ class ToolTest(unittest.TestCase):
         wrong = called(find_bike, {**given, "count": 9})
         self.assertTrue(wrong["is_error"])
         self.assertIn("count: ", wrong["text"])
+
+    def test_a_parameter_has_any_name_and_can_be_left_out(self) -> None:
+        @tool
+        def book(
+            stop: str,
+            function: int,
+            size: Literal["s", "m"] | None = None,
+            count: Annotated[int | None, Field(ge=1), "How many."] = None,
+        ) -> str:
+            """Book."""
+            return f"{stop} {function} {size} {count}"
+
+        takes = tool_of(book).told["input"]["properties"]
+        # Servo makes a flag of what is one type.
+        self.assertEqual(takes["size"], {"enum": ["s", "m"], "type": "string"})
+        self.assertEqual(takes["count"]["type"], "integer")
+        self.assertEqual(takes["count"]["description"], "How many.")
+        done = called(book, {"stop": "x", "function": 1, "size": "m"})
+        self.assertEqual(done, {"text": "x 1 m None"})
+
+    def test_a_method_can_name_its_class(self) -> None:
+        @tool
+        class Shelf:
+            """A shelf."""
+
+            def other(self) -> Shelf:
+                return self
+
+            @subtool
+            def show(self) -> str:
+                """Show it."""
+                return "shown"
+
+        self.assertEqual(called(Shelf, {}, "show"), {"text": "shown"})
+
+    def test_what_is_not_json_does_not_reach_the_model(self) -> None:
+        @tool
+        def odd() -> Any:
+            """Odd."""
+            return float("nan")
+
+        with self.assertLogs("servo_agent_sdk", logging.ERROR):
+            self.assertEqual(called(odd, {}), {"text": "the tool failed", "is_error": True})
 
     def test_the_methods_of_an_object_are_its_subcommands(self) -> None:
         @tool(asks=True)

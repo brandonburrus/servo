@@ -209,6 +209,12 @@ def plain(schema: Mapping[str, Any], root: Mapping[str, Any] | None = None, dept
             del node["allOf"]
             for one in made:
                 node = _both(node, one)
+    if depth == 0 and "$ref" in node and "properties" not in node:
+        # Providers want to see an object there.
+        there = _resolved({"$ref": node["$ref"]}, root)
+        if there is not None and "$ref" not in there:
+            del node["$ref"]
+            node = {**there, **node}
     if "$ref" in node and "properties" in node:
         there = _resolved({"$ref": node.pop("$ref")}, root)
         if there is not None:

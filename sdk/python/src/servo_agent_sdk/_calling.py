@@ -8,7 +8,9 @@ import functools
 import inspect
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 # How long a function that was told to stop may still take.
 TO_STOP_SECONDS = 2.0
@@ -39,10 +41,12 @@ def is_async(function: Callable[..., Any]) -> bool:
     return inspect.iscoroutinefunction(type(function).__call__)
 
 
-async def call(function: Callable[..., Any], *given: Any, stop: Stop, **named: Any) -> Any:
+async def call(function: Callable[..., Any], stop: Stop, *given: Any) -> Any:
     """Call `function`, in a thread of its own unless it is `async`. It raises `Stopped` once `stop`
     says so and the function had a moment to end."""
-    function = functools.partial(function, *given, **named)
+    if stop.asked.done():
+        raise Stopped
+    function = functools.partial(function, *given)
     isolated = is_async(function)
 
     async def work() -> Any:
@@ -68,6 +72,14 @@ async def call(function: Callable[..., Any], *given: Any, stop: Stop, **named: A
         elif not task.cancelled():
             # So that nobody is told that its error was not looked at.
             task.exception()
+
+
+async def result_of(work: asyncio.Future[T]) -> T:
+    """Wait for `work`, which goes on when this is canceled. Since Python 3.14 `asyncio.shield` logs
+    an error that comes after that."""
+    work.add_done_callback(lambda one: one.cancelled() or one.exception())
+    await asyncio.wait({work})
+    return work.result()
 
 
 def _in_thread(function: Callable[[], Any]) -> asyncio.Future[Any]:

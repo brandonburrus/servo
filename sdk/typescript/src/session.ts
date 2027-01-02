@@ -38,6 +38,8 @@ import { runTool, type Tool } from "./tool.ts";
 const TO_REST_MS = 10_000;
 /** How long until it is tried again. */
 const NEXT_TRY_MS = 50;
+/** How long the hook `runEnd` may take, which is as long as Servo waits for the others. */
+const TO_HOOK_MS = 60_000;
 
 /** Something that happens during a run. */
 export type RunEvent =
@@ -302,6 +304,9 @@ export class Live {
   #spent = new Spent();
   /** Why nothing more can be said. */
   #gone: string | undefined;
+  /** Settles then. */
+  readonly #ended: Promise<void>;
+  #isGone!: () => void;
   #closing: Promise<void> | undefined;
 
   private constructor(program: Program, handle: string, id: string, opened: With) {
@@ -309,6 +314,7 @@ export class Live {
     this.#handle = handle;
     this.id = id;
     this.#with = opened;
+    this.#ended = new Promise((resolve) => (this.#isGone = resolve));
   }
 
   /** Go on with the session that `program` has open as `handle`. */
@@ -459,6 +465,7 @@ export class Live {
     if (this.#gone !== undefined) return;
     const run = this.#current?.run;
     this.#gone = why ?? run?.problem ?? "it has ended";
+    this.#isGone();
     if (!run?.isSettling) run?.ends(new SessionGoneError(this.#gone));
     this.#asksNothing();
     for (const stop of this.#running.values()) stop.abort();
@@ -509,10 +516,17 @@ export class Live {
     this.#spent = now;
     const error = how instanceof Error ? how : undefined;
     const { hooks, context } = this.#with;
+    // One that ended before this does not keep the hook from its work.
+    const over = this.#gone === undefined ? [this.#ended] : [];
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, TO_HOOK_MS)));
     try {
-      await hooks.runEnd?.({ output: error ? undefined : text, error, usage, context });
+      const ending = hooks.runEnd?.({ output: error ? undefined : text, error, usage, context });
+      await Promise.race([ending, late, ...over]);
     } catch (failure) {
       console.error("the hook runEnd failed:", failure);
+    } finally {
+      clearTimeout(timer);
     }
     run.ends(error ?? { text, result: how as AnswerResult | undefined, usage });
   }

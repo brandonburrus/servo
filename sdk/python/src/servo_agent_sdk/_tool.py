@@ -6,6 +6,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import functools
 import inspect
 import json
 import logging
@@ -18,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Generic, TypeVar
 
 from ._calling import Stop, Stopped, call
-from ._errors import InvalidAgentError, Misfit, ToolError, message_of, told
+from ._errors import InvalidAgentError, Misfit, ToolError, told
 from ._shape import DoesNotFit, Read, Shapes, Unknown, object_of
 
 log = logging.getLogger("servo_agent_sdk")
@@ -142,13 +143,17 @@ def _types_around(made: Any, around: Mapping[str, Any]) -> dict[str, Any]:
     """Of `around`, what the annotations of `made` name. Only that, so that nothing else is kept."""
     if around is getattr(made, "__globals__", None):
         return {}
-    functions = list(vars(made).values()) if isinstance(made, type) else [made]
-    words = " ".join(
-        one
-        for function in functions
-        for one in (getattr(function, "__annotations__", None) or {}).values()
-        if isinstance(one, str)
-    )
+    functions = [made]
+    if isinstance(made, type):
+        functions = [one for one in vars(made).values() if hasattr(one, _SUBTOOL)]
+    words = ""
+    for function in functions:
+        try:
+            hints = function.__annotations__.values()
+        except (AttributeError, NameError):
+            # Python looks at them only now from 3.14 on, and finds what is around by itself.
+            continue
+        words += " ".join(one for one in hints if isinstance(one, str))
     return {name: one for name, one in around.items() if name in words}
 
 
@@ -281,6 +286,9 @@ class _Function:
                 raise InvalidAgentError(f"{where}: {error}") from None
             if one.default is one.empty:
                 required.append(one.name)
+            elif one.default is None:
+                # It is left out instead.
+                schema = _without_null(schema)
             elif type(one.default) in (str, int, float, bool):
                 schema = {**schema, "default": one.default}
             properties[one.name] = schema
@@ -302,23 +310,28 @@ class _Function:
             raise ToolError(f"the arguments do not fit: {told(errors)}")
         if self._call is not None:
             given[self._call] = Call(context, stop.event)
-        returned = await call(self._function, stop=stop, **given)
+        # The model names them, so none may meet a parameter of `call`.
+        returned = await call(functools.partial(self._function, **given), stop)
         if returned is None:
             return ""
         if type(returned) is str:
             return returned
-        try:
-            return json.dumps(
-                returned,
-                default=_in_json,
-                ensure_ascii=False,
-                allow_nan=False,
-                separators=(",", ":"),
-            )
-        except (TypeError, ValueError) as error:
-            raise ToolError(
-                f"the result of {self._name} could not be written as JSON: {message_of(error)}"
-            ) from error
+        return json.dumps(
+            returned,
+            default=_in_json,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+
+
+def _without_null(schema: dict[str, Any]) -> dict[str, Any]:
+    """`schema` for what is not null. Servo makes a flag only of what is a single type."""
+    choices = [one for one in schema.get("anyOf", ()) if one != {"type": "null"}]
+    if len(choices) != 1:
+        return schema
+    rest = {key: one for key, one in schema.items() if key != "anyOf"}
+    return {**_without_null(choices[0]), **rest}
 
 
 def _in_json(one: Any) -> Any:

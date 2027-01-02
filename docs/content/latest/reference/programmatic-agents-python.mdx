@@ -104,6 +104,8 @@ logger `servo_agent_sdk`, and the model reads only that the tool failed.
   the rest of your program. Two calls can run at once.
 - For several commands on one subject, put `@tool` on a class and `@subtool` on its methods, and add an
   object of it: `tools=[Orders(database)]`. The model then writes `orders cancel --id A-1001`.
+- The model also reads what is wrong with its arguments. That includes the message of a `ValueError`
+  that your dataclass or model raises about them.
 
 ## Take the user from the session
 

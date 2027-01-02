@@ -15,10 +15,12 @@ import queue
 import signal
 import subprocess
 import threading
+import weakref
 from collections.abc import Mapping
 from concurrent.futures import Future
 from typing import Any, Protocol
 
+from ._calling import result_of
 from ._errors import (
     NoServoError,
     RefusedError,
@@ -94,6 +96,19 @@ class Listener(Protocol):
         """Nothing more comes."""
 
 
+# Those of this process.
+_programs: weakref.WeakSet[Program] = weakref.WeakSet()
+
+
+def _after_fork() -> None:
+    """A copy of this process has none of the threads, and `servo` is not its own."""
+    for program in list(_programs):
+        program._is_of_another_process()
+
+
+os.register_at_fork(after_in_child=_after_fork)
+
+
 class Program:
     """A connection to `servo rpc`."""
 
@@ -146,12 +161,28 @@ class Program:
         ):
             thread.name = "servo-agent-rpc"
             thread.start()
+        _programs.add(self)
         client = {"name": "servo-agent-sdk", "version": VERSION}
         self._greeting = self._ask("hello", {"protocol": _PROTOCOL, "client": client})
 
+    def _is_of_another_process(self) -> None:
+        self._over = "it runs in the process that this one was forked from"
+        self.home = Home(self.home.path, False)
+        # Nobody reads the old one, and somebody could have been at it.
+        self._to_say = queue.SimpleQueue()
+        self._waiting.clear()
+        self._sessions.clear()
+        # While these are open here, `servo` would not see that the other process ended.
+        for pipe in (self._process.stdin, self._process.stdout, self._process.stderr):
+            if pipe is not None:
+                try:
+                    os.close(pipe.fileno())
+                except (OSError, ValueError):
+                    pass  # It is closed.
+
     async def greeted(self) -> None:
         """Wait until it has said hello, and hold it to this package's version."""
-        answer = asyncio.shield(asyncio.wrap_future(self._greeting))
+        answer = result_of(asyncio.wrap_future(self._greeting))
         try:
             hello = await asyncio.wait_for(answer, _TO_START_SECONDS)
         except asyncio.TimeoutError:
@@ -174,6 +205,29 @@ class Program:
 
     async def call(self, method: str, params: Mapping[str, Any]) -> Any:
         return await asyncio.wrap_future(self._ask(method, params))
+
+    async def open_session(self, params: Mapping[str, Any]) -> Any:
+        """Call `sessions.open`. A session that is open once nobody waits for it is closed again."""
+        answer = self._ask("sessions.open", params)
+
+        def closes(answer: Future[Any]) -> None:
+            if answer.exception() is None and (opened := answer.result().get("opened")):
+                closing = {
+                    "handle": opened["handle"],
+                    "end": True,
+                    "delete": self.home.is_temporary,
+                }
+                self.tell("sessions.close", closing)
+
+        try:
+            return await result_of(asyncio.wrap_future(answer))
+        except asyncio.CancelledError:
+            answer.add_done_callback(closes)
+            raise
+
+    def closing(self, handle: str) -> dict[str, Any]:
+        """How a session is closed. One that nobody could go on with is deleted."""
+        return {"handle": handle, "end": True, "delete": self.home.is_temporary}
 
     async def call_in(
         self, handle: str, method: str, params: Mapping[str, Any] | None = None

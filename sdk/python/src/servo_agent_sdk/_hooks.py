@@ -135,7 +135,7 @@ async def answer_hook(
     else:
         raise TypeError("there is no such hook")
     hook = getattr(hooks, point)
-    said = None if hook is None else await call(hook, shown, stop=stop)
+    said = None if hook is None else await call(hook, stop, shown)
     if said is None:
         return {"answer": "continue"}
     if isinstance(said, Refuse) and point != "tool_after":

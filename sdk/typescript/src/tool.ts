@@ -6,7 +6,6 @@ import {
   check,
   type JsonSchema,
   jsonSchemaOf,
-  messageOf,
   type OutputOf,
   type StandardSchema,
 } from "./schema.ts";
@@ -113,13 +112,13 @@ export function tool(made: Named & Group): Tool;
 export function tool(made: Named & (Group | (Runs & { input?: AnySchema }))): Tool {
   const { name, about, asks } = made;
   if (!("subtools" in made)) {
-    return new Tool(told(name, made), new Map([[undefined, runOf(name, made)]]));
+    return new Tool(told(name, made), new Map([[undefined, runOf(made)]]));
   }
   const below = Object.entries(made.subtools);
   const subtools = below.map(([own, { made: one }]) =>
     told(own, { ...one, asks: Boolean(asks || one.asks) }, `${name} ${own}`),
   );
-  const runs = below.map(([own, { made: one }]) => [own, runOf(`${name} ${own}`, one)] as const);
+  const runs = below.map(([own, { made: one }]) => [own, runOf(one)] as const);
   return new Tool({ name, about, asks, input: {}, subtools }, new Map(runs));
 }
 
@@ -138,7 +137,7 @@ function told(name: string, made: Runs & { input?: AnySchema }, whole = name): T
   return { name, about: made.about, asks: made.asks, input };
 }
 
-function runOf(name: string, made: Runs & { input?: AnySchema }): Run {
+function runOf(made: Runs & { input?: AnySchema }): Run {
   return async (given, call) => {
     const args = await check(made.input, given);
     if ("errors" in args) {
@@ -148,11 +147,7 @@ function runOf(name: string, made: Runs & { input?: AnySchema }): Run {
     const returned = await made.run(args.value, call);
     if (returned === undefined || returned === null) return "";
     if (typeof returned === "string") return returned;
-    try {
-      return JSON.stringify(returned) ?? "";
-    } catch (error) {
-      throw new ToolError(`the result of ${name} could not be written as JSON: ${messageOf(error)}`);
-    }
+    return JSON.stringify(returned) ?? "";
   };
 }
 

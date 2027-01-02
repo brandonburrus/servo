@@ -91,7 +91,7 @@ This is what differs from the two above.
 - **It is `asyncio`, with `run_sync` for a script.** Threads hold the connection, so one `servo` serves several event loops, and a session belongs to the one it was opened in.
 - **A function that is not `async` runs in a thread of its own**, also a hook and a handler. An interrupt cancels an `async` one, and sets `stopped` for the other, which has two seconds.
 - **Canceling a `run` interrupts it**, as `asyncio.timeout` does.
-- **Only the message of a `ToolError` reaches the model**, and any other error goes to the logger `servo_agent_sdk`. An interrupted run is a `RunInterruptedError`, because Python has an `InterruptedError` of its own.
+- **Only the message of a `ToolError` reaches the model**, and any other error goes to the logger `servo_agent_sdk`. What a dataclass or a model says is wrong with the arguments reaches it too. An interrupted run is a `RunInterruptedError`, because Python has an `InterruptedError` of its own.
 - **It has no dependency**, and needs Python 3.10.
 
 ## The developer's own tools
@@ -204,7 +204,7 @@ let agent = agent.agent(researcher);
 | `model_before` | Before a request | End the run |
 | `run_end` | When the run is over, before its result is given | Nothing |
 
-- **A hook that fails lets nothing through**: one that panics, that takes over a minute, or whose program is gone. The line is denied, the output left out, and the run ended.
+- **A hook that fails lets nothing through**: one that panics, that takes over a minute, or whose program is gone. The line is denied, the output left out, and the run ended. The one at the end of a run can stop nothing, and after a minute nobody waits for it.
 - **`tool_before` is no boundary.** One effect can be written as many lines. What an agent may not do is kept from it by its tools and its shell.
 
 ## What is kept apart from the owner's Servo

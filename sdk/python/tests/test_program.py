@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -16,11 +18,14 @@ from typing import Any
 
 from servo_agent_sdk import (
     Agent,
+    Hooks,
     NoServoError,
+    RunEnd,
     RunInterruptedError,
     SessionGoneError,
     WrongServoError,
     __version__,
+    tool,
 )
 from servo_agent_sdk._program import Program
 from servo_agent_sdk._servo import make_home
@@ -39,7 +44,7 @@ def event(**event):
 pieces = []
 for line in sys.stdin.buffer:
     said = json.loads(line)
-    method, id, params = said["method"], said.get("id"), said.get("params")
+    method, id, params = said.get("method"), said.get("id"), said.get("params")
 {body}
 """
 
@@ -65,12 +70,18 @@ ECHO = f"""{HELLO}
 # Has a session that answers each message with what it says, once it is told to.
 SESSION = f"""{HELLO}
     def ended(reason): event(type="run.ended", reason=reason)
+    if method in ("sessions.open", "sessions.close"):
+        with open(sys.argv[0] + ".sessions", "a") as file: print(method, file=file)
     if method == "sessions.open": say(id=id, result=dict(opened=dict(handle="h", id="s")))
     elif method == "session.interrupt": say(id=id, result={{}}); ended("interrupted")
     elif method == "session.send":
         text = params["params"]["text"]
         say(id=id, result={{}})
-        if text == "ask":
+        if text == "both":
+            about = dict(handle="h", params=dict(call=1, command="go", arguments={{}}))
+            say(id="c", method="session.command.run", params=about)
+            say(method="session.command.cancel", params=dict(handle="h", params=dict(call=1)))
+        elif text == "ask":
             event(type="question.requested", question_id="q", question="?", choices=["a"])
         elif text != "wait":
             event(type="model.response", blocks=[dict(type="text", text=text)])
@@ -79,6 +90,9 @@ SESSION = f"""{HELLO}
         if params["params"]["reply"] != "unavailable":
             say(id=id, error=dict(code=1, message="not one of them"))
         else: say(id=id, result={{}}); ended("completed")
+    elif method is None:
+        event(type="model.response", blocks=[dict(type="text", text=str(said))])
+        ended("completed")
     elif method == "session.spending": spending()
     elif method != "hello": say(id=id, result={{}})
 """
@@ -209,8 +223,71 @@ class ProgramTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "event loop"):
                 await asyncio.to_thread(asyncio.run, session.run("x"))
 
+    async def test_what_is_canceled_at_once_does_not_run(self) -> None:
+        ran = []
+
+        @tool
+        def go() -> None:
+            """Go."""
+            ran.append(1)
+
+        async with talking("both", tools=[go]) as one:
+            self.assertIn("it was stopped", (await one.run("both")).output)
+        self.assertEqual(ran, [])
+
+    async def test_a_session_that_nobody_waits_for_any_more_is_closed(self) -> None:
+        opens = 'if method in ("sessions.open"'
+        servo = played("late", SESSION.replace(opens, f"time.sleep(0.05)\n    {opens}"))
+        async with agent(servo) as one:
+            first = await one.session()
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(one.session(), 0.01)
+            # Whatever is asked after that is answered after it.
+            await first.run("x")
+            said = Path(servo + ".sessions").read_text().split()
+            self.assertEqual(said, ["sessions.open", "sessions.open", "sessions.close"])
+
+    async def test_closing_ends_the_hook_that_a_run_ends_with(self) -> None:
+        def stuck(at: RunEnd[Any]) -> None:
+            begun.set()
+            time.sleep(30)
+
+        begun = threading.Event()
+        async with talking("stuck", hooks=Hooks(run_end=stuck)) as one:
+            async with one.session() as session:
+                run = session.stream("x")
+                await asyncio.to_thread(begun.wait)
+            with self.assertLogs("servo_agent_sdk"):
+                self.assertEqual((await asyncio.wait_for(run.result(), 5)).output, "x")
+
+    async def test_its_functions_see_what_was_set_around_the_session(self) -> None:
+        around: contextvars.ContextVar[str] = contextvars.ContextVar("around")
+        seen = []
+        around.set("here")
+        hooks = Hooks(run_end=lambda _: seen.append(around.get("nowhere")))
+        async with talking("around", hooks=hooks) as one:
+            await one.run("x")
+        self.assertEqual(seen, ["here"])
+
 
 class SyncTest(unittest.TestCase):
+    def test_a_forked_process_starts_a_servo_of_its_own(self) -> None:
+        servo = played("forked", SESSION.replace("spending()", "say(id=id, result={})"))
+        code = f"""
+import asyncio, os
+from servo_agent_sdk import Agent
+agent = Agent("x", model="a/b", api_key="k", servo={servo!r})
+agent.run_sync("a")
+home = agent._running._program.home.path
+pid = os.fork()
+if pid == 0:
+    print(agent.run_sync("below").output, flush=True)
+    asyncio.run(agent.close())
+    os._exit(0)
+os.waitpid(pid, 0)
+print(os.path.isdir(home), agent.run_sync("above").output)"""
+        self.assertEqual(self.run_code(code), "below\nTrue above\n")
+
     def test_one_servo_serves_one_event_loop_after_the_other(self) -> None:
         one = talking("sync")
         self.assertEqual(one.run_sync("a").output, "a")

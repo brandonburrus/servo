@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import itertools
 import json
 import sys
 import types
@@ -77,8 +78,7 @@ class Shapes:
         of, inside = typing.get_origin(hint), typing.get_args(hint)
         if hasattr(hint, "__metadata__"):
             schema, read = self.of(inside[0])
-            said = [one for one in hint.__metadata__ if isinstance(one, str)]
-            return ({**schema, "description": said[0]} if said else schema), read
+            return _described(schema, hint), read
         if of is Literal:
             return _choice([(one, one) for one in inside])
         if of is Union or (sys.version_info >= (3, 10) and of is types.UnionType):
@@ -86,6 +86,8 @@ class Shapes:
         if hint is list or of is list:
             return self._list(inside[0] if inside else Any)
         if hint is dict or of is dict:
+            if inside and inside[0] not in (str, Any):
+                raise Unknown(f"the keys of an object are text in JSON, and not {inside[0]!r}")
             return self._dict(inside[1] if inside else Any)
         if isinstance(hint, type):
             if issubclass(hint, enum.Enum):
@@ -102,7 +104,10 @@ class Shapes:
 
         def read(value: Any) -> Any:
             errors: list[Misfit] = []
-            for _, one in made:
+            # `3` is an `int` before it is a `float`.
+            reads = [read for _, read in made]
+            exact = [reads[at] for at, hint in enumerate(inside) if hint is type(value)]
+            for one in exact + reads:
                 try:
                     return one(value)
                 except DoesNotFit as error:
@@ -164,6 +169,10 @@ class Shapes:
         def read(value: Any) -> Any:
             if not isinstance(value, dict):
                 raise DoesNotFit(Misfit("", "it is no object"))
+            # Which of several it is can be seen by that.
+            other = [name for name in value if name not in required]
+            if other:
+                raise DoesNotFit(*(Misfit(name, "there is no such field") for name in other))
             missing = [name for name, needs in required.items() if needs and name not in value]
             if missing:
                 raise DoesNotFit(*(Misfit(name, "it is missing") for name in missing))
@@ -180,16 +189,16 @@ class Shapes:
                 raise DoesNotFit(Misfit("", message_of(error))) from error
 
         needed = [name for name, needs in required.items() if needs]
-        return object_of(properties, needed), read
+        return {**object_of(properties, needed), "additionalProperties": False}, read
 
     def _of_pydantic(self, hint: Any) -> tuple[dict[str, Any], Read]:
         from pydantic import TypeAdapter, ValidationError
-        from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
+        from pydantic.errors import PydanticUndefinedAnnotation, PydanticUserError
 
         try:
             adapter = TypeAdapter(hint)
             schema = adapter.json_schema()
-        except (PydanticInvalidForJsonSchema, PydanticSchemaGenerationError) as error:
+        except (PydanticUndefinedAnnotation, PydanticUserError) as error:
             raise Unknown(message_of(error).splitlines()[0]) from None
 
         def read(value: Any) -> Any:
@@ -204,18 +213,12 @@ class Shapes:
                     )
                 ) from None
 
-        return self._adopted(schema), read
+        return _described(self._adopted(schema), hint), read
 
     def _adopted(self, schema: dict[str, Any]) -> dict[str, Any]:
         """`schema` with its definitions among those of the whole, where two can have one name."""
         defs = schema.pop("$defs", {})
         names: dict[str, str] = {}
-        for name in defs:
-            at, other = 1, name
-            while other in self._defs and self._defs[other] != defs[name]:
-                at += 1
-                other = f"{name}{at}"
-            names[f"#/$defs/{name}"] = f"#/$defs/{other}"
 
         def renamed(node: Any) -> Any:
             if isinstance(node, list):
@@ -229,10 +232,23 @@ class Shapes:
                 for key, value in node.items()
             }
 
-        for name, one in defs.items():
-            self._defs[names[f"#/$defs/{name}"].rpartition("/")[2]] = renamed(one)
-        made: dict[str, Any] = renamed(schema)
-        return made
+        # Either all of them have their names or none, since they refer to each other.
+        for at in itertools.count(1):
+            names = {f"#/$defs/{name}": f"#/$defs/{name}{at if at > 1 else ''}" for name in defs}
+            made = {names[f"#/$defs/{name}"][8:]: renamed(one) for name, one in defs.items()}
+            if len(made) == len(defs) and all(
+                self._defs.get(name, one) == one for name, one in made.items()
+            ):
+                break
+        self._defs.update(made)
+        whole: dict[str, Any] = renamed(schema)
+        return whole
+
+
+def _described(schema: dict[str, Any], hint: Any) -> dict[str, Any]:
+    """`schema` with what an `Annotated` type says in words."""
+    said = next((one for one in getattr(hint, "__metadata__", ()) if isinstance(one, str)), None)
+    return schema if said is None else {**schema, "description": said}
 
 
 def object_of(properties: Mapping[str, Any], required: list[str]) -> dict[str, Any]:

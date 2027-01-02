@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 import typing
 import weakref
@@ -15,7 +16,7 @@ from typing import (
     TypeVar,
 )
 
-from ._calling import Stop, Stopped, call
+from ._calling import Stop, Stopped, call, result_of
 from ._errors import (
     AgentError,
     LimitError,
@@ -50,6 +51,8 @@ T = TypeVar("T")
 _TO_REST_SECONDS = 10.0
 # How long until it is tried again.
 _NEXT_TRY_SECONDS = 0.05
+# How long the hook `run_end` may take, which is as long as Servo waits for the others.
+_TO_HOOK_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -121,7 +124,7 @@ class RunStream(Generic[T]):
         """Wait for the result, also without hearing what happens. It raises an `AgentError` that
         says why when there is no answer. Canceling this interrupts the run."""
         try:
-            return await asyncio.shield(self._task)
+            return await result_of(self._task)
         except asyncio.CancelledError:
             self._run.stops()
             raise
@@ -317,7 +320,7 @@ def stream_later(opens: Callable[[], Awaitable[Session]], text: str, output: Any
             _kept.add(closing)
             closing.add_done_callback(_kept.discard)
             if opening.done():
-                await asyncio.shield(closing)
+                await result_of(closing)
 
     return RunStream(run, work())
 
@@ -332,6 +335,8 @@ class _Live:
     def __init__(self, program: Program, handle: str, id: str, opened: With) -> None:
         self.id = id
         self._loop = asyncio.get_running_loop()
+        # What was set where the session was opened holds in its functions too.
+        self._context = contextvars.copy_context()
         self._program = program
         self._handle = handle
         self._with = opened
@@ -346,6 +351,8 @@ class _Live:
         self._interrupts: set[asyncio.Future[Any]] = set()
         # What stops each tool and hook that runs, by the number of its call.
         self._running: dict[int, Stop] = {}
+        # What stops the hook `run_end`.
+        self._ending: Stop | None = None
         # What stops the handler of each question that is up, by the id of the question.
         self._asking: dict[str, Stop] = {}
         # What the session had used when the last run ended.
@@ -483,24 +490,20 @@ class _Live:
     async def close(self) -> None:
         if self._closing is None:
             self._closing = asyncio.ensure_future(self._close())
-        await asyncio.shield(self._closing)
+        await result_of(self._closing)
 
     async def _close(self) -> None:
         is_open = self._gone is None
         self._ended("it was closed")
         self._program.forget(self._handle)
         if is_open and not self._program.is_over:
-            await self._program.call("sessions.close", self._how_it_closes())
-
-    def _how_it_closes(self) -> dict[str, Any]:
-        # One that nobody could go on with is deleted.
-        return {"handle": self._handle, "end": True, "delete": self._program.home.is_temporary}
+            await self._program.call("sessions.close", self._program.closing(self._handle))
 
     def let_go(self) -> None:
         """End it without waiting for that, from any thread."""
         self._program.forget(self._handle)
         if self._gone is None:
-            self._program.tell("sessions.close", self._how_it_closes())
+            self._program.tell("sessions.close", self._program.closing(self._handle))
 
     # These two are called on the thread that reads.
 
@@ -512,7 +515,7 @@ class _Live:
 
     def _in_loop(self, function: Callable[..., None], *given: Any) -> None:
         try:
-            self._loop.call_soon_threadsafe(function, *given)
+            self._loop.call_soon_threadsafe(function, *given, context=self._context)
         except RuntimeError:
             # The loop is closed, and with it nobody is there any more.
             self.let_go()
@@ -522,9 +525,9 @@ class _Live:
             if params["type"] == "event":
                 self._event(params["event"])
         elif method == "command.run":
-            self._goes_on(self._tool(id, params))
+            self._goes_on(self._tool(id, params, self._runs_as(params["call"])))
         elif method == "hook.run":
-            self._goes_on(self._hook(id, params))
+            self._goes_on(self._hook(id, params, self._runs_as(params["call"])))
         elif method == "command.cancel":
             stop = self._running.get(params["call"])
             if stop is not None:
@@ -540,19 +543,23 @@ class _Live:
         if run is not None and not run.is_settling:
             run.ends(SessionGoneError(self._gone))
         self._asks_nothing()
-        for stop in list(self._running.values()):
-            stop()
+        for stop in (*self._running.values(), self._ending):
+            if stop is not None:
+                stop()
 
-    async def _tool(self, id: Any, asked: Mapping[str, Any]) -> None:
-        stop = self._running[asked["call"]] = Stop()
+    def _runs_as(self, number: int) -> Stop:
+        """What stops the call `number`. It is there at once, since what stops it can be next."""
+        stop = self._running[number] = Stop()
+        return stop
+
+    async def _tool(self, id: Any, asked: Mapping[str, Any], stop: Stop) -> None:
         try:
             done = await run_tool(self._with.tools, asked, self._with.context, stop)
             self._program.answer(id, done)
         finally:
             self._running.pop(asked["call"], None)
 
-    async def _hook(self, id: Any, asked: Mapping[str, Any]) -> None:
-        stop = self._running[asked["call"]] = Stop()
+    async def _hook(self, id: Any, asked: Mapping[str, Any], stop: Stop) -> None:
         try:
             answer = await answer_hook(self._with.hooks, asked, self._with.context, stop)
             self._program.answer(id, answer)
@@ -582,10 +589,17 @@ class _Live:
         hook = self._with.hooks.run_end
         if hook is not None:
             output = None if error else text
+            stop = self._ending = Stop()
+            late = self._loop.call_later(_TO_HOOK_SECONDS, stop)
             try:
-                await call(hook, RunEnd(output, error, usage, self._with.context), stop=Stop())
+                await call(hook, stop, RunEnd(output, error, usage, self._with.context))
+            except Stopped:
+                log.error("the hook run_end was stopped")
             except Exception:
                 log.exception("the hook run_end failed")
+            finally:
+                late.cancel()
+                self._ending = None
         run.ends(error or _Finished(text, result, usage))
 
     def _asks_nothing(self) -> None:
@@ -602,9 +616,9 @@ class _Live:
     def _event(self, event: Mapping[str, Any]) -> None:
         kind = event["type"]
         if kind == "permission.requested":
-            self._goes_on(self._permission(event))
+            self._goes_on(self._permission(event, self._asks(event["permission_id"])))
         elif kind == "question.requested":
-            self._goes_on(self._question(event))
+            self._goes_on(self._question(event, self._asks(event["question_id"])))
         # Nobody here can say yes to these.
         elif kind == "approval.requested":
             self._replies({"approval_id": event["approval_id"], "decision": "deny"})
@@ -647,16 +661,16 @@ class _Live:
         stop = self._asking[id] = Stop()
         return stop
 
-    async def _permission(self, event: Mapping[str, Any]) -> None:
+    async def _permission(self, event: Mapping[str, Any], stop: Stop) -> None:
         id = event["permission_id"]
         causes = [one["cause"] for one in event.get("items") or ()]
         about = tuple(line for one in causes if one["type"] == "start" for line in one["about"])
-        stop, handler = self._asks(id), self._with.on_permission
+        handler = self._with.on_permission
         asked = Permission(event["line"], about, self._with.context, stop.event)
         decision: Any = False
         if handler is not None:
             try:
-                decision = await call(handler, asked, stop=stop)
+                decision = await call(handler, stop, asked)
             except Stopped:
                 return
             except Exception:
@@ -666,9 +680,9 @@ class _Live:
         answer = "once" if decision is True else {"deny": {"reason": reason}}
         self._replies({"permission_id": id, "answer": answer})
 
-    async def _question(self, event: Mapping[str, Any]) -> None:
+    async def _question(self, event: Mapping[str, Any], stop: Stop) -> None:
         id = event["question_id"]
-        stop, steps = self._asks(id), event.get("steps") or ()
+        steps = event.get("steps") or ()
         reply: WireReply
         try:
             if steps:
@@ -692,7 +706,7 @@ class _Live:
         choices, multiple = tuple(one.get("choices") or ()), bool(one.get("multiple"))
         asked = Question(one["question"], choices, multiple, self._with.context, stop.event)
         try:
-            return wire_reply(await call(handler, asked, stop=stop), choices, multiple)
+            return wire_reply(await call(handler, stop, asked), choices, multiple)
         except Stopped:
             raise
         except Exception:
