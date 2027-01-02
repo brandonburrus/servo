@@ -85,7 +85,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;

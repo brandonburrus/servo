@@ -1,14 +1,14 @@
-import { type ReactNode, type RefObject, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { type ReactNode, type RefObject, createContext, useContext, useEffect, useRef } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type PullLink, reviewOf, standingOf } from "../model/pull-links";
 import { type Pulls, isPending, lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
-import { Store, useStore } from "../model/store";
+import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import { Bar, Coming } from "./Coming";
 import { Ui } from "./icons";
+import { CardAt, tips } from "./LinkCard";
 import { OpenLink } from "./Rich";
 
 /** Links to pull requests in a conversation: a number in a sentence, a row where one has a line for itself, and a card under the pointer. */
@@ -118,94 +118,32 @@ function PullRow({ link }: { link: PullLink }) {
 }
 
 const Wait = ({ w }: { w: number }) => <span className="soon"><span aria-hidden className="sk"><Bar w={w} /></span></span>;
-const Changed = ({ of }: { of: { added: number; removed: number } }) => (
+export const Changed = ({ of }: { of: { added: number; removed: number } }) => (
   <><span className="lka">+{of.added.toLocaleString()}</span><span className="lkd">−{of.removed.toLocaleString()}</span></>
 );
 
 // The card
 
-const WAIT = 250;
-const STAYS = 160;
-/** When it is read, so that it is mostly there once the card opens. */
-const READS = 80;
-const GAP = 6;
-const EDGE = 8;
-
-class Tips extends Store {
-  over: { it: Element; link: PullLink; pulls: Pulls } | null = null;
-  private timers: ReturnType<typeof setTimeout>[] = [];
-  stays = () => {
-    this.timers.forEach(clearTimeout);
-    this.timers = [];
-  };
-  enter(it: Element, link: PullLink, pulls: Pulls) {
-    this.stays();
-    this.timers = [
-      setTimeout(() => pulls.readAhead(link.number), READS),
-      setTimeout(() => {
-        if (!it.isConnected) return;
-        this.over = { it, link, pulls };
-        this.changed();
-      }, WAIT),
-    ];
-  }
-  leave = () => {
-    this.stays();
-    this.timers = [setTimeout(this.hide, STAYS)];
-  };
-  hide = () => {
-    this.stays();
-    if (!this.over) return;
-    this.over = null;
-    this.changed();
-  };
-  /** The link is gone, as when another session is shown. */
-  leaves(link: PullLink) {
-    if (this.over?.link === link) this.hide();
-  }
-}
-const tips = new Tips();
-
 /** One that Servo can't see has nothing for a card. */
 const hoverOf = (link: PullLink, pulls: Pulls | null) => (pulls ? {
-  onMouseEnter: (event: React.MouseEvent) => tips.enter(event.currentTarget, link, pulls), onMouseLeave: tips.leave,
+  onMouseEnter: ({ currentTarget: it }: React.MouseEvent) =>
+    tips.enter({ it, of: link, draw: () => <Card key={link.url} it={it} link={link} pulls={pulls} /> }, () => pulls.readAhead(link.number)),
+  onMouseLeave: tips.leave,
 } : {});
-
-/** What a link leads to, under it, or over it where there is no room. The pointer may go onto it. */
-export function PullCard({ me }: { me: string | null }) {
-  const { over } = useStore(tips);
-  return over && createPortal(<Card key={`${over.link.url}`} {...over} me={me} />, document.querySelector(".sv")!);
-}
 
 const SAYS: Record<string, string> = { draft: "Draft, opened", merged: "Merged", closed: "Closed" };
 
-function Card({ it, link, pulls, me }: { it: Element; link: PullLink; pulls: Pulls; me: string | null }) {
+function Card({ it, link, pulls }: { it: Element; link: PullLink; pulls: Pulls }) {
   useStore(pulls);
-  const own = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState({ left: 0, top: 0 });
+  const { me } = useContext(PullsNear)!.at;
   const { pull, problem } = pulls.page(link.number);
   const { mark, icon, color } = looksOf(pulls, link.number);
-  useLayoutEffect(() => {
-    const card = own.current!;
-    const room = card.offsetParent!.getBoundingClientRect();
-    const box = it.getClientRects()[0];
-    if (!box) return tips.hide();
-    const isOver = box.bottom + GAP + card.offsetHeight > room.bottom - EDGE;
-    setAt({
-      left: Math.max(EDGE, Math.min(box.left - room.left - 4, room.width - card.offsetWidth - EDGE)),
-      top: (isOver ? box.top - GAP - card.offsetHeight : box.bottom + GAP) - room.top,
-    });
-  }, [it, !!pull, problem]);
-  useEffect(() => {
-    window.addEventListener("scroll", tips.hide, true);
-    return () => window.removeEventListener("scroll", tips.hide, true);
-  }, []);
   const { checks } = pull?.summary ?? {};
   const review = pull && reviewOf(pull, me);
   const when = pull && Date.parse((isPending(pull.summary.state) ? pull.created_at : pull.closed_at) ?? "");
   const since = when ? ago(when) : null;
   return (
-    <div ref={own} className="glass lkc" role="tooltip" aria-label="About this pull request" style={at} onMouseEnter={tips.stays} onMouseLeave={tips.leave}>
+    <CardAt it={it} label="About this pull request" height={`${!!pull} ${problem}`}>
       <b>{mark ? spelled(mark.title) : "Pull request"} <span className="lkn">#{link.number}</span></b>
       {pull ? (
         <>
@@ -225,6 +163,6 @@ function Card({ it, link, pulls, me }: { it: Element; link: PullLink; pulls: Pul
         <Coming label="Reading the pull request" className="lkw">{[120, 210, 150, 230].map((w) => <div key={w}><Bar w={w} /></div>)}</Coming>
       )}
       <small className="cut">{link.url.replace("https://", "")}</small>
-    </div>
+    </CardAt>
   );
 }

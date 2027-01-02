@@ -259,6 +259,33 @@ test("text is found in a conversation", () =>
     expect((await app.field()).text).toBe("on");
   }));
 
+test("a search opens long code for as long as it is in its folded lines, and shows a path as it was written", () =>
+  inApp({
+    files: { "src/deep/main.ts": "1\n" },
+    replies: [{ text: `It is in \`src/deep/main.ts:1\`.\n\n\`\`\`js\n${Array.from({ length: 60 }, (_, n) => `line${n + 1}();`).join("\n")}\n\`\`\`\n\nThat is all.` }],
+  }, async (app) => {
+    const isOpen = () => app.page.run(() => document.querySelector(".cbm")!.getAttribute("aria-expanded"));
+    await app.send("Begin");
+    await app.says("That is all.");
+    await app.box(".md button.fm", "Show src/deep/main.ts");
+    expect(await isOpen()).toBe("false");
+    app.shell.menu("find");
+    await app.box(".findb");
+    await app.page.type("line55");
+    await app.until("the line is in view", () => {
+      const it = [...document.querySelectorAll(".cb pre>div")].find((one) => one.textContent === "line55();")!.getBoundingClientRect();
+      return it.height > 0 && it.top > 50 && it.bottom < innerHeight - 100;
+    });
+    expect(await isOpen()).toBe("true");
+    app.shell.menu("find");
+    await app.frames(3);
+    await app.page.type("src/deep");
+    await app.until("the path is whole, and the code is folded again", () =>
+      document.querySelector(".md button.fm")!.textContent === "src/deep/main.ts:1" && document.querySelector(".cbm")!.getAttribute("aria-expanded") === "false");
+    await app.page.press("Escape");
+    await app.until("the name is short again", () => document.querySelector(".md button.fm")!.textContent === "main.ts:1");
+  }));
+
 test("a question of another session is answered in the sidebar, and the session stays closed", () =>
   inApp({ replies: [{ run: ["ask-user -c Left -c Right -- Which side?"] }, { text: "Good." }] }, async (app) => {
     const card = '.needs[role="group"]';

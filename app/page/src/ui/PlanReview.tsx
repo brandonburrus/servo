@@ -227,7 +227,7 @@ function Part({ it, pictures, toTasks }: { it: Servo.ReviewPart; pictures: Shown
     case "said": return <div className="plan-said"><b>{spelled(it.title)}</b><p>{spelled(it.text)}</p></div>;
     case "label": return <p className="plan-label">{spelled(it.text)}{it.note && <span>{spelled(it.note)}</span>}{it.warns && <span className="bad">{spelled(it.warns)}</span>}</p>;
     case "tasks": return <FirstTasks of={it.tasks} toTasks={toTasks} />;
-    case "code": return <Code code={it.text} name={it.language ?? null} />;
+    case "code": return <Code code={it.text} language={it.language ?? null} />;
     case "picture": return <Drawn it={it} pictures={pictures} />;
     case "rule": return <hr />;
     default: return null;
