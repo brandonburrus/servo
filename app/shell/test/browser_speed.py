@@ -83,7 +83,6 @@ def first_tab(app: App, address: str, is_first: bool) -> float | None:
     _, top, right, bottom = box(app.window)
     spot = (right - 160, (top + bottom) / 2, right - 150, (top + bottom) / 2 + 10)
     began = time.monotonic()
-    print("TRY asked", flush=True)
     press(RETURN)
     while time.monotonic() - began < 30:
         at = time.monotonic()
@@ -172,21 +171,19 @@ def main() -> None:
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     proxied(app / "Contents/Helpers/servo", site.server_port)
     rests()
-    for at, kind in enumerate(["none", "read", "three"] * 3 + ["fresh", "warm", "fresh", "warm"]):
-        if kind == "fresh":
-            import plistlib
-            about = app / "Contents/Info.plist"
-            it = plistlib.loads(about.read_bytes())
-            it["CFBundleVersion"] = f"9.{at}"
-            about.write_bytes(plistlib.dumps(it))
-            subprocess.run([sys.executable, Path(__file__).parents[3] / "scripts/app-chromium.py", app, Path(sys.argv[2]).resolve()], check=True, capture_output=True)
-        if kind != "warm":
-            subprocess.run(["sudo", "-n", "purge"], check=True)
-        os.environ["SERVO_TRY"] = kind
-        with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
-            began = time.time()
-            took = first_tab(running, f"localhost:{site.server_port}/", at == 0)
-            print(f"=== {at} {kind}: first tab {took} ms, load {os.getloadavg()[0]:.1f}", flush=True)
+    for what, empties in (("after the app started", False), ("after the Mac started", True)):
+        found = []
+        for at in range(STARTS):
+            if empties and subprocess.run(["sudo", "-n", "purge"]).returncode:
+                print("skipped: this Mac wants a password to forget what it read", flush=True)
+                break
+            with runs(app, {"theme": "dark"}, [{"text": "Hi there"}]) as (running, _):
+                took = first_tab(running, f"localhost:{site.server_port}/", at == 0 and not empties)
+                if took is not None:
+                    found.append(took)
+                    print(f"first tab: {took:.0f} ms", flush=True)
+        if found:
+            says(f"the first tab {what}", found, 2000)
     if FAILED:
         sys.exit(f"{len(FAILED)} did not hold")
 

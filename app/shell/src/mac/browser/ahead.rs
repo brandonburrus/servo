@@ -12,10 +12,6 @@ static IS_READING: AtomicBool = AtomicBool::new(false);
 
 /// Read them in the background, unless that is being done already.
 pub fn read() {
-    let kind = std::env::var("SERVO_TRY").unwrap_or_default();
-    if kind == "none" {
-        return;
-    }
     let Ok(frameworks) = super::chromium::frameworks() else {
         return;
     };
@@ -23,26 +19,10 @@ pub fn read() {
         return;
     }
     std::thread::spawn(move || {
-        let began = std::time::Instant::now();
-        eprintln!("TRY reads");
-        let helpers = frameworks.clone();
-        let warms = std::thread::spawn(move || {
-            for name in ["", " (GPU)", " (Renderer)"] {
-                if kind != "three" {
-                    break;
-                }
-                let program =
-                    helpers.join(format!("Servo Helper{name}.app/Contents/MacOS/Servo Helper{name}"));
-                let _ = std::process::Command::new(program).output();
-                eprintln!("TRY warm{name} {} ms", began.elapsed().as_millis());
-            }
-        });
         for file in files(&frameworks) {
             // What can't be read is for the start to tell.
             let _ = fs::File::open(file).and_then(|mut it| io::copy(&mut it, &mut io::sink()));
         }
-        eprintln!("TRY read {} ms", began.elapsed().as_millis());
-        let _ = warms.join();
         IS_READING.store(false, Relaxed);
     });
 }
