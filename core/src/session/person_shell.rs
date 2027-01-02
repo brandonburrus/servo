@@ -129,6 +129,7 @@ impl Session {
             }
         };
         if let Ok(refused) = &outcome
+            && !refused.status.success()
             && !refused.denials.is_empty()
             && !cancel.is_cancelled()
         {

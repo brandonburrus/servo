@@ -470,6 +470,39 @@ async fn a_command_that_succeeded_is_not_asked_about() {
     assert_eq!(keeps.resolutions(), Vec::new());
 }
 
+/// The end of the line hides that `git fetch` failed, so the model would take it for done.
+#[tokio::test]
+async fn a_login_that_a_finished_line_was_refused_is_named_and_not_asked_about() {
+    const HIDDEN: &str = "echo 'hosts.yml: Operation not permitted' | tail -3; echo done";
+    for (asks, reason) in [
+        (
+            true,
+            "The user was not asked, because the line ended without an error. Run that command \
+             by itself to ask them.",
+        ),
+        (false, "Not rerun: refused by policy."),
+    ] {
+        let (mut executor, keeps) = (Confined::offering(None), Keeps::default());
+        executor.denial = Denial::new("file-read-data", "/nowhere/me/.config/gh/hosts.yml");
+        let mut session = session(&executor, &keeps, HIDDEN, asks, ApprovalPolicy::Never);
+        let mut settings = ShellSettings::new(std::env::temp_dir());
+        settings.home = Some(PathBuf::from("/nowhere/me"));
+        session.shell = Shell::new(Arc::new(executor.clone()), settings);
+
+        run(&mut session).await;
+
+        assert_eq!(executor.grants(), vec![None]);
+        assert_eq!(keeps.resolutions(), Vec::new());
+        let denied = "file-read-data ~/.config/gh/hosts.yml";
+        let note = format!("[sandbox denied: {denied}. {reason}]\n");
+        let result = keeps.results().remove(0).1;
+        assert_eq!(
+            result,
+            format!("{note}hosts.yml: Operation not permitted\ndone\n")
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_person_can_allow_an_unsandboxed_rerun() {
     let (executor, keeps) = (Confined::offering(None), Keeps::default());

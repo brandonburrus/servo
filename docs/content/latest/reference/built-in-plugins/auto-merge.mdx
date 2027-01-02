@@ -10,7 +10,8 @@ is new, and merges as you allowed.
 
 The model fixes, commits, pushes, and deals with the comments. It does the last two with
 [a command](#what-the-model-can-do) that Servo carries out outside the sandbox. No command of the model's can turn
-Auto-Merge on, change its settings, or merge.
+Auto-Merge on or change its settings, and its `gh` [can't merge](/reference/built-in-plugins/github/#gh-in-the-sandbox).
+Protect the main branch on GitHub, so that a `git push` to it is refused too.
 
 ## Requirements
 

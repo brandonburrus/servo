@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp, inAppWithKeys, wait } from "./app";
+import { SERVO } from "../test/world";
 
 /** Files that a message names: how they look, and that they open in `Files`. */
 const CODE = Array.from({ length: 80 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
@@ -47,7 +49,7 @@ test("a file turns into its icon and name once the text goes on, with its lines 
     expect(icon).toMatch(/^url\(/);
     await app.hover(IN);
     expect((await app.box(".lkc:has(.lkcode)")).width).toBe(332);
-    expect(await page.run(() => document.querySelector<HTMLElement>(".lkc")!.innerText)).toMatch(/^limit\.ts\s+22const value22 = 22;[^]*26const value26 = 26;\s+src\/limit\.ts\s+Lines 22 to 26$/);
+    expect(await page.run(() => document.querySelector<HTMLElement>(".lkc")!.innerText)).toMatch(/^\s*limit\.ts\s+22const value22 = 22;[^]*26const value26 = 26;\s+src\/limit\.ts\s+Lines 22 to 26\s*$/);
     expect((await styleOf()).line).toBe("underline");
     await page.move({ x: 700, y: 100 });
     await app.gone(".lkc");
@@ -58,6 +60,8 @@ test("a card says what a folder, a picture, a skill, and an agent are", () =>
   inApp({ files: { ...FILES, ".servo/skills/sync-main/SKILL.md": "---\nname: sync-main\ndescription: Takes what is new on main\n---\nDo it.", ".servo/agents/reviewer.md": "---\nname: reviewer\ndescription: Reads a change\n---\nRead it." } }, async (app) => {
     const { page } = app;
     pictures(app);
+    execFileSync(SERVO!, ["trust", "grant"], { cwd: app.world.project, env: app.world.env });
+    await app.again();
     await page.type("See @docs/shot.png and @src/ with /sync-main and @reviewer now");
     await isSeen(app, IN, ["shot.png", "src"]);
     await app.hover(IN);

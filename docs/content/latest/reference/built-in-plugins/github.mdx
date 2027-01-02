@@ -129,8 +129,33 @@ your system keychain as `github/github.com`.
 
 - It is for `github.com`. For another host, Servo uses `gh`.
 - It can read every public repository. For a private one, [choose the repository](/docs/customize/github/#choose-repositories).
-- Commands that the model runs can't read it. The model's own `gh` and `git` work as before.
+- Commands that the model runs can't read it. Their `gh` [uses it through Servo](#gh-in-the-sandbox) when `gh` itself has no login.
 - Signing out deletes it here. You can also [disconnect Servo on GitHub](/docs/customize/github/#disconnect).
+
+## `gh` in the sandbox
+
+In the [sandbox](/docs/use/sandbox/#git-and-github), a command can't read the login of `gh`. Servo
+sends what `gh` asks to GitHub for it and adds the login: the one of `gh`, or else your sign-in with
+Servo. This works in a project that you trust, while `sandbox.network.mode` is `open`, and for
+`github.com` only.
+
+| Request | In the sandbox |
+|---|---|
+| Reading | What your login can read, in every repository |
+| Opening and changing issues and pull requests, commenting, reviewing, labeling, and running a check again | In the repositories that the project has as remotes |
+| Merging, approving, resolving a review thread, and changing a branch or a check | Refused |
+| Releases, settings, collaborators, secrets, and projects, or deleting something | Refused |
+| Any change in plan mode, or by a read-only agent | Refused |
+| Downloading what a run or a release holds | Works |
+
+Servo reads the remotes when a session starts, so one that you add later counts from the next session on.
+
+When a command fails because a change was refused, Servo asks whether to run it without the sandbox. The
+question names it as `github-change` with the repository.
+
+A command that sets `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, `GH_ENTERPRISE_TOKEN`, or `GH_CONFIG_DIR`
+goes its own way, as does `gh` outside the sandbox. Aliases of your own `gh` are not there in
+the sandbox. To turn this off, [disable](/reference/built-in-plugins/) the `github` plugin.
 
 ## Settings
 

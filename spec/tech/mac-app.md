@@ -602,11 +602,17 @@ How these pages work:
   bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
 - **A mention is drawn as the icon and the name of the file**, in blue, with its lines, such as `limit.rs:22-26`. A folder has a folder's icon. The text stays `@src/limit.rs:22-26`, and the `@` and the folders in it are not seen.
-  On hover the name is underlined on a blue ground, and the path stands over it at once, such as `src/limit.rs, lines 22 to 26`. It looks the same in the field, in a sent message, and in one that waits.
+  On hover the name is underlined on a blue ground. Over a folder its path stands at once, and under anything else [a card](#the-conversation) opens. It looks the same in the field, in a sent message, and in one that waits.
   While a name is typed at the end of a line it stays text, and it turns once something follows. The caret goes around a mention. `⌫` behind it takes all of it, and a letter typed right beside it gets a space between.
 - **A pull request or an issue that is named is the icon of how it stands and its number**, by `#12` and by its address, in the field as in a sent message. A pull request has [the card](#markdown) of the conversation on hover, and a click opens it in the panel.
+- **A card opens under a name** after 250 ms of hover, in the field, in a sent message, and in one that waits. Its contents are read a moment before, so that they are mostly there when it opens.
+  - A picture: the picture, its size in pixels and KB, and its path.
+  - A file: its first 9 lines, or those that are named, in the colors of its language, with its path and how many more there are. What a reviewer said about the lines stands over them.
+  - A skill: what it does, what it takes, and where it is from. An agent: what it does, its model, and whether it can change files.
+  - A session: how it stands, the command that waits for an answer or what was said last, its project, its branch, and its pull request.
+  - An issue: its title and whether it is open.
 - **A session is named after an `&`**, [as in the terminal](session-messages.md#naming-a-session), and drawn as an icon and its title in the terminal's pink. The list has the sessions of this project and then up to 5 of others, in place of the terminal's row that widens it, and says which work or need the owner.
-  Hover says how it stands and where, and a click opens it. One that no session has stays text. An agent's field has no such list, since an agent is only told words.
+  A click opens it. One that no session has stays text. An agent's field has no such list, since an agent is only told words.
 - **A click on a mention opens it in `Files`**, in the slanted tab. The lines that it names have a blue ground until something is picked or typed, and are in view. A folder opens in the tree. A file from outside the project opens to
   be read, with its whole path over it, and what was pasted opens from the message.
 - **Only pictures stand over the field**, each as nothing but its preview. A click opens it in `Files`, and `×` shows on hover. Removing the preview removes the mention, and the reverse.
