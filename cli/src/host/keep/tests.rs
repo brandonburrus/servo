@@ -618,6 +618,7 @@ fn a_question_is_one_line_in_the_file() {
             rerun,
             agent: None,
             shell: None,
+            view: None,
         };
         asks(&Event::committed(3, "2026-01-01T00:00:00.000Z", payload))
     };

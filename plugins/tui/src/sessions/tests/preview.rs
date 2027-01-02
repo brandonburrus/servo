@@ -45,6 +45,7 @@ fn asks(id: &str, line: &str) -> CommittedPayload {
         rerun: false,
         agent: None,
         shell: None,
+        view: None,
     }
 }
 

@@ -8,6 +8,7 @@ import type { Brought, PanelHost, Shows } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
 import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
+import { viewAt } from "./view-at";
 
 /** So long the last lines may take to be sent, in milliseconds. */
 const LETS_GO = 2000;
@@ -39,6 +40,10 @@ export class TauriHost implements Host {
     }
   }
   live = (port: number) => `${convertFileSrc("live.html", "servo-canvas")}?port=${port}`;
+  view = viewAt(convertFileSrc("view.html", "servo-canvas"));
+  reachesSites(sites: string[]) {
+    return invoke<void>("reach_sites", { sites });
+  }
   reaches(address: string) {
     return invoke<void>("reach_canvas", { address });
   }

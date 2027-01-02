@@ -234,6 +234,7 @@ fn a_permission_question_waits_until_it_is_answered() {
                 rerun: false,
                 agent: None,
                 shell: None,
+                view: None,
             },
         );
     }

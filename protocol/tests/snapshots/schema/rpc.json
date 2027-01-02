@@ -727,6 +727,22 @@
       ],
       "type": "object"
     },
+    "AskingView": {
+      "description": "The view of an MCP server that asks for a line, and not the model. A page can press its own\nbuttons, so nobody has to have pressed one.",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "server"
+      ],
+      "type": "object"
+    },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
       "oneOf": [
@@ -8196,6 +8212,17 @@
                 "string",
                 "null"
               ]
+            },
+            "view": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The view of an MCP server that asks, when one does."
             }
           },
           "required": [
@@ -12237,6 +12264,32 @@
       ],
       "type": "object"
     },
+    "McpViewFacts": {
+      "description": "A view that stands above the message field: the newest page of one tool.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "server": {
+          "description": "What the server is called.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool that it came with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "server",
+        "tool",
+        "title"
+      ],
+      "type": "object"
+    },
     "MemoryAuthor": {
       "description": "Who wrote a memory.",
       "oneOf": [
@@ -13294,6 +13347,17 @@
             }
           ],
           "description": "The canvas that was shown, when the line says that."
+        },
+        "mcp_view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpViewFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that came with a call, when the line stands for that."
         },
         "models": {
           "description": "The models that the line names, as `provider/model`.",
@@ -15837,6 +15901,17 @@
             "string",
             "null"
           ]
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view of an MCP server that asks, when one does."
         }
       },
       "required": [

@@ -31,6 +31,7 @@ mod stdio;
 mod surface;
 #[cfg(test)]
 mod testing;
+mod views;
 
 /// The manifest id, which is also the top-level config key.
 pub const ID: &str = "mcp";

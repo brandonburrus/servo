@@ -93,6 +93,8 @@ export async function isLevel(name: string, isOpen = false) {
     await wait(50);
     found = await page.run(covered);
   }
+  // It can have come to rest between the two looks, so what was covered on its way is looked at once more where it stands.
+  if (found.length) found = await page.run(covered);
   expect(found, name).toEqual([]);
 }
 
