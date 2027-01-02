@@ -9,9 +9,9 @@ use servo_agent_plugin_sdk::protocol::{
 use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CanvasNote, CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock,
-    HookBlock, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, PullNote,
-    QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock,
-    UserBlock, WarningBlock,
+    HookBlock, McpViewNews, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock,
+    Problem, PullNote, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock,
+    ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_plugin_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
@@ -950,6 +950,7 @@ impl Fold {
                 rerun,
                 agent,
                 shell,
+                view,
             } => {
                 // The owner answers for that line now, and not the reviewer.
                 self.flagged = None;
@@ -960,6 +961,7 @@ impl Fold {
                 asked.rerun = *rerun;
                 asked.agent.clone_from(agent);
                 asked.shell.clone_from(shell);
+                asked.view.clone_from(view);
                 let text = format!("May this run? {}", line(asks));
                 let order = self.ask(BlockKind::Permission(asked), text);
                 let of_turn = call_id.is_some();
@@ -1141,6 +1143,9 @@ impl Fold {
             EventPayload::PluginEvent { plugin, kind, data } => {
                 if let Some(canvas) = CanvasNote::read(plugin, kind, data) {
                     return self.canvas(canvas);
+                }
+                if let Some(news) = McpViewNews::read(plugin, kind, data) {
+                    return self.mcp_view(news);
                 }
                 if let Some(pull) = PullNote::read(plugin, kind, data) {
                     let note = NoteBlock::new(NoteAbout::Other).with_pull(Some(pull));
@@ -1911,6 +1916,32 @@ impl Fold {
         canvas.title = safe(&canvas.title);
         let text = format!("Canvas: {}", canvas.title);
         let note = NoteBlock::new(NoteAbout::Other).with_canvas(Some(canvas));
+        self.add(BlockKind::Note(note), text);
+    }
+
+    /// A view of an MCP server came, or had something done.
+    fn mcp_view(&mut self, news: McpViewNews) {
+        let mut note = NoteBlock::new(NoteAbout::Other);
+        let text = match news {
+            McpViewNews::Shown(mut view) => {
+                for text in [&mut view.server, &mut view.tool, &mut view.title] {
+                    *text = safe(text);
+                }
+                let text = format!("View: {} (mcp-{})", view.title, view.server);
+                note = note.with_mcp_view(Some(view));
+                text
+            }
+            McpViewNews::Called {
+                title,
+                server,
+                tool,
+                problem,
+            } => {
+                let did = format!("The view {title} ran mcp-{server} {tool}");
+                safe(&problem.map_or(did.clone(), |why| format!("{did}, which failed: {why}")))
+            }
+            _ => return,
+        };
         self.add(BlockKind::Note(note), text);
     }
 

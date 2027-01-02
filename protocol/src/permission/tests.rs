@@ -35,6 +35,7 @@ fn a_question_records_the_line_and_what_raised_it() {
             rerun: false,
             agent: None,
             shell: None,
+            view: None,
         },
         serde_json::json!({
             "type": "permission.requested",
@@ -79,6 +80,7 @@ fn an_unreadable_line_and_a_second_run_say_so() {
             rerun: true,
             agent: None,
             shell: None,
+            view: None,
         },
         serde_json::json!({
             "type": "permission.requested",

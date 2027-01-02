@@ -161,11 +161,15 @@ function More({ items, close, button }: { button: () => Element | null; items: [
 
 /** The file that the page gives, over that row. */
 function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: Download; host: Host }) {
-  const { is, name, got, size, path } = of;
-  const said = is === "large" ? `Stopped, it is larger than ${sized(LARGEST)}` : is === "done" ? `${sized(size ?? got)}, downloaded` : howFar(got, size);
+  const { is, name, got, size, path, why, isOwners } = of;
+  const said = is === "large" ? `Stopped, it is larger than ${sized(LARGEST)}`
+    : is === "failed" ? spelled(why ?? "")
+    : is === "asks" ? `${size ? `${sized(size)}. ` : ""}The page gives you this by itself`
+    : is === "done" ? `${sized(size ?? got)}, ${isOwners ? "in your Downloads folder" : "downloaded"}`
+    : howFar(got, size);
   return (
     <div className="wdl" role="group" aria-label="Download">
-      {is === "large" ? <span style={{ display: "flex", color: "var(--bad)" }}><Icon of="CROSS" /></span>
+      {is === "large" || is === "failed" ? <span style={{ display: "flex", color: "var(--bad)" }}><Icon of="CROSS" /></span>
       : is === "done" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span>
       : <Ui of="download" size={15} color="var(--dim)" />}
       <b className="cut" title={spelled(name)}>{spelled(name)}</b>
@@ -176,8 +180,10 @@ function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: 
         </span>
       ) : <span style={{ flex: 1 }} />}
       {is === "loading" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>Cancel</button>}
+      {is === "asks" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>No</button>}
+      {is === "asks" && <button type="button" className="ch sml" onClick={() => leaf.wantsFile?.(true)}>Download</button>}
       {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>Show in Finder</button>}
-      {is !== "loading" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
+      {is !== "loading" && is !== "asks" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
     </div>
   );
 }

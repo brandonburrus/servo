@@ -1,7 +1,7 @@
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { isCalmPage } from "../model/blocks";
 import { drawingOf, previewed } from "../model/preview";
-import { LinkAsked } from "./Canvas";
+import { LinkDialog } from "./Canvas";
 import { CopyButton, useCut } from "./Box";
 import { useLight } from "./light";
 import { PullsNear } from "./PullLinks";
@@ -72,7 +72,7 @@ function Page({ code, frame, isStill }: { code: string; frame: string; isStill: 
           });
         }}
       />
-      {link !== null && <LinkAsked says="This page wants to open it in your browser." address={link} close={() => setLink(null)} open={() => openLink(link)} />}
+      {link !== null && <LinkDialog who="This page" address={link} close={() => setLink(null)} open={() => { setLink(null); openLink(link); }} />}
     </>
   );
 }

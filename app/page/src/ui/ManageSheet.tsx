@@ -1,3 +1,4 @@
+import type * as Servo from "servo-protocol";
 import type { Desk } from "../model/desk";
 import type { DeleteSheet, ExportSheet, Manage } from "../model/manage";
 import { short, spelled } from "../model/seen";
@@ -69,6 +70,7 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
   const stays = [...new Map((all ?? []).flatMap((it) => it.stays).map((it) => [`${it.what} ${it.place ?? ""}`, it])).values()];
   const chats = ids.filter((id) => desk.item(id)?.root === CHATS).length;
   const files = !chats ? "Your files stay as they are. " : isOne ? "The files it made are deleted with it. " : "The files that chats made are deleted with them. ";
+  const browsers = sheet.browsers.length === 1 ? `Clear the browser of ${desk.nameOf(sheet.browsers[0]!.project)} too` : `Clear the browsers of ${sheet.browsers.length} projects too`;
   return (
     <Dialog title={isOne ? `Delete “${nameOf(desk, ids[0]!)}”?` : `Delete ${ids.length} sessions?`} width={560} close={() => manage.shut()}>
       {only.length > 0 && (
@@ -80,6 +82,17 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
         <Fact name={isOne ? "Conversation" : "Conversations"} help={isOne ? (all ? what : <Counted w={120} />) : ids.map((id) => nameOf(desk, id)).join(", ")} value={all ? sized(sum("bytes")) : <Counted w={48} />} />
         <Fact name={isOne ? "What it cost" : "What they cost"} help={isOne ? "It no longer counts in Cost" : "They no longer count in Cost"} value={!all ? <Counted w={40} /> : sheet.cost === null ? "Unknown" : cost(sheet.cost)} />
       </div>
+      {sheet.browsers.length > 0 && (
+        <div className="card2">
+          <div className="srow">
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span className="gl1">{browsers}</span>
+              <span className="gl2 lines3">{held(sheet.browsers)}</span>
+            </span>
+            <button type="button" role="switch" className={`sw2 ${sheet.clears ? "on" : ""}`} aria-checked={sheet.clears} aria-label={browsers} disabled={isBusy} onClick={() => manage.clearsToo(!sheet.clears)}><i /></button>
+          </div>
+        </div>
+      )}
       {(stays.length > 1 || stays[0]?.place) && (
         <div>
           <h3 className="gh">Stays</h3>
@@ -94,6 +107,14 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
       </div>
     </Dialog>
   );
+}
+
+/** What goes with the browsers of projects. */
+function held(all: Servo.BrowserProject[]): string {
+  const sites = new Set(all.flatMap((it) => it.cookies ?? [])).size;
+  const bytes = sized(all.reduce((n, it) => n + it.bytes, 0));
+  const has = `${all.length === 1 ? "This is its last session" : "These are their last sessions"}. It holds ${bytes}`;
+  return sites ? `${has}, with the cookies of ${countOf(sites, "site")}.` : `${has}.`;
 }
 
 const Counted = ({ w }: { w: number }) => <Coming label="Counting" className="skc1"><Bar w={w} h={8} /></Coming>;

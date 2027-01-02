@@ -3,14 +3,14 @@
 //! Chromium keeps a profile open until the app ends, so one that is cleared gives way to another
 //! folder at once, and what may be left of the old one goes before Chromium starts again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    GrantedSite, LoadedConfig, ProjectConfigPolicy, ProjectRoot, forget_granted_site,
+    GrantedSite, LoadedConfig, ProjectConfigPolicy, ProjectRoot, SessionStore, forget_granted_site,
     granted_sites, sha256_hex,
 };
 use servo_agent_plugin_sdk::helpers::files;
@@ -24,7 +24,7 @@ use servo_agent_plugin_sdk::{BROWSER_DIR, ErrorCode, RpcError, SessionId};
 use super::invalid;
 use super::tabs::has;
 use crate::rpc::App;
-use crate::rpc::workspaces::{Result, beside};
+use crate::rpc::workspaces::{Result, Roots, beside};
 use crate::uninstall::is_session;
 
 /// Which profiles were cleared, and how often.
@@ -78,8 +78,9 @@ pub(in crate::rpc) async fn read(
 ) -> Result<BrowserProjects> {
     beside(move || {
         let granted = granted(&app.home);
+        let used = used(&app, &asked.without);
         let projects = asked.projects.iter();
-        let found = projects.filter_map(|project| about(&app, project, &granted).ok());
+        let found = projects.filter_map(|project| about(&app, project, &granted, &used).ok());
         Ok(BrowserProjects::new(found.collect()))
     })
     .await
@@ -94,10 +95,25 @@ fn granted(home: &Path) -> Vec<(PathBuf, PathBuf, Vec<GrantedSite>)> {
         .collect()
 }
 
+/// The main checkouts that have a session beside those of `without`, or nothing when that
+/// cannot be known.
+fn used(app: &App, without: &[SessionId]) -> Option<BTreeSet<PathBuf>> {
+    let listed = SessionStore::new(&app.home).list(None).ok()?;
+    // One that cannot be read could be anybody's.
+    if !listed.skipped.is_empty() {
+        return None;
+    }
+    let mut roots = Roots::default();
+    let others = listed.entries.iter();
+    let others = others.filter(|it| it.parent_id.is_none() && !without.contains(&it.id));
+    Some(others.map(|it| roots.of(Path::new(&it.cwd))).collect())
+}
+
 fn about(
     app: &App,
     project: &Path,
     granted: &[(PathBuf, PathBuf, Vec<GrantedSite>)],
+    used: &Option<BTreeSet<PathBuf>>,
 ) -> Result<BrowserProject> {
     let root = main_checkout(project)?;
     let name = name(&app.home, &root);
@@ -106,6 +122,7 @@ fn about(
     about.bytes = size(&profile);
     about.cache_bytes = cache(&profile);
     about.cookies = cookies(&profile);
+    about.is_unused = used.as_ref().is_some_and(|used| !used.contains(&root));
     let own = granted.iter().filter(|(main, ..)| *main == root);
     let mut sites = BTreeMap::new();
     for site in own.flat_map(|(.., sites)| sites) {

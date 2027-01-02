@@ -1,10 +1,12 @@
 //! What the browser downloaded for a session, on its way to the session's own folder.
 //!
+//! One that is the owner's own goes to their downloads instead.
+//!
 //! Chromium writes a file below `~/.servo/browser`, which no command can reach. The folder of the
 //! session belongs to its commands, and one of them could have put a link there that leads out of
 //! it. So a file is moved by the folders that were opened, and never by a path.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +18,7 @@ use servo_agent_plugin_sdk::protocol::rpc::{TakeDownload, TakenDownload};
 use servo_agent_plugin_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSION_TMP_DIR, SESSIONS_DIR};
 
 use super::tabs::has;
+use crate::app::{self, process_env};
 use crate::rpc::App;
 use crate::rpc::workspaces::{Result, beside};
 
@@ -33,16 +36,21 @@ pub(in crate::rpc) async fn take(app: Arc<App>, asked: TakeDownload) -> Result<T
             let hint = "try the download again";
             RpcError::of(ErrorCode::Other, why, hint)
         };
-        if !has(&home, &asked.id) || !is_plain(&asked.file) {
+        let is_there = asked.id.as_ref().is_none_or(|id| has(&home, id));
+        if !is_there || !is_plain(&asked.file) {
             return Err(refuse("there is no such download".to_owned()));
         }
-        let tmp = home.join(SESSIONS_DIR).join(asked.id.as_str());
-        let moved = moved(
-            &waiting(&home),
-            &asked.file,
-            &tmp.join(SESSION_TMP_DIR),
-            &asked.name,
-        );
+        let moved = match &asked.id {
+            Some(id) => {
+                let tmp = home.join(SESSIONS_DIR).join(id.as_str());
+                let tmp = tmp.join(SESSION_TMP_DIR);
+                moved(&waiting(&home), &asked.file, &tmp, &asked.name)
+            }
+            None => {
+                let own = own_downloads().ok_or_else(|| refuse("there is no home".to_owned()))?;
+                handed(&waiting(&home), &asked.file, &own, &asked.name)
+            }
+        };
         let path = moved.map_err(|error| refuse(format!("the file could not be kept: {error}")))?;
         Ok(TakenDownload::new(path.to_string_lossy()))
     })
@@ -80,6 +88,43 @@ fn moved(from: &Path, file: &str, tmp: &Path, name: &str) -> io::Result<PathBuf>
         }
         renameat(&from, file, &to, name.as_str())?;
         return Ok(tmp.join(FOLDER).join(name));
+    }
+    Err(io::Error::other("there are too many files with this name"))
+}
+
+/// Where the owner's downloads are.
+fn own_downloads() -> Option<PathBuf> {
+    Some(app::user_home(&process_env())?.join("Downloads"))
+}
+
+/// Move `file` of the folder `from` into `to`, as `name` or something like it. No command chose
+/// that folder, so it may be a link, as to another disk.
+fn handed(from: &Path, file: &str, to: &Path, name: &str) -> io::Result<PathBuf> {
+    let from = from.join(file);
+    if !fs::symlink_metadata(&from)?.is_file() {
+        return Err(io::Error::other("it is not a file"));
+    }
+    fs::create_dir_all(to)?;
+    let name = named(name);
+    for at in 1..1000 {
+        let path = to.join(numbered(&name, at));
+        // It takes the name only if nobody has it.
+        match File::create_new(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+        let moved = fs::rename(&from, &path).or_else(|error| match error.kind() {
+            // The copy keeps that it was downloaded, as macOS copies what it knows of a file.
+            io::ErrorKind::CrossesDevices => {
+                fs::copy(&from, &path).and_then(|_| fs::remove_file(&from))
+            }
+            _ => Err(error),
+        });
+        if moved.is_err() {
+            let _ = fs::remove_file(&path);
+        }
+        return moved.map(|()| path);
     }
     Err(io::Error::other("there are too many files with this name"))
 }
@@ -158,6 +203,19 @@ mod tests {
         let path = moved(&from, "d1", &tmp, "a.zip").expect("moved");
         assert_eq!(path, tmp.join("downloads/a-2.zip"));
         assert_eq!(fs::read_dir(&out).expect("read").count(), 0);
+    }
+
+    #[test]
+    fn the_owners_own_goes_to_their_downloads_and_takes_no_others_place() {
+        let (root, from, _) = folders();
+        let to = root.path().join("home/Downloads");
+        let first = handed(&from, "d1", &to, "a.zip").expect("moved");
+        let second = handed(&from, "d2", &to, "../a.zip").expect("moved");
+        assert_eq!((first, second), (to.join("a.zip"), to.join("a-2.zip")));
+        assert_eq!(fs::read_to_string(to.join("a-2.zip")).expect("read"), "two");
+        assert!(!from.join("d1").exists());
+        assert!(handed(&from, "d1", &to, "b.zip").is_err());
+        assert!(!to.join("b.zip").exists());
     }
 
     #[test]

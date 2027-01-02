@@ -339,8 +339,9 @@ For an app that has a [browser](browser.md#how-it-is-held-to-this), whose reques
 | `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
 | `browser.keep` | `id`, a session, and what to have `kept`: its `tabs`, each with its `id`, `address`, `title?`, `is_shared?`, `is_driven?`, and `is_shown?`, how many `names` its pages gave, and how many tabs it `opened` | Nothing. The tabs of sessions that are gone are dropped |
 | `browser.tabs` | `id` | What was kept, or nothing |
-| `browser.take` | `id`, a session, the `file` that Chromium wrote below `~/.servo/browser/downloads`, and the `name` that it should have | The `path` that it has now, in the session's `tmp/downloads` |
-| `browser.projects` | `projects`, the folders of some | For each: the name of its `profile`, `bytes` and how much of them are `cache_bytes`, the `sites` that the owner allowed with `since`, what `config` says of sites with its `file`, and the hosts with `cookies` |
+| `browser.lend` | `on` | `{}`. While it is on, and until this process ends, the app has a browser for sessions that it does not have open. One whose command [waits for it](browser.md#which-sessions-have-it) has `wants_browser` in its row of `sessions.watch` |
+| `browser.take` | `id?`, a session, the `file` that Chromium wrote below `~/.servo/browser/downloads`, and the `name` that it should have | The `path` that it has now, in the session's `tmp/downloads`, or in the owner's `~/Downloads` without an `id` |
+| `browser.projects` | `projects`, the folders of some, and `without?`, sessions that are about to be deleted | For each: the name of its `profile`, `bytes` and how much of them are `cache_bytes`, the `sites` that the owner allowed with `since`, what `config` says of sites with its `file`, the hosts with `cookies`, and `is_unused` when the project has no session but those of `without` |
 | `browser.forget` | `project`, `site` | Nothing. The browser asks again before it opens the site, in the project's worktrees too |
 | `browser.clear` | `project` | Nothing. The project has [a new profile](browser.md#profiles) from then on, and the old one is deleted |
 
@@ -604,7 +605,7 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`. One that can set up a provider also answers `ui.provider`.
 
 A surface that shows [canvases](canvases.md#between-a-session-and-a-surface) says `canvases` when it opens a session, and answers
-`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`.
+`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`. It can show the [views of MCP servers](canvases.md#what-is-kept) too, which a note has as `mcp_view`.
 
 ## Over SSH
 
