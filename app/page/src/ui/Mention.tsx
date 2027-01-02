@@ -58,26 +58,37 @@ export function iconsOf(it: Mention): [name: string, value: string][] {
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);
 }
 
-function drawing(name: keyof typeof ui): Element {
+/** What an agent and a skill are drawn with. */
+const CALLED = { agent: ui.bot, skill: guides["scroll-text"] };
+
+function drawing(path: string): Element {
   const make = (name: string, all: Record<string, string>) => {
     const it = document.createElementNS("http://www.w3.org/2000/svg", name);
     for (const [key, value] of Object.entries(all)) it.setAttribute(key, value);
     return it;
   };
   const it = make("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round", "aria-hidden": "true" });
-  it.append(make("path", { d: ui[name] }));
+  it.append(make("path", { d: path }));
   return it;
 }
 
 /** A mention in the message field, with all of its text. */
 export function mentionNode(text: string, name: Said, mention: Mention): HTMLElement {
   const it = document.createElement("span");
-  it.className = classOf(mention);
   it.contentEditable = "false";
+  if (mention.called) {
+    it.className = "stk";
+    const own = Object.assign(document.createElement("span"), { className: "mfd sycn" });
+    own.dataset.says = mention.name;
+    own.append(Object.assign(document.createElement("span"), { className: "hid", textContent: text }));
+    it.append(drawing(CALLED[mention.called]), own);
+    return it;
+  }
+  it.className = classOf(mention);
   for (const [key, value] of iconsOf(mention)) it.style.setProperty(key, value);
   if (text.length > LONG) it.style.whiteSpace = "normal";
   const icon = drawnOf(mention);
-  if (icon) it.append(drawing(icon));
+  if (icon) it.append(drawing(ui[icon]));
   for (const piece of piecesOf(text, name)) {
     if (!piece.isHidden) it.append(piece.text);
     else it.append(Object.assign(document.createElement("i"), { className: "hid", textContent: piece.text }));
@@ -162,7 +173,7 @@ function Words({ text, from, to, parts, names, open }: { text: string; from: num
     const link = around.find((it) => it.kind === "link");
     const to = link && (/^\]\((.+)\)$/.exec(text.slice(link.to, own.find((it) => it.kind === "mark" && it.from === link.to)?.to ?? link.to))?.[1] ?? text.slice(link.from, link.to));
     const shown = name?.mention ? <Named text={words} name={name} mention={name.mention} open={open} />
-      : name?.called ? <span className="stk" title={spelled(words)}><Line d={name.called.is === "agent" ? ui.bot : guides["scroll-text"]} size={16} /><Fold text={words} name="sycn" says={name.called.name} /></span>
+      : name?.called ? <span className="stk" title={spelled(words)}><Line d={CALLED[name.called.is]} size={16} /><Fold text={words} name="sycn" says={name.called.name} /></span>
       : name ? <span className={name.isMark ? "at onpage" : "at"}>{spelled(words)}</span>
       : around.some((it) => it.kind === "code") ? spelled(words) : <Plain text={words} />;
     const linked = to ? <Link to={to} text={words}>{shown}</Link> : shown;

@@ -145,7 +145,7 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
             ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),
           ]}
           {at.isBlank && (
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
+            <div className="begin" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
                 {at.isChat ? "New chat" : `New session in ${desk.nameOf(at.root)}`}
               </h2>
@@ -411,7 +411,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   // What can be named in a message. Each kind of thing is a source of its own.
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
-    commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
+    commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name), desk.saysAllFor(at))), at.inside ? "Commands run in the session, not in an agent" : undefined),
     skillsSource(() => (at.inside ? null : desk.commandsFor(at))), filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
@@ -419,6 +419,14 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
     }),
   ], (text, caret) => field.current?.write(text, caret)));
   useStore(finder);
+  // A list that is open gets what is found meanwhile.
+  const { listed } = at;
+  useEffect(() => {
+    if (!at.inside) void at.reads();
+  }, [at, finder.source]);
+  useEffect(() => {
+    if (finder.isOpen) finder.more();
+  }, [listed]);
   // It was typed already when `change` ran, so this is for what came from elsewhere.
   useLayoutEffect(() => finder.got(draft), [draft]);
 

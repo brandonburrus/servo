@@ -143,6 +143,11 @@ export class Attachments {
     return skillsOf(text).filter((it) => isSkill(it.name) && !this.marks.some((mark) => mark.is === "pasted" && mark.from < it.to && mark.to > it.from));
   }
 
+  /** The agents that `text` names, of those that there are. A path is always a file's. */
+  agentsIn(text: string, isAgent: (name: string) => boolean): Name[] {
+    return namesOf(text).filter((it) => it.sign === "@" && !it.lines && text[it.from + 1] !== '"' && isAgent(it.path) && !this.at(text, it) && this.markOf(it) !== "pasted");
+  }
+
   /** What `text` has attached, in the order that it names it. */
   of(text: string): Attached[] {
     if (!this.held.size) return [];

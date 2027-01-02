@@ -21,7 +21,7 @@ import { ASKED, type Request, type ToFix, keyOf, readBack, written } from "./fix
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import { type Mention, type Said, saidIn } from "./mention";
+import { type Mention, type Said, calledAs, saidIn } from "./mention";
 import { ofKind } from "./commands";
 import { type How, type Skill, skillsOf } from "./names";
 import { type Named, namedOf } from "./mentions";
@@ -1179,6 +1179,11 @@ export class Conversation extends Store {
   private get folder(): string | null {
     return this.cwd || null;
   }
+  /** What the files here have to offer in a message, once they were read. */
+  get listed() {
+    return this.desk.listed.of(this.folder);
+  }
+  reads = () => this.desk.listed.read(this.folder);
   /** It was a chat, and goes on in the project at `root`. */
   becomes(root: string, cwd: string) {
     this.root = root;
@@ -1787,7 +1792,8 @@ export class Conversation extends Store {
     this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
-  opens({ path, lines, isFolder, name, held }: Mention) {
+  opens({ path, lines, isFolder, name, held, called }: Mention) {
+    if (called) return;
     const home = this.inside?.of ?? this;
     // Without a side panel a file opens in the owner's editor.
     if (home.isChat) {
@@ -1808,7 +1814,11 @@ export class Conversation extends Store {
   namedIn = (text: string): Said[] => {
     const marks = this.pageMarks.named(text);
     const names = this.attachments.named(text);
-    if (!marks.length) return names;
+    if (!this.inside && !isShell(text)) {
+      const { agents = [] } = this.listed ?? {};
+      names.push(...this.attachments.agentsIn(text, (name) => agents.some((it) => it.name === name)).map((it) => calledAs("agent", it, it.path)));
+      names.push(...this.skillsIn(this.attachments, text).filter((it) => !names.some((one) => one.from < it.to && one.to > it.from)).map((it) => calledAs("skill", it, it.name)));
+    }
     return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
   };
   /** Files are being read for the draft. */
@@ -1875,13 +1885,13 @@ export class Conversation extends Store {
   async findNames(typed: string): Promise<Named> {
     const open = await this.complete({ kind: "file", typed });
     if (open) return namedOf(open);
-    const agents = this.server.ask("agents.list", { cwd: this.folder }).then((it) => it.agents, () => []);
+    const listed = this.listed ? null : this.reads();
     // The folder of a chat is empty when it begins.
     const { paths } = this.isChat ? { paths: [] } : await this.server.ask("files.find", { root: this.root, text: typed });
     const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
     return {
       files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
-      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      agents: (await listed, fitting(this.listed?.agents ?? [], typed, (it) => it.name)),
       isReading: false,
     };
   }
@@ -2166,7 +2176,7 @@ export class Conversation extends Store {
       this.run(command.slice(1), text.slice(command.length));
     };
     // Only an open session says which skills there are.
-    if (this.knownCommands || skillsOf(text).length < 2) goes();
+    if (this.desk.saysAllFor(this) || skillsOf(text).length < 2) goes();
     else void this.open().then(goes, goes);
   }
   private skillsIn = (own: Attachments, text: string): Skill[] => own.skillsIn(text, (name) => ofKind(this.knownCommands, name) === "Skill");

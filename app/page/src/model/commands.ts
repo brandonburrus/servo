@@ -109,12 +109,12 @@ const KINDS = [
 /** A kind without a heading, such as a plugin's command, stands with the skills. */
 const kindOf = (it: Servo.SlashState) => KINDS.find((one) => one.kind === it.kind) ?? SKILLS;
 
-/** Every command that can be run here, in the order that the list has them. */
-export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void): Offer[] {
+/** Every command that can be run here, in the order that the list has them. Unless `commands` `isAll`, those that the app knows are there too. */
+export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void, isAll = true): Offer[] {
   const offer = (name: string, group: string, more: Partial<Offer>, waits: boolean): Offer => ({
     id: name, name, group, drawing: drawing("slash"), put: `/${name} `, ...(waits ? {} : { act: () => run(name) }), ...more,
   });
-  const has = commands && new Set(commands.map((it) => it.name));
+  const has = commands && isAll && new Set(commands.map((it) => it.name));
   const known = KNOWN.flatMap(([group, all]) =>
     all.filter((it) => !has || has.has(it.name)).map((it) =>
       offer(

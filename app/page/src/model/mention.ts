@@ -20,6 +20,8 @@ export interface Mention {
   tip: string;
   /** What the message has of something without a path. */
   held?: { id: object | string; read: () => Promise<Content> };
+  /** It is a skill or an agent and no file. */
+  called?: "skill" | "agent";
 }
 
 export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark"> {
@@ -55,6 +57,12 @@ export function mentionOf(it: Attached): Mention {
 
 const shownBy = (name: string, id: object | string, text: string): Mention =>
   ({ isFolder: false, isTerminal: true, path: null, lines: null, name, tip: "From a terminal", held: { id, read: async () => ({ is: "words", text }) } });
+
+/** A skill or an agent that is called `name`, where the message field names it. */
+export const calledAs = (is: "skill" | "agent", { from, to, end }: { from: number; to: number; end?: number }, name: string): Said => ({
+  from, to, path: `${is} ${name}`, ...(end === undefined ? {} : { end }), called: { is, name: titled(name) },
+  mention: { isFolder: false, path: null, lines: null, name: titled(name), tip: "", called: is },
+});
 
 /** What Servo keeps of a message. */
 type Kept = Pick<Servo.UserBlock, "agents" | "files" | "attachments"> & {

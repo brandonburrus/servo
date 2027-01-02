@@ -358,6 +358,19 @@ fn a_definition_of_the_same_name_stands_before_a_program() {
         load(json!({})).program("claude-code").is_none(),
         "it is not installed"
     );
+    let host = servo_agent_plugin_sdk::HostContext::new()
+        .with_servo_home(folder.path())
+        .with_extension(found.clone());
+    let config = crate::testing::config(json!({}), host);
+    let listed = crate::writing::defined(&config, &[]).unwrap().programs;
+    let [codex] = listed.as_slice() else {
+        panic!("an app is not told of it: {listed:?}");
+    };
+    assert_eq!(codex.name, AgentProgram::Codex);
+    assert_eq!(
+        codex.description,
+        "Your own Codex, with its own sign-in and plan"
+    );
     let gone = load(json!({ "programs": { "codex": { "path": "/nowhere/codex" } } }));
     assert!(
         gone.program("codex").is_none(),

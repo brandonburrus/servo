@@ -14,6 +14,7 @@ const SPANS: Partial<Record<Typed["kind"], Decoration>> = Object.fromEntries(Obj
 }).map(([kind, name]) => [kind, Decoration.mark({ class: name })]));
 const MARK = Decoration.mark({ class: "mk2" });
 const [NAME, PAGE] = ["at", "at onpage"].map((it) => Decoration.mark({ class: it })) as [Decoration, Decoration];
+const CALLED = Decoration.mark({ class: "cmd2" });
 const inks = new Map<string, Decoration>();
 const ink = (color: string) => {
   let it = inks.get(color);
@@ -215,7 +216,7 @@ export class Markdown {
     this.colors = colors;
     for (const it of this.names) {
       if (!it.mention) {
-        all.push((it.isMark ? PAGE : NAME).range(it.from, it.to));
+        all.push((it.isMark ? PAGE : it.called ? CALLED : NAME).range(it.from, it.to));
         continue;
       }
       const one = Decoration.replace({ widget: new Named(text.slice(it.from, it.to), it) }).range(it.from, it.to);

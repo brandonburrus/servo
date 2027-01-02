@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import type { Reply } from "../test/world";
+import { type Reply, SERVO } from "../test/world";
 import { type App, inApp } from "./app";
 
 const LONG = Array.from({ length: 40 }, (_, n) => `Line ${n} of a long reply.`).join("\n\n");
@@ -61,6 +62,30 @@ test("each skill that a message names is loaded, wherever it stands", () =>
     // The model got both with the message that names them.
     expect(app.world.requests()[0]).toMatch(/<skill name=\\"greet\\">.*<skill name=\\"wave\\">/s);
   }));
+
+test("the skills and agents of a project are offered before its first message, and after it", () => {
+  const about = (name: string) => `---\nname: ${name}\ndescription: About ${name}.\n---\nDo the ${name}.`;
+  const files = { ".servo/skills/sync-main/SKILL.md": about("sync-main"), ".servo/agents/reviewer.md": about("reviewer"), "src/reviewed.ts": "1" };
+  return inApp({ files, replies: [{ text: "Hello." }, { text: "Again." }] }, async (app) => {
+    execFileSync(SERVO!, ["trust", "grant"], { cwd: app.world.project, env: app.world.env });
+    const drawn = () => app.page.run(() => [...document.querySelectorAll(".cm-content .stk .sycn")].map((it) => (it as HTMLElement).dataset.says));
+    for (const answer of ["Hello.", "Again."]) {
+      await app.page.type("/sync");
+      await app.until("the skill is offered", () => document.querySelector(".lst.open .lrow.on .lnm")?.textContent === "sync-main");
+      await app.page.press("Enter");
+      await app.page.type("then ask @rev");
+      await app.until("the agent is offered before the file", () =>
+        [...document.querySelectorAll(".lst.open .lrow .lnm")].map((it) => it.textContent).join().startsWith("reviewer,reviewed.ts"));
+      await app.page.press("Enter");
+      expect(await drawn()).toEqual(["Sync Main", "Reviewer"]);
+      await app.page.press("Enter");
+      await app.says(answer);
+    }
+    const [sent] = app.world.requests();
+    expect(sent).toContain("Do the sync-main.");
+    expect(sent).toContain("agent start --agent reviewer");
+  });
+});
 
 test("a card is answered with one click", () =>
   inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }, { run: ["touch other.txt"] }, { text: "Not made." }] }, async (app) => {
