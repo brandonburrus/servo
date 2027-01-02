@@ -6,7 +6,7 @@ import type { Conversation } from "../model/conversation";
 import { languageOf } from "../model/diff";
 import { Faces } from "../model/faces";
 import type { Request } from "../model/fixes";
-import { type PullMark, type Thread, type Tone, codeOf, countOf, isOpen, lookOf, named } from "../model/pulls";
+import { type PullMark, type Thread, type Tone, codeOf, countOf, isOpen, lookOf, nameIn } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
@@ -56,10 +56,7 @@ export function Face({ who }: { who: string | null | undefined }) {
   if (url === undefined) return <span className="av is-coming" aria-hidden="true"><span className="soon"><span className="sk"><i /></span></span></span>;
   return <span className="av" aria-hidden="true">{url ? <img src={url} alt="" draggable={false} onError={() => faces.isBroken(who!)} /> : (who ?? "?").slice(0, 1).toUpperCase()}</span>;
 }
-export const nameOf = (who: string | null | undefined, me: string | null) => {
-  const name = who ? named(who, me) : "Somebody";
-  return name === "you" ? "You" : name;
-};
+export const nameOf = (who: string | null | undefined, me: string | null) => (who ? nameIn(who, me) : "Somebody");
 
 /** What somebody wrote, with a link to the rest of a long text. */
 export function Said({ text, isCut, url }: { text: string; isCut: boolean; url: string }) {

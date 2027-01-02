@@ -230,7 +230,7 @@ A workspace is such a `root` with what the owner calls it.
 - **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, files, and artifacts.
   Neither call changes anything at GitHub. Both keep an answer for 1 minute, and ask again before that with `refresh`.
 - **`pulls.choices`** takes `root` and answers `people`, the logins that can be asked for a review, and `labels`, or `why` and `reason`. Teams are left out, since the sign-in may not list them.
-- **`pulls.change`** takes `root`, `number`, and any of `text`, `label` and `unlabel`, `ask` and `unask`, and `ready`, which ends a draft. `text` has the new text and `was`, the one that it was made from. It is refused with `changed` when
+- **`pulls.change`** takes `root`, `number`, and any of `text`, `label` and `unlabel`, `ask` and `unask`, and `state`, which makes it `draft`, `open`, or `closed`. One that is merged is refused with `invalid`, and a closed one that becomes a draft is open for a moment. `text` has the new text and `was`, the one that it was made from. It is refused with `changed` when
   GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
   A refusal names the parts that were done before it, and the same call can be made again.
 - **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.

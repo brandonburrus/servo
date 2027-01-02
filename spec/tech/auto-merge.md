@@ -100,7 +100,7 @@ command printed counts only [while one that the owner asked for is to be opened]
 | Several | Asks which ones to follow. Several can be chosen, and the current branch's is ticked. The settings are [beside the list](#what-the-owner-sees) |
 | None | [Has the model commit and open one](#opening-one), then follows it. The model looks for the work, so it is asked also when the checkout has no change |
 
-- **One that is opened later is offered, not followed.** Once the owner has [settings](#settings), Servo says it once for each: `✦ Opened #320. /auto-merge 320 tracks it`. It
+- **One that is opened later is offered, not followed.** Once the owner has [settings](#settings), Servo says it once for each: `✦ Opened #320. To have Servo take it to the merge, run /auto-merge 320`. The Mac app has a [button](mac-app.md#the-pull-requests-view) there instead of the command. It
   says this when it finds the pull request by its branch, whoever opened it, and not for one that was there when the session began to look.
 - **A pull request is followed by one session at a time.** A second one names the first.
 - **Servo names what it follows before it does anything**: the repository, the pull request, and the branch it goes into. It asks first, also when there is only one, if
@@ -400,6 +400,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | `auto_merge.push` | The commits, the turn if the model pushed with its command, and by kind and ID what it was last woken for |
 | `auto_merge.comment` | The comment by ID, and whether it was replied to and resolved |
 | `auto_merge.rerun` | The check, and its commit |
+| `auto_merge.offered` | The pull request that was opened and is not followed |
 | `auto_merge.paused`, `auto_merge.stopped` | Why |
 | `auto_merge.merged` | The commit, the method, the merge commit, and who said yes: `asked` with the time of the answer, or `auto` with the start it goes back to |
 | `auto_merge.refused` | The commit and GitHub's reason |

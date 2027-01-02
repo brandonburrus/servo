@@ -8,7 +8,8 @@ use servo_agent_plugin_sdk::protocol::{
     WorkflowFacts, WorkflowGiven, WorkflowNews,
 };
 use servo_agent_plugin_sdk::view::{
-    BlockKind, BlockPart, BlockState, CanvasNote, CommandBlock, CommandState, NoteAbout, ReplyBlock,
+    BlockKind, BlockPart, BlockState, CanvasNote, CommandBlock, CommandState, NoteAbout, PullNote,
+    ReplyBlock,
 };
 use servo_agent_plugin_sdk::{
     ErrorKind, EventPayload, GrantRequest, MemoryDid, MemoryTouch, TurnReason, WorkflowState,
@@ -1149,6 +1150,27 @@ fn a_view_of_an_mcp_server_is_a_note_and_so_is_what_it_had_done() {
         failed.0,
         "The view Errors ran mcp-errors resolve, which failed: no"
     );
+}
+
+#[test]
+fn a_pull_request_that_auto_merge_could_follow_is_a_note_with_its_number() {
+    let mut script = Script::new();
+    script.says("Go");
+    for plugin in [PullNote::PLUGIN, "other"] {
+        script.log(json!({
+            "type": "plugin.event", "plugin": plugin, "kind": PullNote::KIND,
+            "data": PullNote::new(644),
+        }));
+    }
+    let blocks = script.blocks();
+    let [_, block] = &blocks[..] else {
+        panic!("{blocks:?}")
+    };
+    let BlockKind::Note(note) = &block.kind else {
+        panic!("{block:?}")
+    };
+    assert_eq!(note.pull, Some(PullNote::new(644)));
+    assert!(block.text.starts_with("Opened #644. "), "{}", block.text);
 }
 
 #[test]

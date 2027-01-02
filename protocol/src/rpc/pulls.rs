@@ -112,9 +112,9 @@ pub struct ChangePull {
     pub ask: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unask: Vec<String>,
-    /// Mark a draft as ready for a review.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ready: bool,
+    /// Make it a draft, open, or closed, whatever it is now. A merged one stays merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<PullState>,
 }
 
 impl ChangePull {
@@ -128,7 +128,7 @@ impl ChangePull {
             unlabel: Vec::new(),
             ask: Vec::new(),
             unask: Vec::new(),
-            ready: false,
+            state: None,
         }
     }
 
@@ -138,7 +138,7 @@ impl ChangePull {
         with_unlabel => unlabel: Vec<String>,
         with_ask => ask: Vec<String>,
         with_unask => unask: Vec<String>,
-        with_ready => ready: bool,
+        with_state => state: Option<PullState>,
     );
 }
 

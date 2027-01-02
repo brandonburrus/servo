@@ -3,13 +3,13 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Conversation } from "../model/conversation";
 import type { Place } from "../model/place";
-import { lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
+import { soonOr } from "../model/soon";
 import { useStore } from "../model/store";
 import { useBelow } from "./below";
 import { Awaited } from "./Coming";
 import { Icon, Ui } from "./icons";
-import { PullIcon } from "./PullParts";
+import { PullRows } from "./PullEdit";
 
 const WIDTH = 248;
 /** From this many on, the branches can be searched. */
@@ -30,11 +30,18 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
   useBelow(isOpen, () => button.current, menu);
   useEffect(() => void at.branches.read(), [at, at.cwd]);
 
-  const open = () => {
+  const [isSeeking, setSeeking] = useState(false);
+  const open = async () => {
     // Its rows are there from the last time, and what is new comes in.
     void at.branches.read(true);
     setName(null);
     setTyped("");
+    if (!at.isNew) void at.readMerge();
+    // Whether there is something to create a pull request for is mostly known. Otherwise the menu looks for it.
+    if (at.canPull && at.merging.hasWork === null) {
+      setSeeking(true);
+      await soonOr(at.merging.seeksWork().finally(() => setSeeking(false)));
+    }
     setOpen(true);
   };
   const calls = useRef(place.branchCalls);
@@ -42,7 +49,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
     // `/branch` and `/worktree` open it.
     if (calls.current === place.branchCalls) return;
     calls.current = place.branchCalls;
-    if (button.current) open();
+    if (button.current) void open();
   }, [place.branchCalls]);
 
   useStore(at.repository);
@@ -81,7 +88,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
     <>
       <button
         ref={(it) => { button.current = it; if (it) setMain(it.closest("main")); }} type="button" className={`ib ${isNamed ? "njob" : ""}`} aria-label={`Branch ${label}`} aria-expanded={isOpen} disabled={!!doing}
-        title={doing ? `${doing}…` : `Branch ${spelled(label)}`} onClick={() => (isOpen ? close() : open())}
+        title={doing ? `${doing}…` : `Branch ${spelled(label)}`} onClick={() => (isOpen ? close() : void open())}
       >
         <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />
         {isNamed && <span className="cut">{doing ? <Awaited>{doing}…</Awaited> : spelled(label)}</span>}
@@ -115,19 +122,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
           {!found.length && <p className="mnote" style={{ padding: "6px 10px" }}>{words ? "No branch is called that" : "There is no other branch"}</p>}
         </div>
         <div className="sepl" />
-        {pull && (
-          <button
-            type="button" className="opt" title={spelled(pull.title)}
-            onClick={() => {
-              close();
-              at.pulls.show(pull.number);
-              at.showPanel(true, "Pull requests");
-            }}
-          >
-            <PullIcon of={pull} isMerging={!!at.mergeOf(pull.number)?.on} size={14} />
-            <span className="cut" style={{ flex: 1 }}>Pull request {pull.number}, {lookOf(pull.state).name.toLowerCase()}</span>
-          </button>
-        )}
+        <PullRows at={at} here={pull} isSeeking={isSeeking} close={close} />
         {/* A new worktree gets a branch of its own by itself. */}
         {!at.makesWorktree && (name === null ? row(<Icon of="BRANCH" />, "New branch", () => setName("")) : (
           <div className="opt" style={{ boxSizing: "border-box" }}>

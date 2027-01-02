@@ -1800,9 +1800,9 @@ export interface ChangePull {
   /** The names of labels to add, and to take away. */
   label?: string[];
   number: number;
-  /** Mark a draft as ready for a review. */
-  ready?: boolean;
   root: string;
+  /** Make it a draft, open, or closed, whatever it is now. A merged one stays merged. */
+  state?: PullState | null;
   /** What it says about itself from now on. */
   text?: NewPullText | null;
   unask?: string[];
@@ -7074,6 +7074,11 @@ export interface NoteBlock {
    */
   plan?: PlanNote | null;
   /**
+   * The pull request that was opened, when the line says that and auto-merge could look
+   * after it.
+   */
+  pull?: PullNote | null;
+  /**
    * What had the session go on by itself, or what it was told of while it worked, when the
    * line says that: the `kind` of the
    * `WakeTrigger`, or the id of the plugin that did it.
@@ -9401,6 +9406,11 @@ export interface PullLeftOut {
   commits: number;
   files: number;
   reviews: number;
+}
+
+/** Which pull request of the session a `NoteBlock` offers to auto-merge. */
+export interface PullNote {
+  number: number;
 }
 
 export interface PullReview {

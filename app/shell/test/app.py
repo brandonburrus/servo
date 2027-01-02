@@ -179,6 +179,14 @@ class App:
         click((left + right) / 2, (top + bottom) / 2)
         return True
 
+    def has_part(self, name: str) -> bool:
+        """Whether the side panel has the part `name`, as a tab or in the menu of what can be opened."""
+        if not self.press("Open a tab"):
+            return False
+        # The menu grows out of its button.
+        time.sleep(0.5)
+        return self.find(name, seconds=3) is not None
+
     def sizes(self, width: float, height: float) -> None:
         size = Ax.AXValueCreate(Ax.kAXValueCGSizeType, Quartz.CGSizeMake(width, height))
         Ax.AXUIElementSetAttributeValue(self.window, "AXSize", size)
@@ -319,6 +327,7 @@ def goes_through(app: App, theme: str, address: str) -> None:
     key(RETURN)
     check(says("the session answers"), app.find("Hi there", seconds=40, starts=True) is not None)
     key(B, COMMAND | OPTION)
+    app.has_part("Browser")
     app.press("Browser")
     app.press("Address", "AXTextField")
     write(address)
@@ -430,9 +439,11 @@ def sets(app: App, theme: str) -> None:
 
     turn("off")
     seen(says("the page is gone when the browser is off"), lambda count, _: count < 500)
-    check(says("and there is no way to it"), app.find("Address", "AXTextField", seconds=1) is None and app.find("Browser", seconds=1) is None)
+    check(says("and there is no way to it"), app.find("Address", "AXTextField", seconds=1) is None and not app.has_part("Browser") and app.find("Terminal", "AXMenuItem", seconds=1) is not None)
+    key(ESCAPE)
     turn("on")
-    check(says("the way to it is back when it is on"), app.find("Browser") is not None)
+    check(says("the way to it is back when it is on"), app.has_part("Browser"))
+    key(ESCAPE)
 
 
 @contextlib.contextmanager

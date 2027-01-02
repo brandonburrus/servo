@@ -10,8 +10,8 @@ use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CanvasNote, CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock,
     HookBlock, McpViewNews, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock,
-    Problem, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock,
-    TurnEndBlock, UserBlock, WarningBlock,
+    Problem, PullNote, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock,
+    ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_plugin_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
@@ -1146,6 +1146,11 @@ impl Fold {
                 }
                 if let Some(news) = McpViewNews::read(plugin, kind, data) {
                     return self.mcp_view(news);
+                }
+                if let Some(pull) = PullNote::read(plugin, kind, data) {
+                    let note = NoteBlock::new(NoteAbout::Other).with_pull(Some(pull));
+                    self.add(BlockKind::Note(note), pull.text());
+                    return;
                 }
                 match WorkflowNews::read(plugin, kind, data) {
                     Some(WorkflowNews::Asked {

@@ -839,6 +839,43 @@ pub struct NoteBlock {
     /// The view of an MCP server that came with a call, when the line stands for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_view: Option<McpViewFacts>,
+    /// The pull request that was opened, when the line says that and auto-merge could look
+    /// after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullNote>,
+}
+
+/// Which pull request of the session a [`NoteBlock`] offers to auto-merge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PullNote {
+    pub number: u64,
+}
+
+impl PullNote {
+    /// What the plugin that looks after pull requests records when it offers one.
+    pub const PLUGIN: &str = "auto_merge";
+    pub const KIND: &str = "auto_merge.offered";
+
+    #[must_use]
+    pub const fn new(number: u64) -> Self {
+        Self { number }
+    }
+
+    /// Read it from a `plugin.event`, and `None` from any other.
+    #[must_use]
+    pub fn read(plugin: &str, kind: &str, data: &serde_json::Value) -> Option<Self> {
+        let is_one = plugin == Self::PLUGIN && kind == Self::KIND;
+        is_one.then(|| Self::deserialize(data).ok())?
+    }
+
+    /// The line for a surface where commands are typed.
+    #[must_use]
+    pub fn text(self) -> String {
+        let Self { number } = self;
+        format!("Opened #{number}. To have Servo take it to the merge, run /auto-merge {number}")
+    }
 }
 
 /// Which canvas a [`NoteBlock`] is about, and how often its page had been replaced then.
@@ -914,6 +951,7 @@ impl NoteBlock {
             woken_by: None,
             canvas: None,
             mcp_view: None,
+            pull: None,
         }
     }
 
@@ -928,6 +966,7 @@ impl NoteBlock {
         with_woken_by => woken_by: Option<String>,
         with_canvas => canvas: Option<CanvasNote>,
         with_mcp_view => mcp_view: Option<McpViewFacts>,
+        with_pull => pull: Option<PullNote>,
     );
 }
 

@@ -155,7 +155,7 @@ test("the chats have a section of their own, and one can become a project", asyn
     return Math.round(range.getBoundingClientRect().left);
   }));
   expect(new Set(lefts).size).toBe(1);
-  expect(await page.run(() => !!document.querySelector('[aria-label="Show the side panel"], header [aria-label^="Branch"]'))).toBe(false);
+  expect(await page.run(() => !!document.querySelector('header [aria-label^="Branch"]'))).toBe(false);
   const button = 'header button[aria-haspopup="dialog"]';
   await isUnder(button, "left");
   await click(button);
@@ -224,7 +224,8 @@ test("the card beside a session has two lines of its latest reply", async () => 
 
 test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
   await open("scene=thought");
-  await click(".mdin");
+  // A click can miss the field, since the side panel opens by itself and makes it narrower.
+  await until("the field has the focus", () => !!document.activeElement?.matches(".mdin"));
   // Rows come and go, and none may stay behind.
   for (const typed of ["@", "s", "", "r", "e", ""]) {
     await (typed ? page.type(typed) : page.press("Backspace"));

@@ -257,6 +257,75 @@ test("the menu above the conversation creates the pull request, and says how", a
   expect(await texts(".pst")).toEqual(["Open"]);
 });
 
+test("the state of a pull request changes on its chip until it is merged", async () => {
+  await pulls();
+  const chip = ".prm .pst";
+  const ticked = () => page.run(() => document.querySelector('[aria-label="State of the pull request"] [aria-pressed=true]')?.textContent);
+  expect(await texts(chip)).toEqual(["Draft"]);
+  await click(chip);
+  await isLevel("the states of a pull request", true);
+  expect(await ticked()).toBe("Draft");
+  for (const name of ["Open", "Closed", "Draft"]) {
+    await click('[aria-label="State of the pull request"] .opt', name);
+    await wait(300);
+    expect(await texts(chip)).toEqual([name]);
+    await isLevel(`a pull request that is ${name}`);
+    await click(chip);
+  }
+  await pulls("&refuses=pulls.change");
+  await click(chip);
+  await click('[aria-label="State of the pull request"] .opt', "Closed");
+  await wait(300);
+  expect(await texts(chip)).toEqual(["Draft"]);
+  expect((await texts("header .pno")).length).toBe(1);
+  await isLevel("a state that GitHub refused");
+  await pulls("&wait=pulls.change");
+  await click(chip);
+  await click('[aria-label="State of the pull request"] .opt', "Open");
+  expect(await texts(chip)).toEqual(["Opening"]);
+  await open("scene=reading&github=servo");
+  await click(".side .row", "Say when a webhook");
+  await showPanel();
+  await wait(400);
+  await tab("Pull requests");
+  await until("the merged one is there", () => document.querySelector(".pst")?.textContent === "Merged");
+  expect(await page.run(() => document.querySelector(".pst")!.tagName)).toBe("SPAN");
+});
+
+test("the menu of the branch creates the pull request, and turns Auto-Merge on", async () => {
+  const branch = 'button[aria-label^="Branch "]';
+  const rows = async () => (await texts('.pop.on[aria-label="Branch"] .opt')).filter((it) => /PR|Pull|Auto/.test(it));
+  await open("scene=reading&github=servo&makes=600&branch=main");
+  await click(".side .row", "Fix flaky login test");
+  await wait(300);
+  await click(branch);
+  await wait(300);
+  expect(await rows()).toEqual(["Create PR", "Create PR with Auto-Merge"]);
+  await isLevel("creating a pull request from the menu of the branch", true);
+  await click('[aria-label="Branch"] .opt', "Create PR with Auto-Merge");
+  await wait(1500);
+  expect(await texts(".amt b")).toEqual(["Auto-Merge is on"]);
+  await click(branch);
+  await wait(300);
+  expect(await rows()).toEqual(["Pull request 413, open", "Auto-Merge"]);
+
+  await open("scene=reading&github=servo&asks");
+  await click(branch);
+  await click('[aria-label="Branch"] [role=switch]');
+  await wait(300);
+  await isLevel("what the owner has to know first, in the menu of the branch", true);
+  await click('[aria-label="Branch"] .ch', "Turn it on");
+  await wait(300);
+  expect(await page.run(() => document.querySelector('[aria-label="Branch"] [role=switch]')!.getAttribute("aria-checked"))).toBe("true");
+  await isLevel("Auto-Merge in the menu of the branch", true);
+
+  await open("scene=reading&github=servo&unchanged&branch=main");
+  await click(".side .row", "Fix flaky login test");
+  await click(branch);
+  await wait(600);
+  expect(await rows()).toEqual([]);
+});
+
 test("without work of its own a session offers no pull request", async () => {
   const start = async (more: string) => {
     await open(`scene=reading&github=servo${more}`);
@@ -363,4 +432,47 @@ test("the menu of a project low in the window stands above its button, where a s
   const { top, menu } = await at();
   await page.size(1440, 900);
   expect(Math.round(top - menu!.bottom)).toBe(6);
+});
+
+test("a link to a pull request is its number in a sentence, and a row on a line of its own", async () => {
+  await open("scene=links&github=servo");
+  await until("the rows say how they stand", () => [...document.querySelectorAll(".lkr")].some((it) => it.textContent!.includes("3 of 5 checks")));
+  expect(await texts(".lkp")).toEqual(["#409", "#409", "tools#12", "#407"]);
+  expect(await texts(".lkr")).toEqual(["Limit requests per API key #412 1 failed +44 −2", "Log slow queries #405 3 of 5 checks +1 −0", "Update 5 packages website#88", "Say when a webhook delivery is given up #401 Merged +1 −0"]);
+  await isLevel("links to pull requests", true);
+  await page.move(await page.run(() => {
+    const box = document.querySelectorAll(".lkp")[1]!.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }));
+  await until("the card opens", () => !!document.querySelector(".lkc dl"));
+  expect((await texts(".lkc"))[0]).toContain("Waits for your review");
+  await isLevel("the card of a link to a pull request", true);
+  await click(".lkr", "Log slow queries");
+  await until("it is in the panel", () => document.querySelector("aside .prt")?.textContent?.includes("#405") ?? false);
+});
+
+test("without a sign-in to GitHub, links to pull requests stay small", async () => {
+  await open("scene=links&github=out");
+  await wait(300);
+  expect(await texts(".lkr")).toEqual([]);
+  expect((await texts(".lkp")).length).toBe(8);
+  await isLevel("links to pull requests without a sign-in", true);
+});
+
+test("a pull request that the model opened in its own way", async () => {
+  for (const asks of ["", "&asks"]) {
+    await open(`scene=offered&github=servo${asks}`);
+    await until("it has its title", () => !!document.querySelector(".pof b"));
+    await isLevel("the offer");
+    await click(".pof .ch", "Turn on Auto-Merge");
+    if (asks) {
+      await until("it asks first", () => !!document.querySelector(".pof .pagr"));
+      await isLevel("what it asks first");
+      await click(".pof .ch", "Turn it on");
+    }
+    await until("it is on", () => !!document.querySelector(".pofo"));
+    await isLevel("the offer that was taken");
+  }
+  await click(".poft");
+  await until("it is open beside", () => !!document.querySelector("aside .prt"));
 });

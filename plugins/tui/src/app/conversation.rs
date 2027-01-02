@@ -2,6 +2,7 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::permission::spell::spell;
 use super::*;
 use servo_agent_plugin_sdk::protocol::RunningWorkflow;
+use servo_agent_plugin_sdk::view::PullNote;
 use servo_agent_plugin_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, asked_line, ended_caption, held_line, hook_caption,
@@ -1080,6 +1081,10 @@ impl Conversation {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
             EventPayload::PluginEvent { plugin, kind, data } => {
+                if let Some(pull) = PullNote::read(&plugin, &kind, &data) {
+                    self.feedback(pull.text());
+                    return true;
+                }
                 match WorkflowNews::read(&plugin, &kind, &data) {
                     Some(WorkflowNews::Asked { workflow, line, .. }) if line.starts_with('/') => {
                         self.asked_for_workflow(&workflow, line)
