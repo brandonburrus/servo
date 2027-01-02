@@ -9,7 +9,7 @@ use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStor
 use servo_agent_plugin_sdk::changes::AROUND;
 use servo_agent_plugin_sdk::protocol::rpc::{
     BranchRow, Branches, EntryKind, FindNamed, FoundNamed, ListBranches, MoveToWorktree,
-    MovedToWorktree, Named, NamedBranch, NamedCommit, NamedThing, ReadUncommitted,
+    MovedToWorktree, Named, NamedBranch, NamedChange, NamedCommit, NamedThing, ReadUncommitted,
     ReadUncommittedFile, SwitchBranch, WorktreeRow,
 };
 use servo_agent_plugin_sdk::{
@@ -191,15 +191,16 @@ pub(super) async fn named(app: Arc<App>, asked: FindNamed) -> Result<FoundNamed>
         let Some(checkout) = checkout.filter(|checkout| checkout.root == root) else {
             return Ok(FoundNamed::new(root, found));
         };
-        let commits = named::commits(&root, &left).map_err(from_git)?;
+        // A repository that git refuses still has its files.
+        let commits = named::commits(&root, &left).unwrap_or_default();
         left.retain(|name| !commits.iter().any(|one| one.name == *name));
         found.extend(commits.into_iter().map(|it| {
+            let changed = it.changed;
+            let changed = changed.map(|it| NamedChange::new(it.files, it.added, it.removed));
             let commit = NamedCommit::new(it.id, it.title, it.author, it.at);
-            let commit = commit.with_files(it.files).with_added(it.added);
-            let thing = NamedThing::Commit(commit.with_removed(it.removed));
-            Named::new(it.name, thing)
+            Named::new(it.name, NamedThing::Commit(commit.with_changed(changed)))
         }));
-        let branches = named::branches(&checkout, &left).map_err(from_git)?;
+        let branches = named::branches(&checkout, &left).unwrap_or_default();
         found.extend(branches.into_iter().map(|it| {
             let branch = NamedBranch::new(it.title, it.at).with_current(it.current);
             let branch = branch.with_local(it.local).with_pushed(it.pushed);

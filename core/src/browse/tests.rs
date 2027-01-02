@@ -496,3 +496,14 @@ fn a_file_is_known_by_its_path_and_by_the_end_of_it() {
     );
     assert!(browse.ending(&[]).is_empty());
 }
+
+#[test]
+fn a_file_is_not_called_the_only_one_when_some_were_not_looked_at() {
+    let project = Project::with(&[("a/page.ts", "")]);
+    fs::create_dir(project.path("many")).unwrap();
+    for n in 0..crate::names::index::SCAN_LIMIT {
+        fs::File::create(project.path(&format!("many/{n}"))).unwrap();
+    }
+    assert_eq!(project.browse().ending(&["page.ts"]), [None]);
+    assert_eq!(project.browse().kind("a/page.ts"), Some(EntryKind::File));
+}

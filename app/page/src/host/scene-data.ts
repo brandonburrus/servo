@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { LIMIT } from "./scene-changes";
+import { LIMIT } from "./scene-files";
 
 /** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
 export interface Scene {

@@ -90,10 +90,32 @@ pub struct NamedCommit {
     pub author: String,
     /// When it was made, in RFC 3339.
     pub at: String,
-    /// How many files it changed, compared with its first parent.
+    /// What it changed, compared with its first parent. Missing when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<NamedChange>,
+}
+
+/// How much a commit changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct NamedChange {
+    /// How many files.
     pub files: u64,
+    /// How many lines.
     pub added: u64,
     pub removed: u64,
+}
+
+impl NamedChange {
+    #[must_use]
+    pub fn new(files: u64, added: u64, removed: u64) -> Self {
+        Self {
+            files,
+            added,
+            removed,
+        }
+    }
 }
 
 impl NamedCommit {
@@ -109,16 +131,12 @@ impl NamedCommit {
             title: title.into(),
             author: author.into(),
             at: at.into(),
-            files: 0,
-            added: 0,
-            removed: 0,
+            changed: None,
         }
     }
 
     with_fields!(
-        with_files => files: u64,
-        with_added => added: u64,
-        with_removed => removed: u64,
+        with_changed => changed: Option<NamedChange>,
     );
 }
 

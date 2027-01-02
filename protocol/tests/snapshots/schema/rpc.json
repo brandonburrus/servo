@@ -12661,14 +12661,37 @@
       ],
       "type": "object"
     },
-    "NamedCommit": {
-      "description": "What a commit is about.",
+    "NamedChange": {
+      "description": "How much a commit changed.",
       "properties": {
         "added": {
+          "description": "How many lines.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
+        "files": {
+          "description": "How many files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "NamedCommit": {
+      "description": "What a commit is about.",
+      "properties": {
         "at": {
           "description": "When it was made, in RFC 3339.",
           "type": "string"
@@ -12676,20 +12699,20 @@
         "author": {
           "type": "string"
         },
-        "files": {
-          "description": "How many files it changed, compared with its first parent.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+        "changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NamedChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it changed, compared with its first parent. Missing when that is not known."
         },
         "id": {
           "description": "Its whole hash.",
           "type": "string"
-        },
-        "removed": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
         },
         "title": {
           "description": "The first line of its message.",
@@ -12700,10 +12723,7 @@
         "id",
         "title",
         "author",
-        "at",
-        "files",
-        "added",
-        "removed"
+        "at"
       ],
       "type": "object"
     },

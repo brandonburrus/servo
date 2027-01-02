@@ -1,6 +1,6 @@
 import type { Table } from "mdast";
 import type * as Servo from "servo-protocol";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "../src/model/rich";
 import { Spoken, askedFor, colorOf, commitAt, csvOf, fenceOf, isLong, nextSort, numberIn, orderOf, piecesOf, placeIn, tableSource } from "../src/model/spoken";
 
@@ -38,6 +38,10 @@ describe("names", () => {
   test("what CSS takes as a color is one, and a short number is not", () => {
     for (const it of ["#46a3e3", "#46a3e380", "#46A3E3", "rgb(1, 2, 3)", "rgba(70, 163, 227, 0.35)", "hsl(210deg 50% 40%)", "oklch(0.7 0.1 210)"]) expect(colorOf(it), it).toBe(it);
     for (const it of ["#123", "#1234", "#46a3e", "red", "rgb(var(--x))", "url(https://example.com)", "#46a3e3;x"]) expect(colorOf(it), it).toBeNull();
+    const gap = " ".repeat(400);
+    const began = performance.now();
+    expect(colorOf(`rgb(1${gap}1${gap}1${gap}x)`)).toBeNull();
+    expect(performance.now() - began).toBeLessThan(50);
   });
 });
 
@@ -84,6 +88,9 @@ describe("tables", () => {
     const text = "Words.\n\n| A | B |\n|:--|--:|\n| `x` | 1 |\n| a\\|b | 2 |\n";
     const table = parse(text).children.find((it) => it.type === "table") as Table;
     expect(tableSource(table, [1, 0], text)).toBe("| A | B |\n| :--- | ---: |\n| a\\|b | 2 |\n| `x` | 1 |");
+    const open = "a | b |\n--|--\nc | d\n";
+    const half = parse(open).children[0] as Table;
+    expect(tableSource(half, [0], open)).toBe("| a | b |\n| --- | --- |\n| c | d |");
     expect(csvOf([["A", "B"], ['say "hi"', "1,5"]])).toBe('A,B\r\n"say ""hi""","1,5"');
   });
 });
@@ -99,7 +106,9 @@ describe("what Servo knows", () => {
     };
     return { asked, known, it: new Spoken(() => ({ ask }) as never, folder) };
   };
-  const later = () => new Promise((done) => setTimeout(done, 0));
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const later = () => vi.advanceTimersByTimeAsync(0);
 
   test("names that are drawn together are asked for together, and once", async () => {
     const { it, asked } = made();
@@ -115,18 +124,39 @@ describe("what Servo knows", () => {
     expect(asked).toHaveLength(1);
   });
 
-  test("what was nothing is asked for again once files changed", async () => {
+  test("what was nothing is asked for again once files changed, and a branch too", async () => {
     const { it, asked, known } = made();
-    it.ask("b.ts");
+    for (const name of ["a.ts", "b.ts"]) it.ask(name);
     await later();
     known.add("b.ts");
     it.touch();
-    it.ask("b.ts");
+    it.touch();
+    expect(it.age).toBe(0);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(it.age).toBe(1);
+    for (const name of ["a.ts", "b.ts"]) it.ask(name);
     await later();
-    expect(asked).toEqual([["b.ts"], ["b.ts"]]);
+    expect(asked).toEqual([["a.ts", "b.ts"], ["b.ts"]]);
     expect(it.of("b.ts")).toEqual(file("b.ts"));
+  });
+
+  test("in another folder all is asked for again, and shown until the answer comes", async () => {
+    const { it, asked, known } = made();
+    it.ask("a.ts");
+    await later();
+    const was = it.of("a.ts");
     it.forget();
-    expect(it.of("b.ts")).toBeNull();
+    expect(it.age).toBe(1);
+    expect(it.of("a.ts")).toBe(was);
+    it.ask("a.ts");
+    await later();
+    expect(it.of("a.ts"), "the same answer changes nothing").toBe(was);
+    known.clear();
+    it.forget();
+    it.ask("a.ts");
+    await later();
+    expect(it.of("a.ts")).toBeNull();
+    expect(asked).toHaveLength(3);
   });
 
   test("more than 200 go in parts, and an answer for another folder is dropped", async () => {

@@ -1,7 +1,7 @@
 import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
-import { CHART, CODE } from "./scene-files";
-import { LIMIT, TESTS } from "./scene-changes";
+import { CHART, CODE, LIMIT } from "./scene-files";
+import { TESTS } from "./scene-changes";
 
 const banner = (ground: string, ink: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180"><rect width="800" height="180" rx="16" fill="${ground}"/><text x="400" y="112" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="${ink}">api</text></svg>`;
@@ -88,8 +88,8 @@ impl<S: Service> Service for Guard<S> {
 };
 
 const COMMITS = [
-  { id: "1c9c4a40ce9fa069b997f55db98b44e06572169e", title: "Read the key once", author: "Sam", at: hours(2), files: 1, added: 4, removed: 9 },
-  { id: "e07b31d5a92f4c8eb6d3107f5a9c2e84d1b6f730", title: "Limit each key to 100 requests a minute", author: "Sam", at: hours(0.2), files: 4, added: 86, removed: 3 },
+  { id: "1c9c4a40ce9fa069b997f55db98b44e06572169e", title: "Read the key once", author: "Sam", at: hours(2), changed: { files: 1, added: 4, removed: 9 } },
+  { id: "e07b31d5a92f4c8eb6d3107f5a9c2e84d1b6f730", title: "Limit each key to 100 requests a minute", author: "Sam", at: hours(0.2), changed: { files: 4, added: 86, removed: 3 } },
 ];
 function hours(ago: number) {
   return new Date(Date.now() - ago * 3_600_000).toISOString();

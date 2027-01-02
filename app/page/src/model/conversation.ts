@@ -2541,7 +2541,7 @@ export class Conversation extends Store {
     this.base = null;
     void this.branches.read();
     this.files.touch();
-    this.spoken.touch();
+    this.spoken.forget();
     this.changes.starts();
     this.usualMode = null;
     this.hasUsual = false;

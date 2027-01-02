@@ -50,9 +50,11 @@ export function commitAt(url: string): { repository: string; sha: string } | nul
   return repository && sha ? { repository, sha } : null;
 }
 
-const COLOR = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|hsl)a?\(\s*[\d.]+(?:deg)?%?(?:\s*[,\s/]\s*[\d.]+%?){2,3}\s*\)|(?:oklch|oklab|lab|lch|hwb)\(\s*-?[\d.]+(?:deg)?%?(?:\s*[\s/]\s*-?[\d.]+(?:deg)?%?){2,3}\s*\))$/i;
+const SEP = String.raw`(?:\s*[,/]\s*|\s+)`;
+const PART = String.raw`-?[\d.]+(?:deg|%)?`;
+const COLOR = new RegExp(`^(?:#(?:[\\da-f]{3,4}|[\\da-f]{6}|[\\da-f]{8})|(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\\(\\s*${PART}(?:${SEP}${PART}){2,3}\\s*\\))$`, "i");
 /** The color that `code` is, as CSS has it. `#123` alone is more often a number than a color. */
-export const colorOf = (code: string): string | null => (COLOR.test(code) && !/^#\d{3,4}$/.test(code) ? code : null);
+export const colorOf = (code: string): string | null => (code.length < 80 && COLOR.test(code) && !/^#\d{3,4}$/.test(code) ? code : null);
 
 /** The language of a fence, and the file that it says its code is of. */
 export function fenceOf({ lang, meta }: Pick<Code, "lang" | "meta">): { language: string | null; file: string | null } {
@@ -108,7 +110,8 @@ const MARKS = { left: ":---", right: "---:", center: ":---:", none: "---" };
 export function tableSource({ children, align }: Table, ordered: number[], source: string): string {
   const own = (it: Table["children"][number]) => {
     const text = source.slice(it.position?.start.offset ?? 0, it.position?.end.offset ?? 0).trim();
-    return text.startsWith("|") ? text : `| ${text} |`;
+    // Either of the two outer ones can be left out.
+    return `${text.startsWith("|") ? "" : "| "}${text}${/(?<!\\)\|$/.test(text) && text.length > 1 ? "" : " |"}`;
   };
   const [head, ...rows] = children;
   const line = `| ${head!.children.map((_, n) => MARKS[align?.[n] ?? "none"]).join(" | ")} |`;
@@ -119,15 +122,28 @@ export const csvOf = (rows: string[][]) => rows.map((it) => it.map(quoted).join(
 
 // What Servo knows of the names
 
+/** What was nothing is asked for again after so long, in milliseconds. */
 const AGAIN = 10_000;
+/** What changes files does so several times in a row. */
+const SETTLES = 500;
 /** So many go to Servo at once. */
 const MOST = 200;
 
+interface Known {
+  at: number;
+  it: Servo.Named | null;
+  /** It may be something else by now. It is shown until Servo says so. */
+  isOld: boolean;
+}
+
 /** Which names in the replies of a session are files, commits, and branches of its project. */
 export class Spoken extends Store {
-  private known = new Map<string, { at: number; it: Servo.Named | null }>();
+  /** Goes up when what is shown should be asked for again. */
+  age = 0;
+  private known = new Map<string, Known>();
   private asked = new Set<string>();
   private isSoon = false;
+  private settles: ReturnType<typeof setTimeout> | null = null;
   /** The top of the project that the files are in. */
   private root = "";
 
@@ -136,14 +152,13 @@ export class Spoken extends Store {
   }
 
   of = (name: string): Servo.Named | null => this.known.get(name)?.it ?? null;
-
   /** The whole path of a file that Servo knows. */
   whole = (path: string) => `${this.root}/${path}`;
 
   /** Find out what `name` is. What was nothing a while ago can be something now. */
   ask(name: string) {
     const was = this.known.get(name);
-    if (this.asked.has(name) || (was && (was.it || performance.now() - was.at < AGAIN))) return;
+    if (this.asked.has(name) || (was && !was.isOld && (was.it || performance.now() - was.at < AGAIN))) return;
     this.asked.add(name);
     if (this.isSoon) return;
     this.isSoon = true;
@@ -161,14 +176,19 @@ export class Spoken extends Store {
       const some = names.slice(at, at + MOST);
       try {
         const { root, found } = await this.server().ask("workspaces.named", { folder, names: some });
-        // The session went to another folder in the meantime.
+        // The session went to another folder in the meantime, where they are asked for again.
         if (folder !== this.folder()) return;
         this.root = root;
         const now = performance.now();
-        for (const name of some) this.known.set(name, { at: now, it: null });
-        for (const it of found) this.known.set(it.name, { at: now, it });
+        const all = new Map(found.map((it) => [it.name, it]));
+        for (const name of some) {
+          const it = all.get(name) ?? null;
+          const was = this.of(name);
+          // One that is the same stays the same, with the card that is open for it.
+          this.known.set(name, { at: now, it: JSON.stringify(was) === JSON.stringify(it) ? was : it, isOld: false });
+        }
       } catch {
-        // They stay the code that they are.
+        // They stay what they are.
         continue;
       }
       this.changed();
@@ -177,11 +197,17 @@ export class Spoken extends Store {
 
   /** It is another folder now. */
   forget() {
-    this.known.clear();
+    for (const it of this.known.values()) it.isOld = true;
+    this.age += 1;
     this.changed();
   }
-  /** Files came and went, or another branch is there. */
+  /** Files came and went, or a branch moved. A commit is always the same, and a file that is gone says so when it opens. */
   touch() {
-    for (const [name, { it }] of this.known) if (!it) this.known.delete(name);
+    this.settles ??= setTimeout(() => {
+      this.settles = null;
+      for (const it of this.known.values()) if (!it.it || it.it.thing.is === "branch") it.isOld = true;
+      this.age += 1;
+      this.changed();
+    }, SETTLES);
   }
 }

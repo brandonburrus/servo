@@ -6776,17 +6776,24 @@ export interface NamedBranch {
   title: string;
 }
 
+/** How much a commit changed. */
+export interface NamedChange {
+  /** How many lines. */
+  added: number;
+  /** How many files. */
+  files: number;
+  removed: number;
+}
+
 /** What a commit is about. */
 export interface NamedCommit {
-  added: number;
   /** When it was made, in RFC 3339. */
   at: string;
   author: string;
-  /** How many files it changed, compared with its first parent. */
-  files: number;
+  /** What it changed, compared with its first parent. Missing when that is not known. */
+  changed?: NamedChange | null;
   /** Its whole hash. */
   id: string;
-  removed: number;
   /** The first line of its message. */
   title: string;
 }

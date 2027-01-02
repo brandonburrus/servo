@@ -563,6 +563,8 @@ struct With<'a> {
     stdout_limit: Option<usize>,
     /// What it reads.
     stdin: &'a [u8],
+    /// How long it may take, when that is less than usual.
+    limit: Option<Duration>,
 }
 
 /// Make the folder at `dir` a repository, without a commit.
@@ -605,7 +607,8 @@ fn run_git_with(
         };
     }
     command.envs(with.env.iter().copied());
-    finished(&mut command, args, with.stdout_limit, with.stdin)
+    let limit = with.limit.unwrap_or(GIT_TIMEOUT);
+    finished_within(limit, &mut command, args, with.stdout_limit, with.stdin)
 }
 
 /// Run `command`, a git with `args` that reads `stdin`: see [`run_git_with`].
@@ -615,7 +618,17 @@ fn finished(
     stdout_limit: Option<usize>,
     stdin: &[u8],
 ) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
-    let run = run_command_limited(command, GIT_TIMEOUT, stdout_limit, stdin);
+    finished_within(GIT_TIMEOUT, command, args, stdout_limit, stdin)
+}
+
+fn finished_within(
+    limit: Duration,
+    command: &mut Command,
+    args: &[&str],
+    stdout_limit: Option<usize>,
+    stdin: &[u8],
+) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
+    let run = run_command_limited(command, limit, stdout_limit, stdin);
     let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {

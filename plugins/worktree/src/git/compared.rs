@@ -214,6 +214,7 @@ impl Compared {
             "log",
             "-1",
             "--no-show-signature",
+            "--no-mailmap",
             "--format=%H%n%P%n%s",
             &format!("{id}^{{commit}}"),
             "--",

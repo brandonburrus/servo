@@ -22,9 +22,10 @@ const nothing = () => () => {};
 /** What `name` is in the project of the conversation around this. Nothing outside of one, and until Servo said it. */
 export function useSpoken(name: string | null): Servo.Named | null {
   const spoken = useContext(PullsNear)?.at.spoken ?? null;
+  const age = useSyncExternalStore(spoken?.subscribe ?? nothing, () => spoken?.age ?? 0);
   useLayoutEffect(() => {
     if (name) spoken?.ask(name);
-  }, [spoken, name]);
+  }, [spoken, name, age]);
   return useSyncExternalStore(spoken?.subscribe ?? nothing, () => (name && spoken?.of(name)) || null);
 }
 
@@ -102,9 +103,11 @@ const CommitCard = ({ it, commit }: { it: Element; commit: Servo.NamedCommit }) 
   <CardAt it={it} label="About this commit">
     <b>{spelled(commit.title)}</b>
     <p>{spelled(commit.author)}, {sinceOf(commit.at)}</p>
-    <dl>
-      <div><dt>Changes</dt><dd><span>{commit.files === 1 ? "1 file" : `${commit.files.toLocaleString()} files`}</span><span className="lkq"><Changed of={commit} /></span></dd></div>
-    </dl>
+    {commit.changed && (
+      <dl>
+        <div><dt>Changes</dt><dd><span>{commit.changed.files === 1 ? "1 file" : `${commit.changed.files.toLocaleString()} files`}</span><span className="lkq"><Changed of={commit.changed} /></span></dd></div>
+      </dl>
+    )}
     <small className="cut lksha">{commit.id}</small>
   </CardAt>
 );

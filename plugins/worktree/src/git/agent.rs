@@ -258,6 +258,7 @@ impl Repo {
             )
             .collect();
         let with = With {
+            limit: None,
             settings: &self.settings,
             env: &env,
             stdout_limit: None,

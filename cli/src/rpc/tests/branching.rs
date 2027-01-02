@@ -174,7 +174,7 @@ fn what_a_reply_names_is_found_in_its_project() {
                 (&commit["is"], &commit["id"]),
                 (&json!("commit"), &json!(head))
             );
-            assert_eq!(commit["files"], 1, "{commit}");
+            assert_eq!(commit["changed"]["files"], 1, "{commit}");
             let branch = of("feature/sheds");
             assert_eq!(
                 (&branch["is"], &branch["local"]),
