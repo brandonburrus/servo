@@ -32,6 +32,7 @@ export const ACTIONS: { name: string; actions: Action[] }[] = [
       { id: "find-next", name: "Find next", usual: "Cmd+KeyG" }, { id: "find-previous", name: "Find previous", usual: "Shift+Cmd+KeyG" },
       { id: "model", name: "Choose the model" }, { id: "effort", name: "Choose the effort" },
       { id: "run-script", name: "Run or stop a script", usual: "Cmd+KeyR" }, { id: "open-in", name: "Open in another app", usual: "Shift+Cmd+KeyO" },
+      { id: "larger", name: "Make the message field larger or smaller", usual: "Shift+Cmd+KeyE", isOfPage: true },
       { id: "dictate", name: "Dictate", usual: "Ctrl+KeyT", isOfPage: true },
     ],
   },

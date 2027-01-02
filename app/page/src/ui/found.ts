@@ -48,6 +48,16 @@ export function lightUp(all: Range[], now: Range | null, where: "" | "file-" = "
 }
 export const lightOff = () => lightUp([], null);
 
+/** The folded part that hides `range`, the outermost when one is in another. */
+export function foldOver(range: Range, outer: Element): HTMLDetailsElement | null {
+  let found: HTMLDetailsElement | null = null;
+  let from: Element | null = null;
+  for (let it = range.startContainer.parentElement; it && it !== outer; from = it, it = it.parentElement) {
+    if (it instanceof HTMLDetailsElement && !it.open && from?.localName !== "summary") found = it;
+  }
+  return found;
+}
+
 /** Bring `range` into view in the boxes between it and `outer`, which scroll on their own. */
 export function reveal(range: Range, outer: Element) {
   for (let it = range.startContainer.parentElement; it && it !== outer; it = it.parentElement) {

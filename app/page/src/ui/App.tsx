@@ -220,6 +220,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       if (running.length) setQuits({ working: [], running, again: true });
       else leave(true);
     };
+    desk.goes = (session) => void place.open(session);
     desk.notices.opens = (session) => place.open(session);
     place.finds = (at, seq, text) => at.find.openAt(seq, text);
     menu.current = acts;

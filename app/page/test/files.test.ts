@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Conversation } from "../src/model/conversation";
-import { Files, type KeptTabs, type Open, Shown, type TabStore, apart, linked } from "../src/model/files";
+import { Files, type KeptTabs, type Open, Shown, type TabStore, apart, leadOf, linked, titleAt } from "../src/model/files";
 import { Named } from "../src/model/named";
 import { Problem, type Server } from "../src/model/server";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
@@ -403,4 +403,41 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       expect(it.branchLabel).toBe(it.branches.now?.current);
       expect(it.canMove).toBe(false);
     }));
+});
+
+describe("a link in a Markdown file", () => {
+  test("leads to a file, a folder, a part, or lines", () => {
+    const to = (link: string) => {
+      const it = leadOf("docs/guide.md", link);
+      return it && [it.path, it.isFolder, it.part, it.lines];
+    };
+    expect(["other.md", "../src/", "..%2Fa%20b.md#L3-L9", "../src/a.rs#L7", "x.md#the-part", "#here", "?plain=1#here", "#%C3%BC"].map(to)).toEqual([
+      ["docs/other.md", false, null, null], ["src", true, null, null], ["a b.md", false, null, [3, 9]], ["src/a.rs", false, null, [7, 7]],
+      ["docs/x.md", false, "the-part", null], ["docs/guide.md", false, "here", null], ["docs/guide.md", false, "here", null], ["docs/guide.md", false, "\u00fc", null],
+    ]);
+    for (const it of ["https://a.b", "mailto:a@b.c", "javascript:x()", "//a.b/c", "../../out.md", "#", ""]) expect(to(it), it).toBeNull();
+  });
+  test("names a title the way that GitHub does", () => {
+    const titles = ["Where it lives", "The `memory` command", "What's new?", "Setup", "Setup", "\u00dcber_uns - 1.2"];
+    expect(["where-it-lives", "the-memory-command", "whats-new", "setup", "setup-1", "\u00fcber_uns---12", "none"].map((it) => titleAt(titles.map((one) => one.replaceAll("`", "")), it))).toEqual([0, 1, 2, 3, 4, 5, -1]);
+    expect(["foo", "foo-1", "foo-2"].map((it) => titleAt(["Foo", "Foo 1", "Foo"], it))).toEqual([0, 1, 2]);
+  });
+  test("is followed, and the file with the link keeps its tab", async () => {
+    const { it } = world(["README.md", "docs/a.md", "docs/LICENSE", "docs/deep.1/b.md"]);
+    it.asSource.set("docs/a.md", true);
+    it.watch();
+    await until("a file shows", () => it.content !== null);
+    const go = (link: string) => it.follow(it.path!, leadOf(it.path!, link)!);
+    await go("docs/a.md#part");
+    await until("the file shows", () => it.contentPath === "docs/a.md");
+    expect(it.toPart).toEqual({ path: "docs/a.md", part: "part" });
+    expect(it.tabs.map((one) => one.path)).toEqual(["README.md", "docs/a.md"]);
+    expect(it.asSource.get("docs/a.md")).toBe(false);
+    await go("deep.1");
+    await until("the folder opens", () => rows(it).some((row) => row.trim() === "b.md"));
+    expect(it.path).toBe("docs/a.md");
+    await go("LICENSE");
+    await until("the file without an ending shows", () => it.contentPath === "docs/LICENSE");
+    expect(it.toPart).toBeNull();
+  });
 });

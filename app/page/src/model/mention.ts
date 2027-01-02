@@ -4,6 +4,7 @@ import type { Content } from "./files";
 import { type Name, namesOf } from "./names";
 import { titled } from "./words";
 import { type Pictures, urlOf } from "./pictures";
+import type { Ref } from "./refs";
 import { spelled } from "./seen";
 
 /** A file or a folder that a message names, which is shown by its icon and its name. */
@@ -18,18 +19,27 @@ export interface Mention {
   name: string;
   /** Where it is, which the text does not show. */
   tip: string;
+  /** The pull request, the issue, or the session that it is. */
+  ref?: Ref;
   /** What the message has of something without a path. */
   held?: { id: object | string; read: () => Promise<Content> };
   /** It is a skill or an agent and no file. */
-  called?: "skill" | "agent";
+  called?: Called;
 }
 
-export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark"> {
+/** A skill or an agent, by a name that can be read and the one that it has. */
+export interface Called {
+  is: "skill" | "agent";
+  name: string;
+  of: string;
+}
+
+export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark" | "isQuoted"> {
+  sign?: Name["sign"];
   /** Up to the next space, where the text is still typed. */
   end?: number;
   mention?: Mention | undefined;
-  /** A skill or an agent, by a name that can be read and the one that it has. */
-  called?: { is: "skill" | "agent"; name: string; of: string };
+  called?: Called;
 }
 
 const baseOf = (path: string) => path.slice(path.replace(/\/$/, "").lastIndexOf("/") + 1).replace(/\/$/, "");
@@ -62,7 +72,8 @@ const shownBy = (name: string, id: object | string, text: string): Mention =>
 export function calledAs(is: "skill" | "agent", { from, to, end }: { from: number; to: number; end?: number }, of: string): Said {
   // Without the Agent Plugin that it is from.
   const name = titled(of.split(":").at(-1)!);
-  return { from, to, path: `${is} ${of}`, ...(end === undefined ? {} : { end }), called: { is, name, of }, mention: { isFolder: false, path: null, lines: null, name, tip: "", called: is } };
+  const called = { is, name, of };
+  return { from, to, path: `${is} ${of}`, ...(end === undefined ? {} : { end }), called, mention: { isFolder: false, path: null, lines: null, name, tip: "", called } };
 }
 
 /** What Servo keeps of a message. */
@@ -100,9 +111,15 @@ export function saidIn(text: string, files: Attached[], kept?: Kept, pictures?: 
   return namesOf(text).flatMap((it) => {
     const own = files.find((one) => one.tag === text.slice(it.from, it.end) || one.tag === text.slice(it.from, it.to));
     const mention = own ? mentionOf(own) : kept && sentMention(it, kept, pictures, used);
-    const isKnown = it.sign === "#" ? kept?.files?.some((one) => one.path === `#${it.path}`) : kept?.agents?.includes(it.path);
+    const isKnown = it.sign === "#" ? kept?.files?.some((one) => one.path === `#${it.path}`) : it.sign === "@" && kept?.agents?.includes(it.path);
     return mention || isKnown ? [{ ...it, mention, ...(!mention && it.sign === "@" ? { called: { is: "agent", name: titled(it.path), of: it.path } as const } : {}) }] : [];
   });
+}
+
+/** `text` of a mention that is called `label`: what is not seen before it and after it, or all of it where the text does not have the label. */
+export function aroundLabel(text: string, label: string): [before: string, after: string] | null {
+  const at = text.indexOf(label);
+  return at < 0 ? null : [text.slice(0, at), text.slice(at + label.length)];
 }
 
 /** `text` of a mention in parts. The sign, the folders, and quotes stay in it and are not seen. */

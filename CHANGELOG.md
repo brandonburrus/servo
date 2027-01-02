@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2027-01-02
+
+### Added
+
+- **Agents in TypeScript.** `npm install servo-agent-sdk` and give an agent instructions and your
+  own functions, which it calls in a sandboxed shell. The package brings Servo with it.
+- **Agents in Python.** `pip install servo-agent-sdk` does the same for Python 3.10 and later.
+- **See what Servo asks a model for itself.** `/inspect` shows what was sent and answered when Servo
+  named the session, checked a goal, or answered a `/btw` question. These texts are kept, without
+  secrets, in the session's folder.
+- **Instructions from MCP servers.** What a server says about its use is shown with its tools, and
+  to the model the first time it uses the server.
+- **Drag to select and copy.** Drag the mouse over text in the terminal, and it is copied when you
+  let go, as it was written: long lines stay whole, and the frames around code are left out.
+- **More keys in the prompt.** Move and delete by word, delete to the end of the line with `Ctrl+K`,
+  and undo with `Ctrl+/`. Where `Shift+Enter` doesn't work, type `\` and then `Enter` for a new
+  line.
+- **Back to the shell with `Ctrl+Z`.** `fg` brings Servo back.
+- **Keys of a page.** `?` lists the keys of a full page, and `q` leaves it.
+- **Help with typing slips.** A mistyped command or option of `servo`, or a mistyped slash command,
+  is answered with the nearest one there is.
+
+### Changed
+
+- **Breaking: let old sessions finish first.** This version can't connect to a session that is still
+  at work in an older one. Wait until it is done, or stop it with `servo session stop`. For sessions
+  over SSH, update Servo on both machines.
+- **Git over SSH and signing work in the sandbox.** Commands can use the keys of your SSH agent, but
+  never read them. While a command runs, it can use each of them, also for other servers. To close
+  an agent, add the path of its socket to `sandbox.read_deny`.
+- **`gh` works in the sandbox.** Servo adds your login to what `gh` asks. It can read what you can,
+  and change issues and pull requests in the project's own repositories. Merging, releases, and
+  other changes still ask you first.
+- **Press `Ctrl+C` twice to quit.** On an empty prompt, the first press asks for a second one within
+  three seconds.
+- **A spinner of three dots.** It takes the place of the turning arc everywhere in the terminal.
+- **Pages say their title once.** The path to what is open is now on the edge of its box.
+- **Commands and files are easier to find.** After `/`, a command is also found by the middle of its
+  name. After `@`, some letters of a file's name are enough, in their order.
+- **`/rename` starts with the name there is.** Without a name, it puts the present one in the prompt
+  for you to change.
+
+### Fixed
+
+- **MCP lists stay current.** Servo hears when a server on protocol 2026-07-28 changes its tools,
+  prompts, or resources, and answers such a server when it asks for the project's folders.
+- **More MCP servers connect.** One that speaks only older protocol versions no longer fails for
+  knowing the new way to connect, and a login that lacks a permission says which.
+- **Here-documents in plan mode on macOS.** Commands that use them no longer fail while the project
+  can't be changed.
+
 ## [0.36.0] - 2027-01-02
 
 ### Added
@@ -3071,7 +3122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/brandonburrus/servo/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/brandonburrus/servo/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/brandonburrus/servo/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/brandonburrus/servo/compare/v0.33.2...v0.34.0

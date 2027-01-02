@@ -1,4 +1,4 @@
-import { history, historyKeymap, isolateHistory, redo, standardKeymap, undo } from "@codemirror/commands";
+import { history, historyField, historyKeymap, isolateHistory, redo, standardKeymap, undo } from "@codemirror/commands";
 import { Annotation, type ChangeSpec, EditorSelection, EditorState, type Extension, Prec } from "@codemirror/state";
 import { type Command, EditorView, ViewPlugin, drawSelection, keymap } from "@codemirror/view";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
@@ -6,11 +6,21 @@ import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
 import { isCommand } from "../model/system";
 import { type Typed, apartFrom, nextLine } from "../model/typed";
+import { tips as cards } from "./LinkCard";
 import { tips } from "./Mention";
 import { markdown, mentions, renamed } from "./markdown";
 import * as Spoken from "./spoken";
+import { type Format, type PageState, pageExtensions } from "./page-format";
+
+/** What a field holds beside its text: the steps that can be undone, and the caret. */
+export type KeptField = { readonly state: unknown };
+const KEPT = { history: historyField };
 
 export interface FieldHandle {
+  kept(): KeptField;
+  /** Go on with what another field of the same draft has. */
+  takesOver(it: KeptField): void;
+  format(it: Format): void;
   focus(): void;
   /** Put `text` in place of all there is, with the caret at `at`, as one step that can be undone. */
   write(text: string, at: number): void;
@@ -37,12 +47,15 @@ const how = Annotation.define<How | "undone" | "told">();
 /** The caret is put where it is, whatever begins its line. */
 const exact = Annotation.define<true>();
 
-const STYLES = { strong: "**", emphasized: "*", code: "`", struck: "~~" } as const;
+const STYLES = { strong: "**", emphasized: "*", code: "`", struck: "~~", underlined: "<u>" } as const;
+const closeOf = (mark: string) => (mark === "<u>" ? "</u>" : mark);
 
 interface FieldProps {
   text: string; hint: string; change: (text: string, caret: number, how: How | "undone") => void;
   /** What the text names, to draw it. */
   named: (text: string) => Said[];
+  /** Show more of `mention` than its tip, when there is more. */
+  shows?: (it: Element, mention: Mention) => boolean;
   open: (it: Mention) => void;
   /** Whether what is pasted was taken as something else than its words. */
   pasted: (data: DataTransfer) => boolean;
@@ -53,23 +66,33 @@ interface FieldProps {
   /** Whether the key was taken. */
   press: (event: KeyboardEvent) => boolean;
   handle: Ref<FieldHandle>;
+  /** The field that this one goes on from, when it opens. */
+  before?: KeptField | null;
+  page?: { told: (it: PageState) => void; isPlain: boolean };
 }
 
 /** The message field: Markdown that looks like what it will be while it is typed. Its text is what is sent. */
 export function Field({ handle, ...props }: FieldProps) {
   const own = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
+  const plug = useRef<Styled>(null);
+  const extended = useRef<Extension>([]);
   const now = useRef(props);
   now.current = props;
   const { text, hint, list, named } = props;
 
   useLayoutEffect(() => {
     const styled = markdown((text) => now.current.named(text));
-    const it = new EditorView({ parent: own.current!, state: EditorState.create({ doc: now.current.text, selection: { anchor: now.current.text.length }, extensions: [styled, extensions(styled, now)] }) });
+    plug.current = styled;
+    const all = [styled, now.current.page ? pageExtensions(styled, (it) => now.current.page?.told(it)) : [], extensions(styled, now)];
+    extended.current = all;
+    const { before, text } = now.current;
+    const it = new EditorView({ parent: own.current!, state: before ? EditorState.fromJSON(before.state, { extensions: all }, KEPT) : EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: all }) });
     view.current = it;
     return () => {
       view.current = null;
       tips.hide();
+      cards.hide();
       it.destroy();
     };
   }, []);
@@ -83,8 +106,13 @@ export function Field({ handle, ...props }: FieldProps) {
   };
   useLayoutEffect(() => takes(text), [text]);
   // A name gets its color once it is known to be one.
-  const names = named(text).map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}`).join();
+  const names = named(text).map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}${it.mention?.name ?? ""}`).join();
   useLayoutEffect(() => view.current!.dispatch({ effects: renamed.of(null) }), [names]);
+  const isPlain = !!props.page?.isPlain;
+  useLayoutEffect(() => {
+    view.current!.plugin(plug.current!)!.isPlain = isPlain;
+    view.current!.dispatch({ effects: renamed.of(null) });
+  }, [isPlain]);
   useLayoutEffect(() => {
     const it = view.current!.contentDOM;
     it.dataset.ph = it.ariaPlaceholder = hint;
@@ -95,9 +123,11 @@ export function Field({ handle, ...props }: FieldProps) {
     else it.removeAttribute("aria-controls");
     it.ariaExpanded = list ? "true" : null;
   }, [list]);
-  useEffect(() => () => tips.hide(), []);
+  useEffect(() => () => { tips.hide(); cards.hide(); }, []);
 
   useImperativeHandle(handle, () => ({
+    kept: () => ({ state: view.current!.state.toJSON(KEPT) }),
+    takesOver: (it) => view.current!.setState(EditorState.fromJSON(it.state, { extensions: extended.current }, KEPT)),
     write(text, at) {
       const it = view.current!;
       it.focus();
@@ -140,6 +170,7 @@ export function Field({ handle, ...props }: FieldProps) {
       return !at || !edge || Math.abs(at.bottom - edge.bottom) < 0.5 * it.defaultLineHeight;
     },
     focus: () => view.current!.focus(),
+    format: (it) => view.current!.contentDOM.dispatchEvent(new CustomEvent("format", { detail: it })),
   }));
   return <div ref={own} className="mdbox" />;
 }
@@ -150,7 +181,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   const begins = (view: EditorView, at: number) => view.plugin(styled)!.begins.find((it) => it.from <= at && it.to >= at);
   const partAt = (view: EditorView, kind: Typed["kind"], at: number) => view.plugin(styled)!.parts.find((it) => it.kind === kind && it.from <= at && it.to >= at);
   const mentionAt = (target: EventTarget | null) => {
-    const node = target instanceof Element ? target.closest(".fm") : null;
+    const node = target instanceof Element ? target.closest(".fm,.stk") : null;
     const said = node && mentions.get(node);
     return said ? { node, mention: said.mention! } : null;
   };
@@ -237,7 +268,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   };
   const surrounds = (view: EditorView, all: { from: number; to: number }[], mark: string) => {
     const { main } = view.state.selection;
-    const changes = view.state.changes(all.flatMap(({ from, to }) => [{ from, insert: mark }, { from: to, insert: mark }]));
+    const changes = view.state.changes(all.flatMap(({ from, to }) => [{ from, insert: mark }, { from: to, insert: closeOf(mark) }]));
     view.dispatch({ changes, selection: EditorSelection.range(changes.mapPos(main.from, 1), changes.mapPos(main.to, -1)), userEvent: "input" });
   };
 
@@ -260,11 +291,11 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     else if (!own.has(undefined)) {
       // How long its marks are, the text says: two backticks can stand around code.
       const ends = [...own].flatMap((it) => parts.filter((one) => one.kind === "mark" && one.near?.[0] === it!.from && one.near[1] === it!.to));
-      const changes = ends.map(({ from, to }) => (to - from > size && kind !== "code" ? { from, to: from + size } : { from, to }));
+      const changes = ends.map(({ from, to }) => (to - from > size && kind !== "code" && kind !== "underlined" ? { from, to: from + size } : { from, to }));
       view.dispatch({ changes, userEvent: "input" });
-    } else if (empty && doc.sliceString(head - size, head) === mark && doc.sliceString(head, head + size) === mark)
-      view.dispatch({ changes: { from: head - size, to: head + size }, userEvent: "input" });
-    else if (empty) view.dispatch({ changes: { from: head, insert: mark + mark }, selection: { anchor: head + size }, userEvent: "input" });
+    } else if (empty && doc.sliceString(head - size, head) === mark && doc.sliceString(head, head + closeOf(mark).length) === closeOf(mark))
+      view.dispatch({ changes: { from: head - size, to: head + closeOf(mark).length }, userEvent: "input" });
+    else if (empty) view.dispatch({ changes: { from: head, insert: mark + closeOf(mark) }, selection: { anchor: head + size }, userEvent: "input" });
     else surrounds(view, all.filter((it) => !inside(it)), mark);
     return true;
   };
@@ -278,6 +309,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     return true;
   };
 
+  let over: Element | null = null;
   /** The mentions beside what an input method puts together. */
   let besides: { at: number; isBehind: boolean; isBefore: boolean } | null = null;
   let here: EditorView | null = null;
@@ -305,6 +337,14 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       if (!begin) return it;
       return [it, { selection: { anchor: begin.to }, sequential: true }];
     }),
+    EditorView.domEventHandlers({
+      format(event: Event, view: EditorView) {
+        const it = (event as CustomEvent<Format>).detail;
+        if (it in STYLES) styles(it as keyof typeof STYLES)(view);
+        view.focus();
+        return it in STYLES;
+      },
+    } as never),
     Prec.highest(EditorView.domEventHandlers({
       keydown(event, view) {
         // The key that ends a composition is not one for the app.
@@ -349,14 +389,22 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       },
       mouseover(event) {
         const it = mentionAt(event.target);
-        if (it) tips.show(it.node!, it.mention.tip);
-        else tips.hide();
+        if (it?.node === over) return;
+        over = it?.node ?? null;
+        cards.leave();
+        if (!it) tips.hide();
+        else if (!now.current.shows?.(it.node, it.mention)) tips.show(it.node, it.mention.tip);
       },
-      mouseleave: () => tips.hide(),
+      mouseleave() {
+        over = null;
+        cards.leave();
+        tips.hide();
+      },
       click(event) {
         const it = mentionAt(event.target);
         if (!it) return false;
         tips.hide();
+        cards.hide();
         now.current.open(it.mention);
         return true;
       },
@@ -395,12 +443,15 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       { key: "ArrowLeft", run: back }, { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: back },
       { key: "Backspace", run: plains }, { key: "Delete", run: joins },
       { key: "Tab", run: steps(1), shift: steps(-1) },
-      { key: "Mod-b", run: styles("strong") }, { key: "Mod-i", run: styles("emphasized") }, { key: "Mod-e", run: styles("code") }, { key: "Mod-Shift-x", run: styles("struck") },
+      { key: "Mod-b", run: styles("strong") }, { key: "Mod-i", run: styles("emphasized") }, { key: "Mod-u", run: styles("underlined") }, { key: "Mod-e", run: styles("code") }, { key: "Mod-Shift-x", run: styles("struck") },
       ...historyKeymap, ...standardKeymap,
     ]),
     EditorView.updateListener.of((it) => {
       const as = it.transactions.find((one) => one.docChanged)?.annotation(how);
-      if (it.docChanged) tips.hide();
+      if (it.docChanged) {
+        tips.hide();
+        cards.hide();
+      }
       if (as === "told") return;
       const isUndone = it.transactions.some((one) => one.isUserEvent("undo") || one.isUserEvent("redo"));
       if (it.docChanged) {

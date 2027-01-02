@@ -3,7 +3,7 @@ export interface Typed {
   from: number;
   to: number;
   kind:
-    | "mark" | "strong" | "emphasized" | "struck" | "code" | "link" | "heading" | "quote" | "item" | "task" | "rule" | "fence" | "block"
+    | "underlined" | "mark" | "strong" | "emphasized" | "struck" | "code" | "link" | "heading" | "quote" | "item" | "task" | "rule" | "fence" | "block"
     | "command" | "bang" | "shell";
   /** Of a heading, 1 to 6, and how far in an item is, from 0 on. */
   level?: number;
@@ -137,6 +137,13 @@ function spansOf(line: string, from: number, begin: number, caret?: number): Typ
       const near: [number, number] = [start, end];
       const close = start + 1 + found[1]!.length;
       parts.push({ from: start + 1, to: close, kind: "link" }, { from: start, to: start + 1, kind: "mark", near }, { from: close, to: end, kind: "mark", near });
+    }
+    for (const found of words.matchAll(/<u>([^<\n]+)<\/u>/gu)) {
+      const start = from + found.index;
+      const end = start + found[0].length;
+      if (isTaken(start, start + 3) || isTaken(end - 4, end)) continue;
+      const near: [number, number] = [start, end];
+      parts.push({ from: start, to: end, kind: "underlined" }, { from: start, to: start + 3, kind: "mark", near }, { from: end - 4, to: end, kind: "mark", near });
     }
     for (const found of words.matchAll(ADDRESS)) {
       const start = from + found.index;

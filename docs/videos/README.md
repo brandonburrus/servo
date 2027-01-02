@@ -30,7 +30,8 @@ them.
 
 ## How the videos were made
 
-- 4:3 at 1600 by 1200 pixels, one dark and one light file, each below 2 MB.
+- 4:3 at 1600 by 1200 pixels, one dark and one light file, each below 2 MB. The terminal
+  in each has Servo's own theme of that kind.
 - The terminal screens are recordings of Servo with scripted answers in place of a model.
   Web pages, such as GitHub's, are drawn.
 - The scripts and recordings behind them are not in this repository. Ask the owner for

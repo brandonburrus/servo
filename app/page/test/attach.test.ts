@@ -54,6 +54,10 @@ describe("names in a message", () => {
     expect(said("/run @a.rs")).toEqual(["@a.rs"]);
     expect(said("!cat @a.rs")).toEqual([]);
   });
+  it("are sessions after an &, by a title in quotes or an ID", () => {
+    expect(said('ask &"Rate limiter", &01K3TA. and &"a b":3')).toEqual(["&Rate limiter", "&01K3TA", "&a b"]);
+    expect(said('a && b, R&D, a & b, &name, &012, &01K3TA_x, &"", &" ", &"a\nb"')).toEqual([]);
+  });
   it("are written so that they are read as they were", () => {
     for (const path of ["src/a.rs", "my file.md", "odd.", "a:12"]) expect(namesOf(`x ${tagOf(path)} y`)[0]!.path).toBe(path);
     expect(tagOf("a.rs", [3, 5])).toBe("@a.rs:3-5");
@@ -68,6 +72,13 @@ describe("names in a message", () => {
 });
 
 describe("what a message has attached", () => {
+  it("has the sessions that were typed, and not those that were pasted", () => {
+    const it = draft();
+    it.type('Ask &"Rate limiter" ');
+    it.type('Ask &"Rate limiter" &01K3TA', "pasted");
+    expect(it.own.named(it.text).map((one) => one.path)).toEqual(["Rate limiter"]);
+    expect(it.own.loadOf(it.text).expand).toEqual([{ start: 4, end: 19 }]);
+  });
   it("is what its text names", async () => {
     const it = draft();
     it.type("look at @shot.png and @src/a.rs:2-3 or @gone");

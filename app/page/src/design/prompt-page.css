@@ -1,0 +1,35 @@
+.mu{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.sv .widen{position:absolute;right:7px;top:7px;z-index:2;color:var(--dim)!important;animation:in calc(var(--t)*160ms) linear}.sv .widen:hover{color:var(--ink)!important}
+.ppg{display:flex;align-items:center;gap:2px;padding-left:7px;margin-left:7px;box-shadow:inset 1px 0 0 var(--hair)}
+.sv .ppb{width:28px;height:28px;border-radius:8px;color:var(--dim)}.sv .ppb:hover{color:var(--ink)}.sv .ppb.on{background:var(--on1);color:var(--ink)}
+.ppstyle{position:relative}.sv .ppst{display:flex;align-items:center;justify-content:space-between;gap:6px;width:118px;height:28px;padding:0 8px 0 10px;border-radius:8px;font-size:13px;white-space:nowrap}.sv .ppst:is(:hover,.on){background:var(--hov)}
+.ppstyle .pop{position:absolute;bottom:38px;left:-4px;width:max-content;min-width:270px;padding:6px;border-radius:14px;box-sizing:border-box;transform-origin:20% 100%}.sv .ppstyle .opt{height:36px;gap:10px}.ppstyle .opt>span{flex:1;text-align:left;white-space:nowrap}.ppage code{font-family:var(--code);font-size:12px;font-variant-ligatures:none}.ppstyle .opt code{color:var(--dim)}
+.pl-h1{font-size:19px;font-weight:650}.pl-h2{font-size:17px;font-weight:650}.pl-h3{font-size:15px;font-weight:650}
+.ppage kbd{font:inherit;font-size:12px;color:var(--dim);letter-spacing:.02em}.ppstyle .opt kbd{min-width:38px;text-align:right;white-space:nowrap}
+.pptip{position:absolute;bottom:40px;transform:translateX(-50%);width:max-content;max-width:264px;padding:11px 14px 12px;border-radius:12px;background:var(--g1);box-shadow:inset 0 0 0 1px var(--hair),0 14px 34px -10px rgba(0,0,0,.5);font-size:13px;line-height:20px;pointer-events:none;animation:in calc(var(--t)*110ms) linear}
+.pptip>div:first-child{display:flex;justify-content:space-between;gap:20px}.pptip b{font-weight:600}.pptip p{margin:2px 0 0;color:var(--dim);text-wrap:pretty}.ppty{display:flex;align-items:baseline;gap:10px;margin-top:6px;white-space:nowrap}.ppty>span:first-child{width:42px;color:var(--dim)}.ppty+.ppty{margin-top:2px}.pptip .ppsh code{padding:2px 5px;border-radius:5px;background:color-mix(in srgb,var(--ink) 9%,transparent)}.pptip .ppsh b{font-weight:650}.pq{padding-left:9px;color:var(--dim);box-shadow:inset 2.5px 0 0 color-mix(in srgb,var(--ink) 22%,transparent)}
+.ppbody{flex:1;min-height:0;overflow:hidden auto;cursor:text;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink) 20%,transparent) transparent}.ppcol{width:min(720px,100% - 48px);margin:0 auto}
+.ppbody .mdbox .cm-scroller{max-height:none;overflow:visible}.ppbody .mdbox .mdin{padding:56px 0 60px;font-size:16px;line-height:27px}
+.ppbody .mkd .mh.h1{font-size:1.6em;line-height:1.35}.ppbody .mkd .mh.h2{font-size:1.3em;line-height:1.5}.ppbody .mkd .mh.h3{font-size:1.1em}.ppbody .mkd .cl{padding-inline:16px;line-height:1.65}.ppbody .mkd .cfirst{padding-top:8px}
+.plain .ppbody .mdin{font-family:var(--code);font-size:14px;line-height:25px}.plain .ppbody .mkd .mh{font-size:1em!important;line-height:inherit}.plain .ppbody .mkd .mc{font-size:1em;padding:0;background:none}.plain .ppbody .mkd .cl{font-size:1em;line-height:inherit}.plain .ppbody .mkd .cfence{font-size:1em}.plain .ppbody .mkd .mq{padding-left:0;box-shadow:none}.plain .ppbody .mk2{color:var(--accent);opacity:1}
+.ptable{position:relative;width:fit-content;max-width:100%;padding:6px 28px 28px 0;font-size:15px;line-height:22px}.ptable table{border-collapse:separate;border-spacing:0;border-radius:10px;box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden}
+.ptable :is(th,td){min-width:84px;padding:7px 14px;text-align:left;vertical-align:top;outline:none;cursor:text;border:0 solid var(--hair);font-weight:400}.ptable th{font-weight:600;background:var(--up)}.ptable tr+tr>*{border-top-width:1px}.ptable :is(th,td)+*{border-left-width:1px}.ptable :is(th,td):focus{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.sv .padd{position:absolute;display:flex;align-items:center;justify-content:center;border-radius:7px;color:var(--dim);background:var(--up);opacity:0;transition:opacity calc(var(--t)*90ms) linear}.ptable:is(:hover,:focus-within) .padd{opacity:1}.sv .padd:hover{color:var(--ink);background:var(--on1)}.padd.row{left:0;right:28px;bottom:6px;height:18px}.padd.col{top:6px;bottom:28px;right:6px;width:18px}
+
+.ppage{position:absolute;z-index:40;display:flex;flex-direction:column;background:var(--base);color:var(--ink);overflow:hidden}
+.pptools{position:relative;display:flex;align-items:center;flex:none}.ppbar{position:relative;z-index:3;display:flex;align-items:center;gap:4px;flex:none}.sv .ppbar .ppmd{width:28px;height:28px;border-radius:8px;color:var(--dim)}.sv .ppbar .ppmd:hover{color:var(--ink)}.sv .ppbar .ppmd.on{background:var(--on1);color:var(--ink)}
+.sv .ppshut{color:var(--dim)}.sv .ppshut:hover{color:var(--ink)}.ppage>.ppshut{position:absolute;z-index:4}.ppunder{position:relative;flex:none}.ppstyle hr{height:1px;margin:5px 10px;border:0;background:var(--hair)}.sv .ppstyle .ppo{height:30px}
+/* One bar where the message field was, and the words above it. */
+/* The field itself, grown over the conversation. */
+.sv .ppage{position:absolute;z-index:6;border-radius:24px;padding:0;background:var(--side);overflow:visible}.sv.light .ppage{background:linear-gradient(rgba(255,255,255,.48) 0 0) var(--sheet)}
+.ppage>.ppshut{right:7px;top:7px;width:34px;height:34px;border-radius:17px}.ppage .ppbar{padding:7px;border-top:1px solid var(--hair)}.ppage .ppbody .mdbox .mdin{padding:20px 20px 28px 0;font-size:15px;line-height:24px}.ppage .ppbody{border-radius:24px 24px 0 0}.ppage .ppcol{width:calc(100% - 40px)}.ppage .ppunder{padding:0 20px}
+.sv .ppage .ppst{width:auto;padding:0 6px 0 8px}.ppaa{font-size:15px;font-weight:500}
+/* A sheet over the window, with one bar along its top. */
+.ppgap{flex:1}.ppage .ppbar .send{margin-left:2px}
+
+/* What can be named is offered at the caret. */
+.ppoffer{position:absolute;z-index:5;width:min(380px,100% - 16px)}.ppoffer .lst{position:relative;left:0;right:0;bottom:auto;transition:none}.ppoffer .lst:before{border-radius:16px;box-shadow:0 10px 32px -6px rgba(0,0,0,.5)}.light .ppoffer .lst:before{box-shadow:0 10px 32px -8px rgba(90,62,16,.35)}.ppoffer .lst:not(.open){display:none}.ppoffer .lsk{-webkit-mask:none;mask:none;border-radius:16px}
+.ppoffer .lsp,.light .ppoffer .lsp{padding:6px;border-radius:16px;background:var(--g1);transform:none;transition:none;animation:in calc(var(--t)*110ms) linear}.ppoffer .lsc{max-height:252px;border-radius:11px}.sv .ppoffer .lrow{height:32px;border-radius:10px;padding:0 10px}
+.sv .ppage .atts{padding:0 0 10px}
+/* What is behind it would show at its corners. */
+.read{transition:opacity calc(var(--t)*160ms) linear}.sv:has(>.ppage) .read{opacity:0}

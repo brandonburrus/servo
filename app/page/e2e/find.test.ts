@@ -190,3 +190,52 @@ test("a file is found by its name at the bottom of the tree", () =>
     await app.click('button[aria-label="Clear"]');
     await app.box(".nd", "out");
   }));
+
+const PARTS = Array.from({ length: 30 }, (_, n) => `## Part ${n + 1}\n\nWords of part ${n + 1}.\n`).join("\n");
+const LINKED = {
+  "README.md": "---\ntitle: The guide\ntags: [limits, api]\nsite: https://example.com/guide\nowner:\n  name: Dana\n---\n\n# Read this first\n\nSee [the twentieth part](docs/long.md#part-20), [the code](src/main.ts#L2-L3), [all docs](docs/), and [the end](#the-end). Nothing is at [an address outside](../out.md).\n\n" + PARTS + "\n**The end**\n\nNot yet.\n\n## The end\n\nLast words.\n",
+  "docs/long.md": `# Long\n\n[Back](../README.md)\n\n${PARTS}`, "src/main.ts": "export {};\nconst a = 1;\nconst b = 2;\n",
+};
+
+test("links in a formatted file open what they name, and its front matter opens as properties", () =>
+  inApp({ files: LINKED, size: [1500, 900] }, async (app) => {
+    const inView = (title: string) => app.until(`${title} is at the top`, (title: string) => {
+      const box = document.querySelector(".doc")?.getBoundingClientRect();
+      const it = [...document.querySelectorAll(".doc .hx")].findLast((one) => one.textContent === title)?.getBoundingClientRect();
+      return !!box && !!it && it.top >= box.top && it.bottom <= box.bottom;
+    }, title);
+    app.shell.menu("files");
+    await app.click(".nd", "README.md", 1);
+    // They are folded until the owner wants them.
+    await app.box(".doc .hx", "Read this first");
+    expect(await app.page.run(() => document.querySelector(".fmat")!.checkVisibility())).toBe(false);
+    await app.click(".fmf summary", "Properties");
+    await app.box(".fmat dt", "title");
+    expect(await app.page.run(() => [...document.querySelectorAll<HTMLElement>(".fmat>div")].map((it) => [...it.children].map((one) => one.textContent)))).toEqual([
+      ["title", "The guide"], ["tags", "limits, api"], ["site", "https://example.com/guide"], ["owner", "name: Dana"],
+    ]);
+    expect(await app.page.run(() => [...document.querySelectorAll(".doc .bk")].slice(0, 2).map((it) => it.getAttribute("aria-label")))).toEqual(["Lines 1 to 7", "Lines 9 to 9"]);
+    expect(await app.page.run(() => document.querySelectorAll(".doc p a").length)).toBe(4);
+    // A search opens them for what it finds there.
+    await app.click(".fmf summary", "Properties");
+    await app.gone(".fmat dt");
+    await app.hover(".doc p");
+    app.shell.menu("find");
+    await app.page.type("Dana");
+    await app.box(".fmat pre", "name: Dana");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+    await app.page.press("Escape");
+    await app.click(".doc a", "the end");
+    await inView("The end");
+    await app.page.run(() => void (document.querySelector(".doc")!.scrollTop = 0));
+    await app.click(".doc a", "the twentieth part");
+    await inView("Part 20");
+    await app.box(".tbn", "README.md");
+    await app.page.run(() => void (document.querySelector(".doc")!.scrollTop = 0));
+    await app.click(".doc a", "Back");
+    await app.box(".doc .hx", "Read this first");
+    await app.click(".doc a", "all docs");
+    await app.box(".nd", "long.md");
+    await app.click(".doc a", "the code");
+    await app.box(".cm-line", "const b");
+  }));

@@ -131,6 +131,14 @@ const hoverOf = (link: PullLink, pulls: Pulls | null) => (pulls ? {
   onMouseLeave: tips.leave,
 } : {});
 
+/** Open the card about `link` at `it`, which is in the message field. */
+export function showsCard(it: Element, link: PullLink, at: Conversation): boolean {
+  const pulls = at.pullsIn(link.repository);
+  if (!pulls) return false;
+  tips.enter({ it, of: link, draw: () => <Card key={link.url} it={it} link={link} pulls={pulls} /> }, () => pulls.readAhead(link.number));
+  return true;
+}
+
 const SAYS: Record<string, string> = { draft: "Draft, opened", merged: "Merged", closed: "Closed" };
 
 function Card({ it, link, pulls }: { it: Element; link: PullLink; pulls: Pulls }) {

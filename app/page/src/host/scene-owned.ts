@@ -16,7 +16,7 @@ const AGENTS = [
   agent("reviewer", "Reviews a diff for bugs. Use after a change is complete.", { read_only: true }),
   agent("house-style", "Checks texts against the style guide.", { editable: false, path: "/Users/sam/.claude/agents/house-style.md" }),
 ];
-const THEIRS = agent("test-writer", "Writes tests for one module. Use before a refactor.", { scope: "project", path: `${API}/.servo/agents/test-writer.md` });
+const THEIRS = agent("test-writer", "Writes tests for one module. Use before a refactor.", { scope: "project", model: "anthropic/claude-sonnet-5-6", path: `${API}/.servo/agents/test-writer.md` });
 
 const ABOUT: Servo.PackageAbout = {
   name: "release-helper", version: "1.4.0", from: "github.com/acme/agent-plugins", at: "main, b41c9e2", author: "acme", description: "Prepares a release, from the notes to the tag.",

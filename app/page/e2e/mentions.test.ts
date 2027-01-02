@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp, inAppWithKeys, wait } from "./app";
+import { SERVO } from "../test/world";
 
 /** Files that a message names: how they look, and that they open in `Files`. */
 const CODE = Array.from({ length: 80 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
@@ -28,7 +30,7 @@ function pictures({ world }: App) {
 const drops = (app: App, ...paths: string[]) => app.shell.emit("tauri://drag-drop", { paths });
 const tabs = (app: App) => app.page.run(() => [...document.querySelectorAll<HTMLElement>('[aria-label="Open files"] .tbn')].map((it) => it.innerText.trim()));
 
-test("a file turns into its icon and name once the text goes on, with its path on hover", () =>
+test("a file turns into its icon and name once the text goes on, with its lines on hover", () =>
   inApp({ files: FILES }, async (app) => {
     const { page } = app;
     const { height } = await app.field();
@@ -46,18 +48,36 @@ test("a file turns into its icon and name once the text goes on, with its path o
     expect(line).toBe("none");
     expect(icon).toMatch(/^url\(/);
     await app.hover(IN);
-    await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+    expect((await app.box(".lkc:has(.lkcode)")).width).toBe(332);
+    expect(await page.run(() => document.querySelector<HTMLElement>(".lkc")!.innerText)).toMatch(/^\s*limit\.ts\s+22const value22 = 22;[^]*26const value26 = 26;\s+src\/limit\.ts\s+Lines 22 to 26\s*$/);
     expect((await styleOf()).line).toBe("underline");
     await page.move({ x: 700, y: 100 });
-    await app.gone(".ftip");
+    await app.gone(".lkc");
   }));
 
 // The shell zooms the whole page, so places in it stay in its own points, and only this value tells it of the zoom.
-test("the path stands right over its name at any zoom", () =>
+test("a card says what a folder, a picture, a skill, and an agent are", () =>
+  inApp({ files: { ...FILES, ".servo/skills/sync-main/SKILL.md": "---\nname: sync-main\ndescription: Takes what is new on main\n---\nDo it.", ".servo/agents/reviewer.md": "---\nname: reviewer\ndescription: Reads a change\n---\nRead it." } }, async (app) => {
+    const { page } = app;
+    pictures(app);
+    execFileSync(SERVO!, ["trust", "grant"], { cwd: app.world.project, env: app.world.env });
+    await app.again();
+    await page.type("See @docs/shot.png and @src/ with /sync-main and @reviewer now");
+    await isSeen(app, IN, ["shot.png", "src"]);
+    await app.hover(IN);
+    // It is a picture that the page can load.
+    await app.until("the picture is in the card", () => document.querySelector<HTMLImageElement>(".lkc img")?.naturalWidth === 1);
+    await app.hover(`${FIELD} .stk.cmd2`);
+    await app.until("the card of the skill", () => !!document.querySelector<HTMLElement>(".lkc")?.innerText.includes("Takes what is new on main"));
+    await app.hover(`${FIELD} .stk.agt`);
+    await app.until("the card of the agent", () => !!document.querySelector<HTMLElement>(".lkc")?.innerText.includes("Reads a change"));
+  }));
+
+test("the path of a folder stands right over its name at any zoom", () =>
   inApp({ files: FILES }, async (app) => {
     const { page, shell } = app;
-    await page.type("See @src/limit.ts:22-26 now");
-    await isSeen(app, IN, ["limit.ts:22-26"]);
+    await page.type("See @src/deep/ now");
+    await isSeen(app, IN, ["deep"]);
     for (const zoom of [1, 1.25, 0.8, 2]) {
       shell.look = { ...shell.look, zoom };
       shell.emit("look", shell.look);
@@ -65,7 +85,7 @@ test("the path stands right over its name at any zoom", () =>
       await page.move({ x: 700, y: 100 });
       await app.gone(".ftip");
       const name = await app.hover(IN);
-      const tip = await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+      const tip = await app.box(".ftip", "src/deep");
       expect(name.top - tip.bottom, `over it at ${zoom}`).toBeCloseTo(7, 0);
       expect(name.left - tip.left, `beside it at ${zoom}`).toBeCloseTo(9, 0);
     }
@@ -188,7 +208,7 @@ test("a sent message and one that waits show files the same way", () =>
     await app.says("Two.");
     await isSeen(app, ".me .fm", ["limit.ts:22-26", "shot.png", "notes.md"]);
     await app.hover(".me .fm");
-    await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+    await app.box(".lkc .lkcode");
     await app.click(".me .fm");
     await app.box(".hit1", "const value22 =");
     // It is the picture that was sent.
