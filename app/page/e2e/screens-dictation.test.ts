@@ -68,6 +68,23 @@ test("words come in at the caret, and Enter only stops", async () => {
   expect(await typed()).toBe("Look at the handler.");
 });
 
+test("what was typed before the note stays in front of what is said", async () => {
+  await open("scene=thought");
+  await page.run(() => localStorage.clear());
+  await open("scene=thought&voice=new&quick-voice");
+  await click(FIELD);
+  await page.type("Look at ");
+  await click(MIC);
+  await click(`${DIALOG} .go`);
+  await until("it is ready", () => document.querySelector("dialog.dict .go")?.textContent === "Start dictating");
+  await click(`${DIALOG} .go`);
+  await text("it");
+  expect(await typed()).toBe("Look at it");
+  await says("ended", {});
+  await page.type("!");
+  expect(await typed()).toBe("Look at it!");
+});
+
 test("typing stops it, and the last words still come to their place", async () => {
   await listens();
   await text("One", " two");
