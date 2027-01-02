@@ -65,6 +65,8 @@ export async function click(css: string, text: string | null = null, count = 1) 
     await wait(20);
   }
 }
+/** Pick something in the menus of the app, by its name in `App.tsx`. */
+export const pick = (name: string) => page.run((name: string) => (window as unknown as { pick: (name: string) => void }).pick(name), name);
 /** Not texts of Servo's: what somebody wrote into a memory, the names of who attached something, and those of Agent Plugins with their versions. */
 const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago", "release-helper 1.4.0", "pdf-tools 0.9.2", "team-style 2.0.1", "release-notes, changelog, version-bump", "fill-form, join-pages"]);
 
