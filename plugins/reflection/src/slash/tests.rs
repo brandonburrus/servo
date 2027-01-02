@@ -206,6 +206,7 @@ async fn a_hook_says_what_it_does_and_can_be_edited() {
     kept.change_suggestions(&world.reflection.project, |there| {
         there[0].does = Does2::Hook {
             command: "task fmt".to_owned(),
+            from: None,
         };
     })
     .await

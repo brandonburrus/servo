@@ -27,11 +27,18 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// What the config's handlers run.
-struct Programs(Vec<CommandHook>);
+struct Programs {
+    always: Vec<CommandHook>,
+    all: Vec<CommandHook>,
+}
 
 impl HookSources for Programs {
     fn find(&self) -> Vec<CommandHook> {
-        self.0.clone()
+        self.always.clone()
+    }
+
+    fn find_all(&self) -> Vec<CommandHook> {
+        self.all.clone()
     }
 }
 
@@ -53,7 +60,10 @@ impl Plugin for Hooks {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let secrets = config.host().secrets();
-        registry.service::<dyn HookSources>(Arc::new(Programs(settings.programs())));
+        registry.service::<dyn HookSources>(Arc::new(Programs {
+            always: settings.programs(false),
+            all: settings.programs(true),
+        }));
         for (index, entry) in settings.handlers.into_iter().enumerate() {
             registry.hook_configured(Arc::new(ConfiguredHandler::new(
                 index,

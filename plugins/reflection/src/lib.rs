@@ -51,6 +51,7 @@ mod pass;
 mod pull;
 mod review;
 mod rounds;
+mod scripts;
 mod settings;
 mod setup;
 mod slash;
