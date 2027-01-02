@@ -49,7 +49,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, new sessions that start from one, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
-| 5, outside the window | Approving a command from a notification, and dictation |
+| 5, outside the window | Approving a command from a notification |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, other apps (`S729`, built) | [Folders of the Finder and selected text](#from-other-apps) in the quick window, and files that are dragged out of `Changes` |
@@ -560,7 +560,15 @@ How these pages work:
 - **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
-- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. No letter moves sideways when a style begins or ends, and code looks like code from its first mark on. What is sent is what was typed.
+- **Markdown looks like what it will be while it is typed**, as in an editor for rich text and without any buttons. What is sent is the plain text with its marks, and copying gives it too.
+  - **Marks around words are seen only while the caret is at those words**, dimmed: bold, italic, struck, code, and links, which show their name alone. Selecting, and a click until the button is let go, moves no text. Bold text and code look so from their first mark on.
+  - **Marks that begin a line go as soon as they are typed.** Titles are larger, items have a dot or their number, tasks have a box that a click checks, and a quote has a line beside it. The caret is never in such a mark. `⌫` at the start of the text takes the style away, or brings an item one step out.
+  - **A code fence is a box** with its language and the colors of code, and its marks are seen while the caret is on their line. `---` is a line.
+  - **A new line goes on with its list or quote**, with the next number or an empty box, and an empty item ends it. `Tab` and `⇧Tab` move items in and out.
+  - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. Without a selection they begin a style at the caret, and end it there. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
+  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles, and neither have the words of a line of more than 4,000.
+  - **A sent message looks the same**, without the marks and with links that open. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
+  - The field grows up to 320 points or 42% of the window, then it scrolls.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
   Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
@@ -581,7 +589,7 @@ How these pages work:
 - **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
   wrote, the arrows move through its lines first, and only on from the first or the last one. A recalled prompt that is unchanged counts as
   one line where it only wraps. One that was changed is a new text, which the arrows bring back like any other. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
-- **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
+- **What is typed stays where it is.** A letter moves only when a mark before it comes or goes, and macOS suggests nothing inline.
 
 
 ### Commands in the conversation
@@ -702,6 +710,17 @@ strikethrough, and `#123` as a link in a project on GitHub.
   skeleton in a row that has its size already. Where Servo can't see the repository, or without a sign-in, the icon is grey and the link stays small.
 - **A card opens under it** after 250 ms of hover, with its state and age, its checks, what its reviewers said, its branch, and its address. A click shows it in `Pull requests`, or at GitHub when it is of another repository.
 - **Servo reads one when it is in view**, and a row that can still change again each minute. While a reply is written, an address at GitHub shows once it is whole.
+- **A file that a reply names is its icon and its name**, in inline code, in words when it has a folder (`src/main.rs`), or as the target of a link, which keeps its words. `:42`, `:42-50`, and `#L42-L50` after it are its lines. A click opens it
+  in `Files` at them, and the tip has the whole path. Files with one name in a reply have as much of their folders in front as tells them apart. A folder opens in the tree.
+- **A commit is its short hash and a branch is its name**, each with its icon. The card of a commit has its title, author, age, and what it changed, and a click shows that in `Changes`. The card of a branch has its last commit, its pull request, and where it is.
+  A click goes to its pull request, or else to the branch at GitHub.
+- **Servo says what a name is** ([`workspaces.named`](rpc.md#about-workspaces)), all names that are drawn at once in one call. Until it did, and when it knows nothing of the name, it stays the code or the words that it was. Chats, files, and notes have none of this.
+- **Code that is a color has a chip of it in front**: `#46a3e3`, `rgb()`, `hsl()`, and the like. `#123` has none, since it is more often a number.
+- **Code of more than 24 lines shows its first 20** in a conversation, and a button for the others. Opening it keeps its first lines in place, and closing it keeps the button there. Code that is still written folds from 21 lines on. A fence that names its file (`rust src/main.rs`,
+  `rust:src/main.rs`, or `title="src/main.rs"`) has that over it in place of the language, and a click opens it.
+- **A table sorts by a click on a title**: up, down, and as it was written. Numbers are sorted as such, with their units. A button in its header copies it as Markdown or as CSV, in the order that it has. Nothing is asked of Servo for either.
+- **A copy button is as far from the top as from the side**, level with the first line of the code or the header.
+- **A search looks in folded code too**, which is open while the search is at a place in it. A name that it finds is shown as it was written.
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
 - **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
@@ -734,15 +753,23 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
 [voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
-records for as long as it is held when `voice.record` is `hold`. The field shows words as they are
-recognized, a level, and the time. Nothing is sent by it.
+records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, and
+`/voice` does the same as a click. The field shows words as they are
+recognized, a level, and the time. Nothing is sent by it: `Return` and the send button only stop a recording.
 
 - **It works through [`servo rpc`](rpc.md#voice)**, since the app links none of Servo.
+- **Words go to where the caret was.** What can still change is dim and not yet part of the text. `Esc` takes back what the
+  recording added. Typing stops it, and so do a card, another session, a page over the conversation, and a hidden window. The last
+  words still come, into the draft of the session they were said in.
 - **macOS asks for the microphone in the app's name**, at the first use. A command that a session runs
-  outside the sandbox could then record as well, as in a terminal, and the app says so before the
+  outside the sandbox could then record as well, as in a terminal, and the app says so once, before the
   first recording.
-- **The first use names the download** and asks, in a sheet that shows how far it is.
-- **Without the plugin there is no microphone.**
+- **A refused microphone gives only silence**, and the app then offers the page of System Settings that changes it.
+- **The first use names the download** and asks, in a dialog that shows how far it is. The dialog can be closed, and a ring around
+  the microphone goes on showing it.
+- **Without the plugin there is no microphone**, and none in [`servo web`](web.md), whose owner can be at another computer.
+- **The app and the `servo` inside it are signed with the entitlement** `com.apple.security.device.audio-input`. Under the
+  hardened runtime macOS refuses the microphone without it, and does not ask.
 
 ## Being asked
 

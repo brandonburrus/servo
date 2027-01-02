@@ -131,6 +131,45 @@ async fn the_views_of_other_sources_are_not_its_own() {
     assert!(said.contains("no agent a1"), "{said}");
 }
 
+#[tokio::test]
+async fn a_commit_is_compared_with_the_one_before_it() {
+    let (_temp, session) = session();
+    let repo = session.cwd.clone().expect("a repository");
+    let id = |of: &str| run(&repo, &["rev-parse", of]).trim().to_owned();
+    let (last, first) = (id("HEAD"), id("main"));
+    let source = commits();
+    assert!(source.has(&session, &ChangeView::commit(&last)).await);
+
+    let view = ChangeView::commit(&last[..9]);
+    let set = source.files(&session, &view).await.expect("a set");
+    let short = &last[..7];
+    assert_eq!(
+        set.about,
+        format!("What commit {short}, \u{201c}add one\u{201d}, changed.")
+    );
+    let paths: Vec<_> = set.files.iter().map(|file| &file.path).collect();
+    assert_eq!(paths, ["one"], "what is not committed is no part of it");
+    assert!(matches!(
+        source.hunks(&session, &set, 0, 3).await,
+        Ok(FileDiff::Hunks { hunks }) if hunks[0].lines.len() == 1
+    ));
+
+    let set = source.files(&session, &ChangeView::commit(&first)).await;
+    let paths: Vec<_> = set
+        .expect("a set")
+        .files
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    assert_eq!(paths, ["README"], "the first commit added everything");
+
+    run(&repo, &["branch", "abcdef1"]);
+    for no in ["deadbeef", "HEAD", "--all", "abcdef1", ""] {
+        let said = refusal(&session, ChangeView::commit(no)).await;
+        assert!(said.contains(&format!("there is no commit {no}")), "{said}");
+    }
+}
+
 #[test]
 fn each_state_has_a_sentence_of_its_own() {
     let detached = From::Branch {

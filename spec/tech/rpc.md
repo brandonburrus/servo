@@ -218,6 +218,9 @@ A workspace is such a `root` with what the owner calls it.
   when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
 - **`workspaces.changes`** takes `folder`, and answers what is not committed there as `changes` does in a session for that [view](visibility.md#diff), so that an app can show it before a session begins. **`workspaces.file_changes`** takes
   the `folder`, one `file` of that answer, and `around`, and answers what `changes.file` does. Both are refused with `untrusted` for a project that is not trusted, and with `invalid` outside of a repository.
+- **`workspaces.named`** takes `folder` and at most 200 `names`, and answers the `root` of the project and those that were `found`, each with its `name` and the `thing` that it `is`: a `file` or `folder` with its `path` from the top, a `commit` with its `id`, `title`, `author`, `at`, and how many `files` and lines it `changed`,
+  which is missing when git can't say it within 5 seconds, or a `branch` with the `title` and `at` of its last commit, and whether it is `current`, `local`, and `pushed`. A path counts from `folder` or from the top, or is the end of the path of only one file that git doesn't ignore, in a project of at most 20,000 files and folders. What may not be read and what is outside the project is not found. It takes no trust, since it runs
+  nothing of the repository, fetches nothing, and reads no file that its config names.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
   what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
@@ -296,9 +299,9 @@ and to no session.
 
 | Method | Params | Answer |
 |---|---|---|
-| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program |
+| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program. `ready` and `in_use` have `holds` when `voice.record` is `hold` |
 | `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way to installed. The app shows the files and asks the person first |
-| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second |
+| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second, with `loading` until the model can recognize |
 | `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them, and stops a download, which goes on from there next time |
 
 `voice.warning` says what the person should know while it goes on, a microphone that gives only silence and the

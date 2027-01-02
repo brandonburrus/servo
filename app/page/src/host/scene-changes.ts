@@ -1,34 +1,7 @@
-import type * as Servo from "servo-protocol";
-
 /** What the rate limiter's session changed, as the design draws it, and `/undo` over it. */
-export const LIMIT = `//! Limits how often one key can call.
+import type * as Servo from "servo-protocol";
+import { LIMIT } from "./scene-files";
 
-use std::time::{Duration, Instant};
-
-use dashmap::DashMap;
-
-use crate::auth::ApiKey;
-use crate::rate::{Bucket, Rate};
-
-/// One bucket for each key. A bucket
-/// refills steadily, so a burst ends early.
-pub struct Limits {
-    buckets: DashMap<ApiKey, Bucket>,
-    rate: Rate,
-}
-
-impl Limits {
-    /// Takes one request, or says how long to wait.
-    pub fn take(&self, key: &ApiKey, now: Instant)
-        -> Result<(), Duration>
-    {
-        let mut b = self.buckets
-            .entry(key.clone())
-            .or_insert_with(|| self.rate.full(now));
-        b.refill(self.rate, now);
-        b.take_one()
-    }
-}`;
 export const TESTS = `use api::limit::Limits;
 
 #[tokio::test]

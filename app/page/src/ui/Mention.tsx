@@ -1,14 +1,16 @@
-import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ui from "../design/ui.json";
 import type { Lead } from "../model/began";
 import { type Mention, type Said, piecesOf } from "../model/mention";
+import { type Colored, colored, inked } from "../model/colors";
 import { spelled } from "../model/seen";
 import { Store, useStore } from "../model/store";
+import { type Typed, partsOf } from "../model/typed";
 import { LeadText } from "./Began";
 import { iconUrlsOf } from "./FileIcon";
 import { Ui } from "./icons";
-import { Plain } from "./Rich";
+import { Link, Plain } from "./Rich";
 
 /** Longer names may go on in the next line. */
 const LONG = 40;
@@ -49,7 +51,7 @@ const hide = () => tips.hide();
 /** What is no file has an icon of its own. */
 const drawnOf = (it: Mention) => (it.isFolder ? "folder" : it.isTerminal ? "terminal" : null);
 const classOf = (it: Mention) => `at fm${drawnOf(it) ? " fd" : ""}`;
-function iconsOf(it: Mention): [name: string, value: string][] {
+export function iconsOf(it: Mention): [name: string, value: string][] {
   if (drawnOf(it)) return [];
   const { dark, light } = iconUrlsOf(it.path ?? it.name);
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);
@@ -82,24 +84,88 @@ export function mentionNode(text: string, name: Said, mention: Mention): HTMLEle
   return it;
 }
 
-/** What was said, with the files that it names, and the command that it may begin with. */
-export function SaidText({ text, names, open, lead = null, size = 16 }: { text: string; names: Said[]; open: (it: Mention) => void; lead?: Lead | null; size?: number }) {
-  return (
-    <>
-      {lead && <LeadText lead={lead} text={text} size={size} />}
-      {names.map((it, n) => {
-        const own = text.slice(it.from, it.to);
-        const { mention } = it;
-        return (
-          <Fragment key={n}>
-            <Plain text={text.slice(names[n - 1]?.to ?? lead?.length ?? 0, it.from)} />
-            {mention ? <Named text={own} name={it} mention={mention} open={open} /> : <span className={it.isMark ? "at onpage" : "at"}>{spelled(own)}</span>}
-          </Fragment>
-        );
-      })}
-      <Plain text={text.slice(names.at(-1)?.to ?? lead?.length ?? 0)} />
-    </>
-  );
+const CLASSES: Partial<Record<Typed["kind"], string>> = { strong: "mb", emphasized: "mi", struck: "ms", code: "mc", command: "" };
+
+/** A mark that is not seen. It stays in the text, so that what is copied and found is what was sent. */
+const Fold = ({ text, name = "", says }: { text: string; name?: string; says?: string | undefined }) =>
+  <span className={`mfd ${name}`} data-says={says}><span className="hid">{spelled(text)}</span></span>;
+
+/**
+ * What was said as the message field shows it, with the files that it names, and the command that it may begin with. On one
+ * line of its own (`isLine`), only its words have a style.
+ */
+export function SaidText({ text, names, open, lead = null, size = 16, isLine = false }: {
+  text: string; names: Said[]; open: (it: Mention) => void; lead?: Lead | null; size?: number; isLine?: boolean;
+}) {
+  const parts = useMemo(() => (lead ? partsOf(text).filter((it) => it.to > lead.length) : partsOf(text)), [text, lead?.length]);
+  const from = lead?.length ?? 0;
+  const head = lead && <LeadText lead={lead} text={text} size={size} />;
+  const words = (from: number, to: number) => <Words text={text} from={from} to={to} parts={parts} names={names} open={open} />;
+  if (isLine || !parts.some((it) => LINES.has(it.kind))) return <>{head}{words(from, text.length)}</>;
+  let at = 0;
+  let code: Colored[][] = [];
+  return text.split("\n").map((line, n) => {
+    const start = at;
+    const end = start + line.length;
+    at = end + 1;
+    const index = parts.findIndex((it) => it.from === start && LINES.has(it.kind));
+    const it = parts[index];
+    const begin = index >= 0 && parts[index + 1]?.near?.[0] === -1 ? parts[index + 1]! : null;
+    const mark = begin ? text.slice(begin.from, begin.to) : "";
+    const edge = it?.edge ? { first: "cfirst", last: "clast", both: "cfirst clast" }[it.edge] : "";
+    switch (it?.kind) {
+      case "heading": return <span key={n} data-line="" className={`mh h${it.level}`}><Fold text={mark} />{words(begin!.to, end)}</span>;
+      case "quote": return <span key={n} data-line="" className="mq"><Fold text={mark} />{words(begin!.to, end)}</span>;
+      case "item": return <span key={n} data-line="" className="ml" style={{ "--in": it.level } as CSSProperties}><Fold text={mark} name="mbu" says={/\d/.test(mark) ? mark.trim() : "•"} />{words(begin!.to, end)}</span>;
+      case "task": return (
+        <span key={n} data-line="" className={`ml ${it.isDone ? "done" : ""}`} style={{ "--in": it.level } as CSSProperties}>
+          <span className="mfd mbx"><span className="hid">{mark}</span><span className="mbxb still" role="img" aria-label={it.isDone ? "Done" : "Not done"} aria-checked={it.isDone} /></span>{words(begin!.to, end)}
+        </span>
+      );
+      case "rule": return <span key={n} data-line=""><Fold text={line} name="mhr" /></span>;
+      case "fence": {
+        if (it.edge !== "last") {
+          const own = parts.slice(index + 1);
+          const last = own.findIndex((one) => one.kind !== "block");
+          const lines = last < 0 ? own : own.slice(0, last);
+          code = lines.length ? colored(text.slice(lines[0]!.from, lines.at(-1)!.to), it.language) : [];
+        }
+        return <span key={n} data-line="" className={`cl cfence ${edge}`}><Fold text={line} name="mln" says={it.language || undefined} /></span>;
+      }
+      case "block": return (
+        <span key={n} data-line="" className={`cl ${edge}`}>
+          {code.shift()?.map((one, n) => <span key={n} style={inked(one.color)}>{spelled(one.text)}</span>)}
+          {!line && <br />}
+        </span>
+      );
+      default: return <span key={n} data-line="">{start < from ? head : null}{words(Math.max(start, from), end)}{!line && <br />}</span>;
+    }
+  });
+}
+const LINES = new Set<Typed["kind"]>(["heading", "quote", "item", "task", "rule", "fence", "block"]);
+
+/** The words between `from` and `to` with their styles. */
+function Words({ text, from, to, parts, names, open }: { text: string; from: number; to: number; parts: Typed[]; names: Said[]; open: (it: Mention) => void }) {
+  // An address of a pull request is read with what is before it.
+  const own = parts.filter((it) => !LINES.has(it.kind) && it.kind !== "command" && it.from >= from && it.to <= to && !(it.kind === "link" && text.slice(it.from, it.to).includes("/pull/")));
+  const said = names.filter((it) => it.from >= from && it.to <= to);
+  const cuts = [...new Set([from, to, ...[...own, ...said].flatMap((it) => [it.from, it.to])])]
+    .filter((at) => !said.some((it) => it.from < at && it.to > at)).sort((a, b) => a - b);
+  return cuts.slice(0, -1).map((start, n) => {
+    const end = cuts[n + 1]!;
+    const words = text.slice(start, end);
+    const around = own.filter((it) => it.from <= start && it.to >= end);
+    const name = said.find((it) => it.from === start);
+    const style = around.map((it) => CLASSES[it.kind]).filter(Boolean).join(" ");
+    if (!name && around.some((it) => it.kind === "mark")) return <Fold key={start} text={words} />;
+    const link = around.find((it) => it.kind === "link");
+    const to = link && (/^\]\((.+)\)$/.exec(text.slice(link.to, own.find((it) => it.kind === "mark" && it.from === link.to)?.to ?? link.to))?.[1] ?? text.slice(link.from, link.to));
+    const shown = name?.mention ? <Named text={words} name={name} mention={name.mention} open={open} />
+      : name ? <span className={name.isMark ? "at onpage" : "at"}>{spelled(words)}</span>
+      : around.some((it) => it.kind === "code") ? spelled(words) : <Plain text={words} />;
+    const linked = to ? <Link to={to} text={words}>{shown}</Link> : shown;
+    return style ? <span key={start} className={style}>{linked}</span> : <Fragment key={start}>{linked}</Fragment>;
+  });
 }
 
 function Named({ text, name, mention, open }: { text: string; name: Said; mention: Mention; open: (it: Mention) => void }) {

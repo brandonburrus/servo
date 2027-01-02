@@ -146,14 +146,19 @@ async fn the_views_come_in_one_order_and_each_from_who_has_it() {
 }
 
 /// The commands of this session did not touch the files of an agent's own copy, even
-/// those that have the same names.
+/// those that have the same names. They did not make an old commit either.
 #[tokio::test]
-async fn an_agents_own_copy_is_offered_nowhere_and_has_no_causes() {
-    let causes = vec![Some(Vec::new()), Some(Vec::new())];
-    let changes = ChangeSources::new(&sources([commits(), turns(causes)]));
-    let set = changes.files(&Nobody, &ChangeView::agent("a1")).await;
-    let set = set.expect("a set");
-    assert!(set.files.iter().all(|file| file.causes.is_none()));
+async fn an_agents_own_copy_and_a_commit_are_offered_nowhere_and_have_no_causes() {
+    for view in [ChangeView::agent("a1"), ChangeView::commit("1c9c4a4")] {
+        let causes = vec![Some(Vec::new()), Some(Vec::new())];
+        let own = Source {
+            views: vec![view.clone()],
+            ..commits()
+        };
+        let changes = ChangeSources::new(&sources([own, turns(causes)]));
+        let set = changes.files(&Nobody, &view).await.expect("a set");
+        assert!(set.files.iter().all(|file| file.causes.is_none()));
+    }
 }
 
 #[tokio::test]
