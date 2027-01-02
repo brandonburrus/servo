@@ -114,12 +114,13 @@ jobs:
       - name: Measure how soon it answers
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/speed.py app/shell/target/release/bundle/macos/Servo.app'
+      # Not for a pull request: with a slow build these did not fit into the time of the job.
       - name: Measure its browser
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/browser_speed.py app/shell/target/release/bundle/macos/Servo.app'
       # With the Chrome of the machine, which is not always quick enough for what it checks.
       - name: Measure a click and a page that is read
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         continue-on-error: true
         working-directory: app/page
         run: SPEED=1 npx vitest run test/browser.test.ts -t "as quick"
