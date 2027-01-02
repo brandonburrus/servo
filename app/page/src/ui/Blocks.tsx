@@ -318,29 +318,28 @@ function Keys({ code, language, title }: { code: string; language: string; title
     return { rows, count: lines.flat().filter((it) => it.isHidden).length, token: language === "jwt" || /^\s*eyJ/.test(code) ? aboutToken(code) : null };
   }, [code, language]);
   const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
-  const [isAll, setAll] = useState(false);
+  // One by one or by the eye, it is the same: once all of them show, the eye hides them.
+  const secret = rows.flatMap((it) => (it.lines[0]!.some((one) => one.isHidden) ? [it.from] : []));
+  const isAll = secret.every((it) => shown.has(it));
   const [was, setWas] = useState(code);
   if (was !== code) {
     setWas(code);
     // What was shown is what was asked for, and never what came in its place.
-    if (!code.startsWith(was)) {
-      setShown(new Set());
-      setAll(false);
-    }
+    if (!code.startsWith(was)) setShown(new Set());
   }
   const cut = useCut(rows.length, own, { what: "row" });
   return (
     <Box
       own={own} title={title} copies={() => code} name="Copy it with its values" isCut={cut.isCut} foot={cut.button}
       buttons={count > 0 && (
-        <button type="button" className="ib sm" aria-pressed={isAll} aria-label={isAll ? "Hide the values" : "Show the values"} title={isAll ? "Hide the values" : "Show the values"} onClick={() => (setAll(!isAll), setShown(new Set()))}>
+        <button type="button" className="ib sm" aria-pressed={isAll} aria-label={isAll ? "Hide the values" : "Show the values"} title={isAll ? "Hide the values" : "Show the values"} onClick={() => setShown(new Set(isAll ? [] : secret))}>
           <Ui of={isAll ? "eye-off" : "eye"} size={16} />
         </button>
       )}
     >
       <pre>
         {rows.map(({ from, lines, colors }, n) => {
-          const isShown = isAll || shown.has(from);
+          const isShown = shown.has(from);
           const hides = (key: number, name: string | undefined) => (
             <button key={key} type="button" className="sch" aria-label={`Show ${name?.startsWith("the ") ? name : name ? `the value of ${name}` : "this line"}`} title="Show it" onClick={() => setShown(new Set([...shown, from]))}>
               {"•".repeat(10)}{lines.length > 1 && <small>{lines.length} lines</small>}
@@ -358,7 +357,7 @@ function Keys({ code, language, title }: { code: string; language: string; title
       </pre>
       {token && (
         <div className="sab">
-          {(isAll || shown.size > 0) && token.parts.map((it, n) => <pre key={n}>{colored(spelledCode(it), "json").map((line, at) => <div key={at}>{inkOf(line)}</div>)}</pre>)}
+          {shown.size > 0 && token.parts.map((it, n) => <pre key={n}>{colored(spelledCode(it), "json").map((line, at) => <div key={at}>{inkOf(line)}</div>)}</pre>)}
           <span>{token.says.join(" · ")}</span>
         </div>
       )}

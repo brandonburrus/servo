@@ -46,6 +46,21 @@ test("values are hidden until somebody asks for them", async () => {
   expect(await read(".env")).not.toContain("postgres://");
 });
 
+test("the eye hides what was shown by a click on the value itself", async () => {
+  await drawn();
+  const eyes = () => page.run(() => [...document.querySelectorAll<HTMLElement>('.cb button[aria-label$="the values"]')].map((it) => it.ariaLabel));
+  // The key and the token have one value each, and the environment has four.
+  await click(".sch", "private key");
+  await until("the key shows", () => document.querySelectorAll(".scv").length === 6);
+  expect(await eyes()).toEqual(["Show the values", "Hide the values", "Show the values"]);
+  await click('button[aria-label="Hide the values"]');
+  await until("the key is hidden", () => !document.querySelector(".scv"));
+  for (const name of ["PORT", "DATABASE_URL", "STRIPE_KEY"]) await click(".sch", name);
+  expect((await eyes())[0]).toBe("Show the values");
+  await click(".sch", "SIGNING_KEY");
+  await until("all of them show", () => document.querySelector('.cb button[aria-label$="the values"]')!.ariaLabel === "Hide the values");
+});
+
 test("one button opens all of a block, and one closes it", async () => {
   await drawn();
   const rows = () => page.run(() => [...document.querySelector(".dat")!.querySelectorAll<HTMLElement>(".dln")].filter((it) => it.offsetHeight).length);
