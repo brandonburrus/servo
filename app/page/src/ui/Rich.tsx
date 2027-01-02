@@ -601,7 +601,7 @@ function decoded(link: string): string {
 }
 
 /** A link that a click may open. Otherwise it is only its words, as is one inside another. */
-function Link({ to, text, children }: { to: string; text: string; children: ReactNode }) {
+export function Link({ to, text, children }: { to: string; text: string; children: ReactNode }) {
   const openLink = useContext(OpenLink);
   const isInside = useContext(InLink);
   const url = destination(to);

@@ -1,0 +1,446 @@
+---
+title: Sandbox and Permissions
+description: "The sandbox, permissions, and bash keys: how commands are confined, which need permission, and the limits on their time and output."
+order: 16
+---
+
+These keys of [config.json](/reference/configuration/config-json/) decide what a command can
+reach, whether it may run, and how long it and its output may get. The
+[Permissions](/docs/use/permissions/) and [Sandbox](/docs/use/sandbox/) guides show how to use them.
+
+Where a table has an **Applies** column, it says when a change reaches a running
+`servo`: after `/reload`, in the next session, or after a restart.
+
+## `sandbox`
+
+{/* config:sandbox */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `disabled` | Yes | boolean | `false` | Turns off the `sandbox` plugin. Host-owned key stripped before the plugin reads its settings. | after `/reload` |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+| `mode` | No, narrows only | string | `"macos"` on macOS, `"linux"` on Linux where bubblewrap runs, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. `linux` runs them under bubblewrap; it is available only on Linux where bubblewrap is installed and can start. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
+| `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
+| `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"open"` | How much outbound network commands may use. When it is not set and `network.allow` or `network.deny` has a rule, it is `"allowlist"`. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
+| `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
+| `network.listen` | Yes | array of integers | `[]` | Ports on this computer that a job may listen on without asking. Each is a whole number from 1 to 65535; ports under 1024 and Servo's own port stay refused when a job asks. User configuration only. | after `/reload` |
+| `network.connect` | Yes | array of integers | `[]` | Ports on this computer that commands may connect to. Each is a whole number from 1 to 65535; Servo's own port stays refused when it is listed. User configuration only. | after `/reload` |
+
+{/* /config */}
+
+```jsonc
+{
+  "sandbox": {
+    "mode": "macos",
+    "network": {
+      "mode": "allowlist",
+      "allow": ["api.github.com:443", "*.npmjs.org:443"]
+    }
+  }
+}
+```
+
+An HTTPS allow rule needs an explicit port. A `deny` rule that names a host (not
+an IP address) makes Servo refuse every HTTPS connection, because it cannot
+check the hostname inside the encrypted tunnel. See
+[Network policy](#network-policy).
+
+The executor owns sandboxing; the tool never implements it. A different sandbox
+is a different `Executor`, and plugins register executor factories by id.
+
+### Default read_deny list
+
+| What it holds | Paths |
+|---|---|
+| Cloud and hosting logins | `~/.aws`, `~/.azure`, `~/.boto`, `~/.s3cfg`, `~/.config/doctl`, `~/.config/gcloud`, `~/.config/heroku`, `~/.config/rclone`, `~/.config/stripe`, `~/.databrickscfg`, `~/.fly/config.yml` |
+| Containers and infrastructure | `~/.config/containers/auth.json`, `~/.docker/config.json`, `~/.kube`, `~/.terraform.d/credentials.tfrc.json` |
+| Git and GitHub | `~/.config/gh`, `~/.config/git/credentials`, `~/.config/glab-cli`, `~/.config/hub`, `~/.git-credentials` |
+| Package registries | `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/pip/pip.conf`, `~/.gem/credentials`, `~/.npmrc`, `~/.pypirc` |
+| AI tools | `~/.cache/huggingface/token`, `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.codex/config.toml`, `~/.config/github-copilot`, `~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`, `~/.copilot/mcp-config.json`, `~/.cursor/mcp.json`, `~/.gemini/oauth_creds.json`, `~/.kaggle`, `~/.local/share/opencode/auth.json`, `~/.pi/agent/mcp.json` |
+| Secret stores | `~/.config/op`, `~/.config/sops`, `~/.vault-token` |
+| Database and network logins | `~/.my.cnf`, `~/.netrc`, `~/.pgpass` |
+| Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.sh_history`, `~/.local/share/fish/fish_history` |
+| Other history | `~/.irb_history`, `~/.mysql_history`, `~/.node_repl_history`, `~/.psql_history`, `~/.python_history`, `~/.rediscli_history`, `~/.sqlite_history` |
+| Browser data on macOS | `~/Library/Application Support/Arc`, `~/Library/Application Support/BraveSoftware`, `~/Library/Application Support/Chromium`, `~/Library/Application Support/Firefox`, `~/Library/Application Support/Google/Chrome`, `~/Library/Application Support/Google/Chrome Beta`, `~/Library/Application Support/Google/Chrome Canary`, `~/Library/Application Support/Google/Chrome Dev`, `~/Library/Application Support/Microsoft Edge`, `~/Library/Application Support/Vivaldi`, `~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`, `~/Library/Safari` |
+
+The list leaves out three files, because a build fails when it finds one that it
+cannot read. Add them if they hold a login:
+
+- `~/.yarnrc.yml`
+- `~/.m2/settings.xml`
+- `~/.gradle/gradle.properties`
+
+Your list replaces this one, so repeat the entries you want to keep:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "read_deny": [
+      "~/.aws",
+      "~/.config/gh",
+      "~/.netrc",
+      "~/.gradle/gradle.properties"
+    ]
+  }
+}
+```
+
+### Default env_allow list
+
+| For | Variables |
+|---|---|
+| You and your shell | `HOME`, `USER`, `LOGNAME`, `SHELL`, `SHLVL`, `PATH`, `PWD`, `OLDPWD` |
+| Language, time, and temporary files | `LANG`, `LC_*`, `TZ`, `TMPDIR`, `TEMP`, `TMP` |
+| Terminal and color | `TERM`, `COLORTERM`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE` |
+| Rust and Go | `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`, `GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN` |
+| Node.js | `NVM_DIR`, `NODE_PATH`, `PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER` |
+| Python | `VIRTUAL_ENV`, `PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV` |
+| Java | `JAVA_HOME`, `GRADLE_USER_HOME`, `MAVEN_HOME` |
+| C, C++, and Apple SDKs | `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET` |
+| XDG folders | `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` |
+
+In every sandbox mode, a command's environment is made in this order:
+
+1. The command inherits only the names that match this list.
+2. `bash.env_strip` removes the variables it names.
+3. Servo sets its own `SESSION`, `SERVO_*`, `TMPDIR` (the session's private `tmp/`), pager, and
+   terminal values.
+
+Provider credentials named by `api_key_env` are always stripped.
+
+Your list replaces this one too. A short one for a Node.js project:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "env_allow": ["HOME", "PATH", "LANG", "LC_*", "TERM", "NVM_DIR"]
+  }
+}
+```
+
+### Network policy
+
+| Mode | What a command can reach |
+|---|---|
+| `off` | No IP network. |
+| `allowlist` | The destinations that `allow` names and `deny` does not, through a broker that Servo runs for the session. |
+| `open`, the default | Any IP network, inbound and outbound, with no host filter. |
+
+`open` is user-level only and cannot carry deny rules: `network.mode = "open"`
+with a non-empty `network.deny` is a configuration error.
+
+In every mode, the macOS profile still allows the dispatcher's Unix socket when
+`SERVO_SOCKET` is set, so command shims can call back.
+
+Two common policies. Commands have no network, but can reach a database on your computer:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "off",
+      "connect": [5432]
+    }
+  }
+}
+```
+
+Commands can install npm packages and clone from GitHub, and reach nothing else:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "allowlist",
+      "allow": [
+        "registry.npmjs.org:443",
+        "github.com:443",
+        "codeload.github.com:443"
+      ]
+    }
+  }
+}
+```
+
+#### The allowlist broker
+
+`allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
+the session. Each command receives an ephemeral credential and proxy variables,
+which replace inherited values. Every `no_proxy`/`NO_PROXY` variant is removed,
+and the broker never sets `NO_PROXY`. A command's credential is revoked when it
+exits or fails to spawn.
+
+The broker:
+
+- rejects missing or wrong credentials with `407`;
+- denies destinations outside `allow` or inside `deny`;
+- caps active handlers at 128, and answers `503` beyond that;
+- limits headers to 32 KiB;
+- applies a 30-second handler I/O timeout.
+
+**Local addresses.** Resolved loopback, link-local, private, shared, unspecified,
+multicast, and broadcast addresses are denied unless a rule names that IP literal
+(or `localhost` for loopback).
+
+**HTTPS.** `CONNECT` requires an allow rule with an explicit port. It is refused
+with `403` whenever the policy has any deny rule that is not an IP literal,
+because a tunnel cannot inspect the hostname inside TLS. IP-literal deny rules
+are checked against every resolved address before connecting. Tunnels close after
+30 minutes.
+
+**Plain HTTP.** For each request the broker:
+
+- validates `Host` and rewrites it to the checked destination;
+- strips hop-by-hop and client proxy headers;
+- forwards `Content-Length` or chunked bodies;
+- rejects conflicting or unsupported framing;
+- handles one request per connection, with `Connection: close`.
+
+**Anything else.** Raw non-HTTP egress and DNS from a command are not proxied and
+fail closed.
+
+#### Network audit
+
+The broker records only metadata (`host`, `port`, `reason`, `command_id`), to the
+session event log and `<servo_home>/logs/network-denials.jsonl`. Host, reason, and
+command id are redacted first.
+
+The audit file is written to a real `0700` directory and `0600` file opened
+without following symlinks. A failed append emits a `session.warning` event with
+code `sandbox.audit` carrying a redacted message.
+
+### Project narrowing
+
+A project `.servo.json` may set `sandbox`, but only to narrow the result of the
+user file and environment:
+
+| Key | A project can | A project cannot |
+|---|---|---|
+| `mode` | Replace `"none"` with a confined executor. | Weaken a confined mode to `none`, or swap it for another. |
+| `network.mode` | Lower it: `off` < `allowlist` < `open`. | Raise it. |
+| `network.allow` | List destinations inside the user's allowlist. It applies while the mode is `allowlist`. | Allow a destination outside it. |
+| `network.deny` | Add entries, which are appended to the user's. | Remove a user deny rule. |
+| `read_deny` | Add entries, which are appended to the user's. | Remove a read deny, or replace the base list. |
+| `env_allow` | Replace the base with a narrower list. A `PREFIX*` entry needs a user wildcard that covers it. | List a name or prefix that the user allowlist does not cover. |
+
+A widening attempt is a configuration error naming the file and key. So is a
+network deny added while the user file sets the mode to `open`, because open mode
+cannot enforce deny rules.
+
+Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
+session to see the resolved policy, writable and protected paths (absent
+paths are still protected), and whether hosted commands fall outside containment.
+
+An executor that does not
+override `posture()` reports `open` with empty rules, and `none` reports `open`
+with the workspace and no hosted boundary outside containment.
+
+With your own network open, a project can still ask for less:
+
+```jsonc title=".servo.json"
+{
+  "sandbox": {
+    "network": { "mode": "off" },
+    "read_deny": ["~/.config/acme"]
+  }
+}
+```
+
+## `permissions`
+
+`mode`, `commands`, `files`, and `read_only_commands` decide whether a command may
+run at all. `approval` decides whether a command the sandbox refused is rerun
+when there is nobody to ask. See
+[Permissions](/docs/use/permissions/) and
+[Approve a rerun of a refused command](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command).
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "auto",
+    "commands": {
+      "rm": "deny",
+      "git push": "ask",
+      "cargo test": "allow"
+    },
+    "files": {
+      "migrations/**": "ask",
+      "**/*.pem": { "read": "deny", "write": "deny" }
+    },
+    "read_only_commands": true
+  }
+}
+```
+
+{/* config:permissions */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `mode` | No, narrows only | `all` \| `auto` \| `manual` | `"auto"` | What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else. | after `/reload` |
+| `commands` | No, narrows only | object | `{}` | What happens to the commands a glob names: `allow`, `ask`, or `deny`. `"git push": "ask"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `files` | No, narrows only | object | `{}` | What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `read_only_commands` | No, narrows only | boolean | `true` | Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
+| `auto.context` | Yes | `minimal` \| `commands` \| `scripts` | `"commands"` | What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs. | after `/reload` |
+| `auto.allow` | Yes | array of strings | `[]` | What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters. | after `/reload` |
+| `auto.flag` | No | array of strings | `[]` | What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters. | after `/reload` |
+| `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
+| `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
+| `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
+
+{/* /config */}
+
+### Command and file globs
+
+A `commands` key is a command as you type it. The name is compared by its last
+path part, and without case on macOS. Any words may follow the glob, and `*` is
+the only wildcard. It cannot be empty or hold a control character.
+
+A `files` key names files:
+
+| Form | Starts from |
+|---|---|
+| `migrations/**` | The root of the checkout the command runs in. |
+| `~/notes/*.md` | Your home directory. |
+| `/etc/hosts` | The root of the file system. |
+| `**/*.pem` | The checkout and every other folder a command can write. |
+
+- `**` stands alone between slashes, as in `src/**/*.sql`, and `..` is refused.
+- A glob whose last part has no wildcard also covers everything under it.
+- Links are followed, and case is ignored on macOS.
+- An object value takes `read`, `write`, or both. One with neither is an error.
+- `allow` has no effect of its own on a file, because a file no entry names is
+  never asked about. It does not open a path the sandbox protects.
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "npm run *": "allow",
+      "git push *--force*": "deny",
+      "docker": "ask"
+    },
+    "files": {
+      "src/**/*.sql": "ask",
+      "~/notes/*.md": "deny",
+      "**/.env": { "read": "ask", "write": "deny" }
+    }
+  }
+}
+```
+
+### How layers combine
+
+The user file and `-c` merge like any other key. A project's entries are added
+beside yours with their own source and never replace one, so the strictest match
+wins across files. A project may:
+
+- add `ask` and `deny` entries;
+- set `mode` to `manual`;
+- add `auto.flag` entries;
+- set `read_only_commands` to `false`.
+
+These in a project file are a configuration error that names the file and key,
+whether or not the project is trusted:
+
+- an `allow` entry;
+- `auto` as its mode, or `all` over a stricter one or over the default;
+- `auto.allow`;
+- `read_only_commands: true` over your `false`.
+
+The restrictions of an untrusted project apply too, unless
+you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the
+project's settings.
+
+Your own `-c permissions.mode=all` and `-c permissions.read_only_commands=true`
+beat a project's stricter value. A `-c` entry replaces yours for the same glob
+and stands beside a project's. A mode chosen with `--permissions` or
+`/permissions` is saved with the session and beats `mode`.
+
+An [agent](/reference/built-in-plugins/agents/#permission) follows what decides the
+commands of the session that started it. The config of the directory it works in
+cannot loosen that.
+
+A project that wants more care than you ask for elsewhere:
+
+```jsonc title=".servo.json"
+{
+  "permissions": {
+    "mode": "manual",
+    "commands": { "npm publish": "deny" }
+  }
+}
+```
+
+### Headless reruns
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/projects/todo-api"],
+      "hosts": ["api.github.com:443"]
+    }
+  }
+}
+```
+
+With these bounds, `permissions.approval.headless: "always"` and
+`servo run --approve always` automatically answer only narrow grants for those
+folders and hosts; any other refusal is denied. Widening the configured bounds is
+a user decision. Neither answers for a command that needs permission.
+
+An invalid glob or value, and any other key under `permissions`, stops startup
+with an error that names the key. `permissions.rules` is refused with a hint to
+write each command as a key of `permissions.commands`.
+
+## `bash`
+
+To give slow builds more time, and keep one variable from every command:
+
+```jsonc title="~/.servo/config.json"
+{
+  "bash": {
+    "default_timeout_s": 300,
+    "env_strip": ["CI"]
+  }
+}
+```
+
+Limits for the single `bash` tool.
+
+{/* config:bash */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `default_timeout_s` | No, narrows only | integer | `120` | Seconds a command gets when the model names no timeout. It then goes on as a background job, or is killed when the `jobs` plugin is off. | after `/reload` |
+| `max_timeout_s` | No, narrows only | integer | `3600` | Ceiling every requested timeout is clamped to. | after `/reload` |
+| `inline_output_bytes` | No, narrows only | integer | `16384` | Bytes of command output returned inline. | after `/reload` |
+| `inline_output_lines` | No, narrows only | integer | `400` | Lines of command output returned inline. | after `/reload` |
+| `max_output_bytes` | No, narrows only | integer | `67108864` | Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive. | after `/reload` |
+| `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. | after `/reload` |
+
+{/* /config */}
+
+A project file may set the five numeric limits only to keep or lower the effective
+value: it cannot raise what user config, the defaults, or an earlier project file
+set, and a raised limit is an error naming the file and key. A non-numeric value
+fails shape validation and `-c` is not narrowed.
+
+Provider credential variables named by `api_key_env` are always stripped from
+command environments, independently of `env_strip`. One that a `/reload` no
+longer names stays stripped for the rest of the session and in the children it
+spawns.
+
+A provider with no key source resolves the default keychain secret
+`provider/<name>` on first use; a missing secret or a disabled/missing `secrets`
+plugin fails that use with an error naming the secret and the plugin.
+
+## Related
+
+- [config.json](/reference/configuration/config-json/)
+- [`sandbox` plugin](/reference/built-in-plugins/sandbox/)
+- [`servo sandbox`](/reference/commands/sandbox/)
+- [`servo permissions`](/reference/commands/permissions/)

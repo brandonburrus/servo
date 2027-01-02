@@ -34,7 +34,7 @@ function WidgetCard({ it, at, order, words }: { it: Began; at: Conversation; ord
     <>
       <Head it={it}>{shown && <button type="button" className="sys" title="Open your widgets" onClick={() => at.opensWidgets()}>On</button>}</Head>
       <div className={`syo${shown ? " on" : ""}`}>
-        <p className="syt">{words}</p>
+        <p className="syt mkd">{words}</p>
         {row && <div className="syw"><Bits bits={apart(bitsOf(row, true)).bits} /></div>}
       </div>
     </>
@@ -62,7 +62,7 @@ export function BeganCard({ it, at, order, words, foot }: { it: Began; at: Conve
             {it.model && <Model selector={it.model} at={at} />}
             {it.pull !== undefined ? <PullNumber it={it} at={at} /> : side && <span className={`sys cut${it.isGood ? " good" : ""}`}>{side}</span>}
           </Head>
-          {words && <p className={`syt${it.isGoal ? " syb" : ""}`}>{words}</p>}
+          {words && <p className={`syt mkd${it.isGoal ? " syb" : ""}`}>{words}</p>}
           {lines.length > 0 && (
             <div className="syr">{lines.map((line) => (
               <div key={line.icon} className={`${line.isCode ? "code" : ""} ${line.isGood ? "ok" : ""}`}>
