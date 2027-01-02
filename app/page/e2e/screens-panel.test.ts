@@ -32,7 +32,7 @@ test("the scripts of a project, how they run, and the apps its folder opens in",
     await until("the menu is open", () => !!document.querySelector('.lmenu.on[aria-label="Scripts"] .lscr'));
   };
   const point = (name: string) => page.run((name) => {
-    const row = [...document.querySelectorAll<HTMLElement>(".lmenu.on .lscr")].find((it) => it.innerText.startsWith(name))!.getBoundingClientRect();
+    const row = [...document.querySelectorAll(".lmenu.on .lscr")].find((it) => it.querySelector(".lnm")?.textContent === name)!.getBoundingClientRect();
     return { x: row.x + 30, y: row.y + row.height / 2 };
   }, name);
   await scripts();

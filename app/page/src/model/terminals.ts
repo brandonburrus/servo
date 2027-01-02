@@ -108,7 +108,7 @@ export class Terminal extends Store {
       if (!this.isTypedIn && Date.now() - this.began < TOO_SOON) this.problem = "The shell ended as soon as it began";
     } else {
       // A shell without marks says no more than this.
-      if (!this.isMarked && it.runs && !this.runs) this.follower?.begins();
+      if (!this.isMarked && it.runs && !this.runs && this.waiting === null) this.follower?.begins();
       if (!this.isMarked && !it.runs && this.runs) this.follower?.ends(null);
       this.runs = it.runs;
     }
@@ -125,7 +125,8 @@ export class Terminal extends Store {
     const wasBusy = this.isBusy;
     this.isBusy = is === "C";
     if (is !== "C" && is !== "D") return;
-    if (this.isBusy) this.follower?.begins();
+    // What runs before the shell got the command is something else.
+    if (this.isBusy) void (this.waiting === null && this.follower?.begins());
     else if (wasBusy) this.follower?.ends(code);
     this.isMarked = true;
     this.takesPaste = false;
@@ -179,10 +180,11 @@ export class Terminal extends Store {
   /** Give what waits to the shell, once its prompt reads what is pasted. Before that, a line break would run what is before it. */
   private gives() {
     if (this.waiting === null || !this.pty || this.isBusy || !this.takesPaste) return;
-    if (this.isToRun) this.pty.write(`${CLEARS}${pasted(this.waiting)}\r`);
-    else this.pty.write(pasted(this.hasPut ? `\n${this.waiting}` : this.waiting));
+    const text = this.waiting;
     clearTimeout(this.waits);
     this.waiting = null;
+    if (this.isToRun) this.pty.write(`${CLEARS}${pasted(text)}\r`);
+    else this.pty.write(pasted(this.hasPut ? `\n${text}` : text));
     this.hasPut = !this.isToRun;
     if (!this.cantTake) return;
     this.cantTake = false;
@@ -194,8 +196,8 @@ export class Terminal extends Store {
     if (!this.pty) return void (this.waits = setTimeout(this.givesUp, SAYS_SO));
     const line = cleaned(this.waiting);
     if (!line.includes("\n")) {
-      this.pty.write(`${this.isToRun ? CLEARS : ""}${line.replace(/\t/g, "  ")}${this.isToRun ? "\r" : ""}`);
       this.waiting = null;
+      this.pty.write(`${this.isToRun ? CLEARS : ""}${line.replace(/\t/g, "  ")}${this.isToRun ? "\r" : ""}`);
     } else {
       this.cantTake = true;
       this.says();

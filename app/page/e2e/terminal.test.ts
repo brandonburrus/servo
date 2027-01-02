@@ -84,7 +84,7 @@ test("a command's output goes into the message, and Servo gets it as words that 
   });
 });
 
-test("a script of the project runs in a terminal of its own, its page opens, and the button stops it", async () => {
+test("a script of the project runs in a terminal of its own, the browser comes up for its page, and the button stops it", async () => {
   const serve = `import http.server, sys
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -103,11 +103,12 @@ it.serve_forever()
     await app.until("the message asks it", (css) => document.querySelector<HTMLElement>(css)?.innerText.includes("Find out why “breaks” fails, and fix it") ?? false, FIELD);
     await app.click('button[aria-label="Scripts"]');
     await app.click(row, "serve");
-    await app.box(".lfoot", "serve is ready on localhost:");
+    // Its page opens by itself, in the browser that this window only has in name.
+    await app.box('aside [placeholder="Type an address"]');
     await app.click('button[aria-label="Scripts"]');
-    await app.hover(row, "serve");
-    await app.click('button[aria-label="Open the page of serve"]');
-    await until("the page opens", () => app.shell.asked.some((it) => it.startsWith("open_link http://localhost:")));
+    await app.box('button[aria-label="Open the page of serve"]');
+    await app.click(row, "serve");
+    await app.box(".lfoot", "serve is ready on localhost:");
     expect(await app.page.run((css) => document.querySelectorAll(css).length, TAB)).toBe(2);
     app.shell.menu("run-script");
     await app.gone(".lfoot");

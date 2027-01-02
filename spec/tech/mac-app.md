@@ -987,8 +987,23 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
   another terminal.
 - **On a Mac, `⌥` types the characters of the keyboard**, such as `@` or `|` on a German one, and is no `Meta` key.
 
-A `!` line in the field is something else: it [runs one command](surfaces.md), and the model gets its output. `Open in Terminal`, in the
-menu of a workspace and of a session, opens the folder in the terminal app that the owner uses.
+A `!` line in the field is something else: it [runs one command](surfaces.md), and the model gets its output.
+
+### Scripts
+
+The button with a triangle over the conversation runs a script of the project, and the chevron beside it shows all of them. Chats have neither, and the web interface doesn't either, because it has no terminals.
+
+- **They come from the project's own files**, which Servo [reads and never runs](rpc.md#scripts), and are read again each time the menu opens. Each file is a group, and each row says what its script does. A field finds one when there are more than eight, and `/` goes to it.
+- **Pinned ones stand on top.** Pins are the owner's own, for each project, and so is the script that ran last. Both are kept on this computer.
+- **The button runs the one that ran last**, before that the first that is pinned, and without either it opens the menu. While that script runs, the button is a red square that stops it. `⌘R` does the same.
+- **`Add a script…` takes a name and a command.** `Only me` keeps it on this computer. `Everyone` writes it into `.servo/scripts.json` of the folder that the session works in, as `{"scripts": {"Name": "command"}}`. It is a file of its own because a released Servo refuses a `.servo.json` with a key that it doesn't know.
+- **A script runs in a [terminal](#terminals) with its name**, as the owner and in no sandbox, and only when the owner starts it. The next run takes the same terminal when nothing runs there. `Stop` presses `⌃C`, and again after four seconds.
+- **Its page opens by itself.** The app looks for the first address on this computer in what the script prints, and asks it until it answers, for two minutes at most. If that is a web page and the owner still has that terminal in view, it opens in the [browser](browser.md), in a tab of its own or the one that has that address already. Without a browser, `Open page` opens it in the owner's.
+- **A line under the terminal says how it goes**: that it starts, runs, is ready on an address, finished, or failed with its exit code, which the shell says in its mark (`OSC 133;D`). `Ask to fix` puts a question and what the script printed in the message field, and sends nothing.
+
+### Other apps
+
+`Open in` is the first row of `More` over the conversation, on a Mac. It opens the folder in the app that was used last, as `⇧⌘O` does, and its chevron shows the others: the known editors and terminals that are installed, the Finder, and those that the owner added. In a worktree's session a switch picks the worktree or the project's folder. Chats and the inspector don't have it.
 
 ### The pull requests view
 

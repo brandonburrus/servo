@@ -13,6 +13,6 @@
 .lmenu .lback{font-weight:600}
 .lwhere{padding:2px 10px 8px;display:flex;flex-direction:column;gap:6px}.lwhere .segs{width:100%;box-sizing:border-box}.lwhere .sg{flex:1}.lwhere code{font:11.5px/16px var(--code);color:var(--dim)}
 .lsay{margin:0;padding:8px 10px 4px;font-size:13px;line-height:19px;text-wrap:pretty}
-.lfoot{display:flex;align-items:center;gap:8px;flex:none;min-height:32px;padding:0 4px 0 10px;font-size:13px;line-height:18px}.lfoot .ch{flex:none}
+.lfoot{display:flex;align-items:center;gap:8px;flex:none;min-height:32px;padding:0 4px 0 10px;font-size:13px;line-height:18px}.lfoot .ch{flex:none}.lfoot svg{position:relative;top:-.5px}
 .lbody{display:flex;flex-direction:column;gap:20px;overflow:auto;min-height:0;margin:0 -22px;padding:2px 22px}.lbody .srow{text-align:left}
 .lcode{font-family:var(--code)!important;font-size:12px!important;font-variant-ligatures:none}
