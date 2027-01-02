@@ -107,7 +107,7 @@ fn a_line_that_begins_with_an_agent_goes_to_the_session() {
         surface.type_at(line);
         surface.wait_for(&format!("\u{2502} {line}"));
         surface.type_at("\r");
-        surface.wait_for(&format!("\u{25c6} {line}"));
+        surface.wait_for(&format!("\u{25c6}  {line}"));
         surface.wait_for("the reviewer is at work");
         let request = &desk.mock.requests_to("the parser is new")[1];
         assert_eq!(told(request, "user"), ["the parser is new", line]);
@@ -264,7 +264,7 @@ fn a_line_with_two_mentions_starts_two_agents() {
 
         surface.type_at("/inspect\r");
         surface.wait_for("Whole session");
-        surface.wait_for("\u{25c6} @reviewer read the parser");
+        surface.wait_for("\u{25c6}  @reviewer read the parser");
         assert!(!surface.screen.text().contains("The owner's message"));
     }
 }
@@ -284,9 +284,9 @@ fn the_note_is_of_the_moment_the_message_is_read() {
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
     surface.type_at("later, let @reviewer look\u{1b}\r");
-    surface.wait_for("\u{25c6} later, let @reviewer look");
+    surface.wait_for("\u{25c6}  later, let @reviewer look");
     surface.type_at("or have @tester do it\u{1b}\r");
-    surface.wait_for("\u{25c6} or have @tester do it");
+    surface.wait_for("\u{25c6}  or have @tester do it");
     surface.type_at("/agents start --agent reviewer read everything\r");
     surface.wait_for("Started agent 1");
 
@@ -300,7 +300,7 @@ fn the_note_is_of_the_moment_the_message_is_read() {
 
     // This one joins the turn that runs.
     surface.type_at("ask @reviewer to hurry\r");
-    surface.wait_for("\u{25c6} ask @reviewer to hurry");
+    surface.wait_for("\u{25c6}  ask @reviewer to hurry");
     desk.has("built");
     desk.asked(&surface, "ask @reviewer to hurry", 1);
     let running = "- @reviewer: agent 1 is running. To go on with its work, message it with: \
@@ -413,7 +413,7 @@ fn enter_locks_in_the_name_that_is_marked_and_then_sends() {
         surface.wait_until_gone("The echo2 definition.");
         surface.type_at("hi");
         surface.wait_for(&format!("\u{2502} {line}"));
-        assert!(!surface.screen.text().contains(&format!("\u{25c6} {line}")));
+        assert!(!surface.screen.text().contains(&format!("\u{25c6}  {line}")));
         surface.type_at("\r");
         surface.wait_for(answer);
         surface.wait_until_idle();
@@ -585,7 +585,7 @@ fn the_field_shows_agents_and_files_for_what_they_are() {
     surface.wait_for("tester look");
     surface.raw.clear();
     surface.type_at("\r");
-    surface.wait_for("\u{25c6} @tester look");
+    surface.wait_for("\u{25c6}  @tester look");
     surface.wait_for_paint(PURPLE);
 }
 

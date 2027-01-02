@@ -3436,7 +3436,7 @@ fn pinned(
     let line = Line::from(vec![
         Span::raw(" "),
         Span::styled("◆", ink.mark),
-        Span::raw(" "),
+        Span::raw(" ".repeat(gutter() - 2)),
         Span::styled(words, ink.prose),
         Span::raw(" ".repeat(space)),
         Span::styled(count, ink.dim),
