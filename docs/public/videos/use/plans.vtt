@@ -1,0 +1,52 @@
+WEBVTT
+
+00:00.400 --> 00:02.890
+Some changes are too big to just start.
+
+00:02.890 --> 00:04.770
+So let Servo make a plan first.
+
+00:05.420 --> 00:07.970
+Type /plan, and say what you want.
+
+00:07.970 --> 00:10.376
+Here, the todos should survive a restart.
+
+00:10.880 --> 00:14.259
+Servo reads your project, and it can't change your files yet.
+
+00:14.730 --> 00:16.394
+Where there's a choice, it asks you.
+
+00:18.490 --> 00:19.820
+Then you get the plan.
+
+00:19.820 --> 00:21.120
+The tasks come first, and below them,
+
+00:21.120 --> 00:24.095
+what Servo found, and how it would do it.
+
+00:24.690 --> 00:27.460
+Want something different? Just type while you read.
+
+00:27.460 --> 00:29.160
+Your notes go along with your answer.
+
+00:29.660 --> 00:31.410
+Press Enter, and choose.
+
+00:31.410 --> 00:34.050
+Approve the plan, hand it to a fresh session,
+
+00:34.050 --> 00:35.606
+or send it back with your notes.
+
+00:37.910 --> 00:40.020
+Now Servo works through the tasks.
+
+00:40.020 --> 00:42.293
+Type /plan to see how far it is.
+
+00:43.910 --> 00:46.179
+And when it's done, you get what you agreed on.
