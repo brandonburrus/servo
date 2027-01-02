@@ -9,6 +9,8 @@ export interface Typed {
   level?: number;
   /** Of a mark: it is seen while the caret is from here to there, and otherwise only what it does. */
   near?: [from: number, to: number];
+  /** Its last mark is not typed yet. */
+  isOpen?: boolean;
   /** Of a task. */
   isDone?: boolean;
   /** Of the line that begins code: what the code is written in. That line is followed by the code's own. */
@@ -19,6 +21,8 @@ export interface Typed {
 
 /** A longer text stays plain, because every key reads it again. */
 const MOST = 20_000;
+/** In a longer line, words have no style. */
+const LONG = 4_000;
 
 const W = "[\\p{L}\\p{N}_]";
 /** The name of a command at the start of a message. The path of a file has another slash or a dot. */
@@ -63,7 +67,7 @@ export function partsOf(text: string, caret?: number): Typed[] {
     const from = at;
     const to = from + line.length;
     at = to + 1;
-    const fence = FENCE.exec(line);
+    const fence = line.length > LONG ? null : FENCE.exec(line);
     if (code) {
       const closes = !!fence && fence[1]!.startsWith(code.fence) && !line.trim().replaceAll(code.fence[0]!, "");
       parts.push(closes ? { from, to, kind: "fence", edge: "last" } : { from, to, kind: "block" });
@@ -107,6 +111,7 @@ const OPEN: [RegExp, Span][] = [
 
 function spansOf(line: string, from: number, begin: number, caret?: number): Typed[] {
   const parts: Typed[] = [];
+  if (line.length > LONG) return parts;
   const words = " ".repeat(begin - from) + line.slice(begin - from);
   const isTaken = (start: number, end: number) =>
     parts.some((it) => ((it.kind === "code" || it.kind === "link") && it.from <= start && it.to >= end) || (it.kind === "mark" && it.from < end && it.to > start && !(it.from >= start && it.to <= end)));
@@ -143,7 +148,10 @@ function spansOf(line: string, from: number, begin: number, caret?: number): Typ
     const open = pattern.exec(words);
     const start = from + (open?.index ?? 0);
     // In code that ends there, the mark is its last one.
-    if (open && !parts.some((it) => it.from <= start && it.to > start)) put(start, caret, open[1]!.length, [kind]);
+    if (open && !parts.some((it) => it.from <= start && it.to > start)) {
+      put(start, caret, open[1]!.length, [kind]);
+      parts.at(-2)!.isOpen = true;
+    }
   }
   return parts;
 }

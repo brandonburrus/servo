@@ -1,6 +1,6 @@
 import { type Extension, type Range, StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
-import { colored } from "../model/colors";
+import { type Colored, colored } from "../model/colors";
 import type { Said } from "../model/mention";
 import { type Typed, partsOf } from "../model/typed";
 import { mentionNode } from "./Mention";
@@ -83,13 +83,6 @@ class Named extends WidgetType {
   }
 }
 
-/** One line of code after the other keeps its colors while others are typed. */
-let last: { key: string; lines: ReturnType<typeof colored> } | null = null;
-const inColors = (code: string, language: string | undefined) => {
-  const key = `${language} ${code}`;
-  if (last?.key !== key) last = { key, lines: colored(code, language) };
-  return last.lines;
-};
 
 /** The text as it will look. A mark is seen only while the caret is at what it styles. */
 export class Markdown {
@@ -103,6 +96,8 @@ export class Markdown {
   /** Where the caret was before something was selected or the pointer went down, since marks that come would move the text under it. */
   private near = -1;
   private isDown = false;
+  /** The colors of each block of code, which stay while something else is typed. */
+  private colors = new Map<string, Colored[][]>();
 
   constructor(private readonly view: EditorView, private readonly named: (text: string) => Said[]) {
     this.read(view.state.doc.toString());
@@ -146,6 +141,7 @@ export class Markdown {
     this.names = this.settled(text);
     this.parts = partsOf(text, main.empty ? main.head : undefined);
     this.begins = [];
+    const colors = new Map<string, Colored[][]>();
     const all: Range<Decoration>[] = [];
     const whole: Range<Decoration>[] = [];
     const isNear = (from: number, to: number) => this.near >= from && this.near <= to;
@@ -180,7 +176,11 @@ export class Markdown {
           const end = lines.findIndex((one) => one.kind !== "block");
           const own = end < 0 ? lines : lines.slice(0, end);
           if (!own.length) break;
-          inColors(text.slice(own[0]!.from, own.at(-1)!.to), it.language).forEach((parts, n) => {
+          const code = text.slice(own[0]!.from, own.at(-1)!.to);
+          const key = `${it.language} ${code}`;
+          const lit = this.colors.get(key) ?? colored(code, it.language);
+          colors.set(key, lit);
+          lit.forEach((parts, n) => {
             let at = own[n]?.from ?? Infinity;
             for (const { text, color } of parts) {
               if (color && text && at < Infinity) all.push(ink(color).range(at, at + text.length));
@@ -212,6 +212,7 @@ export class Markdown {
           if (from < to) all.push(SPANS[kind]!.range(from, to));
       }
     }
+    this.colors = colors;
     for (const it of this.names) {
       if (!it.mention) {
         all.push((it.isMark ? PAGE : NAME).range(it.from, it.to));

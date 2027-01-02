@@ -414,6 +414,13 @@ describe("what is typed", () => {
     expect(open("use `co` now")).toEqual(["`co`"]);
     expect(open("use `")).toEqual([]);
     expect(open("in **/a")).toEqual([]);
+    expect(partsOf("a **bo and", 10).find((it) => it.kind === "strong")?.isOpen).toBe(true);
+    expect(partsOf("a **bo**", 8).find((it) => it.kind === "strong")?.isOpen).toBeUndefined();
+  });
+  test("has no styles of words in a line that is very long", () => {
+    const long = `**a** ${"b".repeat(4000)}`;
+    expect(said(`${long}\n**c**`)).toEqual(["strong: **c**"]);
+    expect(said(`- ${long}`).map((it) => it.slice(0, 5))).toEqual(["item:"]);
   });
   test("is code until its fence closes", () => {
     expect(said("```rust\nlet **a**\n```\n**b**")).toEqual(["fence: ```rust", "block: let **a**", "fence: ```", "strong: **b**"]);

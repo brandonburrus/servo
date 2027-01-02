@@ -53,7 +53,7 @@ export function Field({ handle, ...props }: FieldProps) {
 
   useLayoutEffect(() => {
     const styled = markdown((text) => now.current.named(text));
-    const it = new EditorView({ parent: own.current!, state: EditorState.create({ doc: now.current.text, extensions: [styled, extensions(styled, now)] }) });
+    const it = new EditorView({ parent: own.current!, state: EditorState.create({ doc: now.current.text, selection: { anchor: now.current.text.length }, extensions: [styled, extensions(styled, now)] }) });
     view.current = it;
     return () => {
       view.current = null;
@@ -187,31 +187,68 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     return true;
   };
 
+  /** What can have a style in the selection: its words in each line, without what begins the line. */
+  const stretches = (view: EditorView) => {
+    const { doc, selection: { main } } = view.state;
+    const { parts } = view.plugin(styled)!;
+    const all: { from: number; to: number }[] = [];
+    for (let at = main.from; at <= main.to;) {
+      const line = doc.lineAt(at);
+      const begin = begins(view, line.from);
+      const from = Math.max(main.from, begin?.from === line.from ? begin.to : line.from);
+      const to = Math.max(from, Math.min(main.to, line.to));
+      const said = doc.sliceString(from, to);
+      const isPlain = parts.some((it) => (it.kind === "fence" || it.kind === "block" || it.kind === "rule") && it.from === line.from);
+      if (!isPlain && said.trim()) all.push({ from: from + said.length - said.trimStart().length, to: to - said.length + said.trimEnd().length });
+      at = line.to + 1;
+    }
+    return all;
+  };
+  const surrounds = (view: EditorView, all: { from: number; to: number }[], mark: string) => {
+    const { main } = view.state.selection;
+    const changes = view.state.changes(all.flatMap(({ from, to }) => [{ from, insert: mark }, { from: to, insert: mark }]));
+    view.dispatch({ changes, selection: EditorSelection.range(changes.mapPos(main.from, 1), changes.mapPos(main.to, -1)), userEvent: "input" });
+  };
+
   /** Style what is selected, or take the style away. */
   const styles = (kind: keyof typeof STYLES): Command => (view) => {
-    const { doc, selection: { main } } = view.state;
+    const { doc, selection: { main: { empty, head } } } = view.state;
     const mark = STYLES[kind];
     const size = mark.length;
-    const inside = view.plugin(styled)!.parts.find((it) => it.kind === kind && it.from <= main.from && it.to >= main.to);
-    if (inside) {
-      const own = doc.sliceString(inside.from, inside.from + size).length;
-      view.dispatch({ changes: [{ from: inside.from, to: inside.from + own }, { from: inside.to - own, to: inside.to }], userEvent: "input" });
-      return true;
-    }
-    if (main.empty && doc.sliceString(main.head - size, main.head) === mark && doc.sliceString(main.head, main.head + size) === mark) {
-      view.dispatch({ changes: { from: main.head - size, to: main.head + size }, userEvent: "input" });
-      return true;
-    }
-    const said = doc.sliceString(main.from, main.to);
-    const from = main.from + /^\s*/.exec(said)![0].length;
-    const to = Math.max(from, main.to - /\s*$/.exec(said)![0].length);
-    view.dispatch({
-      changes: [{ from, insert: mark }, { from: to, insert: mark }],
-      selection: EditorSelection.range(from + size, to + size), userEvent: "input",
-    });
+    const { parts } = view.plugin(styled)!;
+    const inside = ({ from, to }: { from: number; to: number }) => parts.find((it) => it.kind === kind && it.from <= from && it.to >= to);
+    const all = empty ? [{ from: head, to: head }] : stretches(view);
+    if (!all.length) return true;
+    const own = new Set(all.map(inside));
+    const [open] = own;
+    const last = empty && open && parts.find((it) => it.kind === "mark" && it.from === head && it.to === open.to);
+    if (empty && open?.isOpen) {
+      const closes = doc.sliceString(open.from, parts[parts.indexOf(open) + 1]!.to);
+      view.dispatch({ changes: { from: head, insert: closes }, selection: { anchor: head + closes.length }, userEvent: "input" });
+    } else if (last) view.dispatch({ selection: { anchor: last.to }, userEvent: "select" });
+    else if (!own.has(undefined)) {
+      // How long its marks are, the text says: two backticks can stand around code.
+      const ends = [...own].flatMap((it) => parts.filter((one) => one.kind === "mark" && one.near?.[0] === it!.from && one.near[1] === it!.to));
+      const changes = ends.map(({ from, to }) => (to - from > size && kind !== "code" ? { from, to: from + size } : { from, to }));
+      view.dispatch({ changes, userEvent: "input" });
+    } else if (empty && doc.sliceString(head - size, head) === mark && doc.sliceString(head, head + size) === mark)
+      view.dispatch({ changes: { from: head - size, to: head + size }, userEvent: "input" });
+    else if (empty) view.dispatch({ changes: { from: head, insert: mark + mark }, selection: { anchor: head + size }, userEvent: "input" });
+    else surrounds(view, all.filter((it) => !inside(it)), mark);
     return true;
   };
 
+  /** From the start of an item or a title, the caret goes to the end of the line before. What begins the line is no place for it. */
+  const back: Command = (view) => {
+    const { main } = view.state.selection;
+    const it = main.empty ? begins(view, main.head) : undefined;
+    if (!it || it.to !== main.head || !it.from) return false;
+    view.dispatch({ selection: { anchor: it.from - 1 }, scrollIntoView: true, userEvent: "select" });
+    return true;
+  };
+
+  /** The mentions beside what an input method puts together. */
+  let besides: { at: number; isBehind: boolean; isBefore: boolean } | null = null;
   let here: EditorView | null = null;
   const tells = (view: EditorView, as: How | "undone") => {
     const { doc, selection: { main } } = view.state;
@@ -233,9 +270,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       const { head } = it.newSelection.main;
       const begin = here?.plugin(styled)?.begins.find((one) => one.from <= head && one.to > head);
       if (!begin) return it;
-      const was = it.startState.selection.main;
-      const isBack = was.empty && was.head === begin.to && it.isUserEvent("select") && !it.isUserEvent("select.pointer") && begin.from > 0;
-      return [it, { selection: { anchor: isBack ? begin.from - 1 : begin.to }, sequential: true }];
+      return [it, { selection: { anchor: begin.to }, sequential: true }];
     }),
     Prec.highest(EditorView.domEventHandlers({
       keydown(event, view) {
@@ -292,13 +327,30 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
         now.current.open(it.mention);
         return true;
       },
-      compositionend: (_, view) => void setTimeout(() => view.dom.isConnected && tells(view, "typed")),
+      // CodeMirror would put the text of a file there, and without a selection take the whole line.
+      drop: (event) => !!event.dataTransfer?.files.length,
+      copy: (_, view) => view.state.selection.main.empty,
+      cut: (_, view) => view.state.selection.main.empty,
+      compositionstart(_, view) {
+        const { from, to } = view.state.selection.main;
+        const plugin = view.plugin(styled)!;
+        besides = { at: from, isBehind: !!plugin.beside(from, "to"), isBefore: !!plugin.beside(to, "from") };
+      },
+      compositionend: (_, view) => void setTimeout(() => {
+        if (!view.dom.isConnected) return;
+        const { head } = view.state.selection.main;
+        const was = besides;
+        besides = null;
+        const [before, after] = was && head > was.at ? apartFrom(view.state.sliceDoc(was.at, head), was.isBehind, was.isBefore) : ["", ""];
+        if (before || after) view.dispatch({ changes: [{ from: was!.at, insert: before }, { from: head, insert: after }], selection: { anchor: head + before.length }, userEvent: "input.type" });
+        else tells(view, "typed");
+      }),
     })),
     EditorView.inputHandler.of((view, from, to, words) => {
       if (view.composing) return false;
       const plugin = view.plugin(styled)!;
       if (from !== to && /^[*_`]$/.test(words) && !view.state.sliceDoc(from, to).includes("\n")) {
-        view.dispatch({ changes: [{ from, insert: words }, { from: to, insert: words }], selection: EditorSelection.range(from + 1, to + 1), userEvent: "input" });
+        surrounds(view, stretches(view), words);
         return true;
       }
       if (!plugin.beside(from, "to") && !plugin.beside(to, "from")) return false;
@@ -307,6 +359,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     }),
     keymap.of([
       { key: "Enter", run: newLine, shift: newLine }, { key: "Alt-Enter", run: newLine },
+      { key: "ArrowLeft", run: back }, { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: back },
       { key: "Backspace", run: plains }, { key: "Delete", run: joins },
       { key: "Tab", run: steps(1), shift: steps(-1) },
       { key: "Mod-b", run: styles("strong") }, { key: "Mod-i", run: styles("emphasized") }, { key: "Mod-e", run: styles("code") }, { key: "Mod-Shift-x", run: styles("struck") },

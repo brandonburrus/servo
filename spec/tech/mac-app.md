@@ -565,8 +565,8 @@ How these pages work:
   - **Marks that begin a line go as soon as they are typed.** Titles are larger, items have a dot or their number, tasks have a box that a click checks, and a quote has a line beside it. The caret is never in such a mark. `⌫` at the start of the text takes the style away, or brings an item one step out.
   - **A code fence is a box** with its language and the colors of code, and its marks are seen while the caret is on their line. `---` is a line.
   - **A new line goes on with its list or quote**, with the next number or an empty box, and an empty item ends it. `Tab` and `⇧Tab` move items in and out.
-  - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
-  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles.
+  - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. Without a selection they begin a style at the caret, and end it there. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
+  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles, and neither have the words of a line of more than 4,000.
   - **A sent message looks the same**, without the marks and with links that open. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
   - The field grows up to 320 points or 42% of the window, then it scrolls.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal

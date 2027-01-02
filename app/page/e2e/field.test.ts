@@ -284,6 +284,78 @@ test("keys style what is selected, and take it back", () =>
     await page.press("Control", "i");
     await page.type("x");
     expect(await text()).toBe("one `two` *x*");
+    // At the end of what is styled, the key ends the style.
+    await page.press("Control", "i");
+    await page.type(" y");
+    expect(await text()).toBe("one `two` *x* y");
+  }));
+
+test("keys style what has only its first mark, and each line on its own", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    const empty = async () => { await page.press("Control", "a"); await page.press("Backspace"); };
+    const line = () => page.press("Shift", "Enter");
+    await page.type("a **hello");
+    await page.press("Control", "b");
+    expect(await text()).toBe("a **hello**");
+    await page.type(" x");
+    expect(await text()).toBe("a **hello** x");
+    await empty();
+    await page.type("- a");
+    await line();
+    await page.type("b c");
+    await line();
+    await line();
+    await page.type("d");
+    await page.press("Control", "a");
+    await page.press("Control", "b");
+    expect(await text()).toBe("- **a**\n- **b c**\n**d**");
+    await page.press("Control", "b");
+    expect(await text()).toBe("- a\n- b c\nd");
+  }));
+
+test("the caret stays out of what begins a line", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    await page.type("up");
+    await page.press("Shift", "Enter");
+    await page.type("- item");
+    await page.press("Home");
+    await page.press("Home");
+    await page.type("x");
+    expect(await text()).toBe("up\n- xitem");
+    await page.press("Left");
+    await page.press("Left");
+    await page.type("y");
+    expect(await text()).toBe("upy\n- xitem");
+  }));
+
+test("copying and cutting take nothing when nothing is selected", () =>
+  inApp({}, async (app) => {
+    const { page } = app;
+    await page.type("one two");
+    await page.press("Control", "x");
+    expect((await app.field()).text).toBe("one two");
+    expect(await page.run((css) => {
+      const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+      document.querySelector(css)!.dispatchEvent(event);
+      return event.clipboardData!.getData("text/plain");
+    }, FIELD)).toBe("");
+  }));
+
+test("a card of a command keeps the lines of what was typed", () =>
+  inApp({ replies: [{ text: "One." }] }, async (app) => {
+    const { page } = app;
+    await page.type("/goal the tests pass");
+    await page.press("Shift", "Enter");
+    await page.type("- with a **real** database");
+    await page.press("Enter");
+    await app.box(".sym .syt .ml");
+    expect(await page.run(seen, ".sym .syt")).toBe("The tests pass\nwith a real database");
+    const [first, second] = [await app.box(".sym .syt [data-line]"), await app.box(".sym .syt .ml")];
+    expect(second.y).toBeGreaterThan(first.y + 10);
   }));
 
 test("a sent message looks as it did in the field, and is copied as it was typed", () =>
