@@ -12,7 +12,7 @@ import { alertOf, destination, isTitle, parse, plain, settled } from "../src/mod
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { Problem, linesOf } from "../src/model/server";
 import { type Lists, VIEW, type View, heldAs, itemsOf, listsOf } from "../src/model/sidebar";
-import { COMMAND, isShell, leftOf, partsOf } from "../src/model/typed";
+import { COMMAND, isShell, nextLine, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
 import { NodeHost } from "./world";
 
@@ -375,32 +375,67 @@ describe("Markdown", () => {
 });
 
 describe("what is typed", () => {
-  const said = (text: string) =>
-    partsOf(text).filter((it) => it.kind !== "mark").map((it) => `${it.kind}: ${text.slice(it.from, it.to)}`);
+  const said = (text: string, caret?: number) =>
+    partsOf(text, caret).filter((it) => it.kind !== "mark").map((it) => `${it.kind}: ${text.slice(it.from, it.to)}`);
+  const marks = (text: string) => partsOf(text).filter((it) => it.kind === "mark").map((it) => text.slice(it.from, it.to)).sort();
 
   test("looks like what it will be", () => {
-    expect(said("# Plan\nTwo **small** things, *now*:\n- Put `LEEWAY **x**` in\n2. ~~no~~\n> why")).toEqual([
-      "heading: # Plan", "strong: **small**", "emphasized: *now*", "item: -", "code: `LEEWAY **x**`",
-      "item: 2.", "struck: ~~no~~", "quote: > why",
+    expect(said("# Plan\nTwo **small** things, *now*:\n- Put `LEEWAY **x**` in\n2. ~~no~~\n> why\n- [x] done\n\n---")).toEqual([
+      "heading: # Plan", "strong: **small**", "emphasized: *now*", "item: - Put `LEEWAY **x**` in", "code: `LEEWAY **x**`",
+      "item: 2. ~~no~~", "struck: ~~no~~", "quote: > why", "task: - [x] done", "rule: ---",
     ]);
+    expect(said("***both***")).toEqual(["strong: ***both***", "emphasized: ***both***"]);
+    expect(said("**a *b* c**")).toEqual(["strong: **a *b* c**", "emphasized: *b*"]);
+    expect(partsOf("- a\n  - b").filter((it) => it.kind === "item").map((it) => it.level)).toEqual([0, 1]);
+  });
+  test("has marks that go out of sight", () => {
+    expect(marks("## a **b** `c`")).toEqual(["## ", "**", "**", "`", "`"]);
+    expect(marks("see [it](https://a.b/c_(d))")).toEqual(["[", "](https://a.b/c_(d))"]);
+    expect(marks("- [ ] a")).toEqual(["- [ ] "]);
   });
   test("is plain where it only looks like it", () => {
-    for (const text of ["a * b * c", "snake_case_name", "#1 and #2", "2 ** 3 ** 4", "it's 3.5", "`", ""])
-      expect(said(text), text).toEqual([]);
+    for (const text of [
+      "a * b * c", "snake_case_name", "#1 and #2", "2 ** 3 ** 4", "it's 3.5", "`", "", "*.ts,*.js", "src/**/*.ts and **/*.js", "__init__.py", "a\n---",
+      "a ![a](b)", "-5", "x = a*b*c",
+    ]) expect(said(text), text).toEqual([]);
   });
-  test("is code from its first mark on while it is typed at the end of a line", () => {
-    const open = (text: string, caret = text.length) => partsOf(text, caret).filter((it) => it.kind === "code").map((it) => text.slice(it.from, it.to));
+  test("has links, with a name and without", () => {
+    expect(said("[a b](https://x.y) or https://x.y/z.")).toEqual(["link: a b", "link: https://x.y/z"]);
+    expect(said("`https://x.y`")).toEqual(["code: `https://x.y`"]);
+  });
+  test("is bold or code from its first mark on while it is typed at the end of a line", () => {
+    const open = (text: string, caret = text.length) => said(text, caret).filter((it) => /^(code|strong)/.test(it)).map((it) => it.replace(/^\w+: /, ""));
     expect(open("use `co")).toEqual(["`co"]);
+    expect(open("a **bo")).toEqual(["**bo"]);
     expect(open("`a` and ``b `c")).toEqual(["`a`", "``b `c"]);
     expect(open("one `two\nthree", 8)).toEqual(["`two"]);
     // Its words are not all there is, it is closed, or nothing is in it.
     expect(open("put ` before", 5)).toEqual([]);
     expect(open("use `co` now")).toEqual(["`co`"]);
     expect(open("use `")).toEqual([]);
+    expect(open("in **/a")).toEqual([]);
+    expect(partsOf("a **bo and", 10).find((it) => it.kind === "strong")?.isOpen).toBe(true);
+    expect(partsOf("a **bo**", 8).find((it) => it.kind === "strong")?.isOpen).toBeUndefined();
+  });
+  test("has no styles of words in a line that is very long", () => {
+    const long = `**a** ${"b".repeat(4000)}`;
+    expect(said(`${long}\n**c**`)).toEqual(["strong: **c**"]);
+    expect(said(`- ${long}`).map((it) => it.slice(0, 5))).toEqual(["item:"]);
   });
   test("is code until its fence closes", () => {
-    expect(said("```rust\nlet **a**\n```\n**b**")).toEqual(["code: let **a**\n", "strong: **b**"]);
-    expect(said("```\n# one\n# two")).toEqual(["code: # one\n", "code: # two"]);
+    expect(said("```rust\nlet **a**\n```\n**b**")).toEqual(["fence: ```rust", "block: let **a**", "fence: ```", "strong: **b**"]);
+    expect(said("```\n# one\n# two")).toEqual(["fence: ```", "block: # one", "block: # two"]);
+    expect(partsOf("```rust\na\n```").map((it) => [it.edge, it.language])).toEqual([["first", "rust"], [undefined, undefined], ["last", undefined]]);
+    expect(partsOf("```").map((it) => it.edge)).toEqual(["both"]);
+  });
+  test("goes on with its list or quote in the next line, and ends it with an empty one", () => {
+    const next = (text: string, at = text.length) => nextLine(text, at);
+    expect(next("- a")).toEqual({ insert: "\n- ", from: 3 });
+    expect(next("  9. a")).toEqual({ insert: "\n  10. ", from: 6 });
+    expect(next("- [x] a")).toEqual({ insert: "\n- [ ] ", from: 7 });
+    expect(next("> a")).toEqual({ insert: "\n> ", from: 3 });
+    expect(next("a\n- ")).toEqual({ insert: "", from: 2 });
+    for (const text of ["a", "", "# a", "```\n- a", "!- a"]) expect(next(text), text).toBeNull();
   });
 });
 
@@ -425,13 +460,6 @@ test("the mark sways, turns, and has depth", () => {
     expect(faces.slice(0, DOTS).filter(Boolean).length).toBeLessThan(14);
   }
   expect(count(facesAt(0), SIDE)).toBeGreaterThan(count(facesAt(SWAY_TIME / 4), SIDE));
-});
-
-test("takes no break for typed that a browser leaves where words were deleted", () => {
-  expect([leftOf("hi", "\n"), leftOf("h", "\n"), leftOf("", "\n"), leftOf("a\nb", "a\n\n")]).toEqual(["", "", "", "a\n"]);
-  // These were there before.
-  expect([leftOf("a\nb", "a\n"), leftOf("\nx", "\n"), leftOf("a\n\n", "a\n"), leftOf("ab\n", "a\n")]).toEqual(["a\n", "\n", "a\n", "a\n"]);
-  expect(leftOf("a b c", "a c")).toBe("a c");
 });
 
 test("what stands by itself begins with a capital, unless a name does", () => {

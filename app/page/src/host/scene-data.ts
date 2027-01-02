@@ -298,6 +298,25 @@ const BEGAN: Servo.Block[] = [
   }),
 ];
 
+const SAID = `## Limit each key
+
+Every key gets **its own bucket**. Keep \`RATE\` *as it is*, and follow [the RFC](https://www.rfc-editor.org/rfc/rfc6585).
+
+- Refill on read, with no timer
+- Answer \`429\` with \`Retry-After\`
+  - in whole seconds
+1. Write it
+- [x] Write the failing test
+- [ ] Make it pass
+> Two processes share one Redis.
+\`\`\`rust
+let left = self.left - 1.0; // take one
+
+return Ok(left);
+\`\`\`
+---
+Then ~~ship it~~ show me.`;
+
 export const SCENES: Record<string, Scene> = {
   began: {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
@@ -548,6 +567,11 @@ export const SCENES: Record<string, Scene> = {
   gfm: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(GFM), end(3000)],
+  },
+  /** A message of the owner with every style of the message field. */
+  said: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [user(SAID), reply("Each key now has its own bucket."), end(3000)],
   },
   /** Links to pull requests, in sentences and alone. */
   links: {
