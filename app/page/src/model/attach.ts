@@ -148,7 +148,7 @@ export class Attachments {
   named(text: string): Said[] {
     return namesOf(text).flatMap((it): Said[] => {
       const own = this.at(text, it);
-      return own ? [{ ...it, mention: mentionOf(own) }] : it.sign === "#" && this.markOf(it) !== "pasted" ? [it] : [];
+      return own ? [{ ...it, mention: mentionOf(own) }] : it.sign !== "@" && this.markOf(it) !== "pasted" ? [it] : [];
     });
   }
 

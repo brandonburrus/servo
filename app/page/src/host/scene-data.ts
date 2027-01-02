@@ -415,6 +415,19 @@ export const SCENES: Record<string, Scene> = {
       end(64_000),
     ],
   },
+  named: {
+    session: "hooks", cost: 0.12e12, full: 9,
+    blocks: [
+      user("Do it as &\"Rate limiter\" does, for #214 and #398, and <u>keep the header</u>.\n\n| Option | Good | Bad |\n|---|---|---|\n| Bucket | **Smooth**, as in @src/ratelimit.rs | One more map |\n| Window | Simple | Bursts at the edge |\n\nThen tell &\"Export invoices as CSV\".", {
+        files: [
+          { path: "#214", kind: "pull_request", state: "open", title: "Limit requests for each API key" }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" },
+          { path: "src/ratelimit.rs", lines: 19 },
+        ],
+      }),
+      reply("The bucket it is. I asked the other session what it does with the header."),
+      end(64_000),
+    ],
+  },
   agents: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true, hasOthers: true,
     blocks: [...RATE, command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) })],

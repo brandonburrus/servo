@@ -1,4 +1,4 @@
-import { history, historyKeymap, isolateHistory, redo, standardKeymap, undo } from "@codemirror/commands";
+import { history, historyField, historyKeymap, isolateHistory, redo, standardKeymap, undo } from "@codemirror/commands";
 import { Annotation, type ChangeSpec, EditorSelection, EditorState, type Extension, Prec } from "@codemirror/state";
 import { type Command, EditorView, ViewPlugin, drawSelection, keymap } from "@codemirror/view";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
@@ -12,7 +12,14 @@ import { markdown, mentions, renamed } from "./markdown";
 import * as Spoken from "./spoken";
 import { type Format, type PageState, pageExtensions } from "./page-format";
 
+/** What a field holds beside its text: the steps that can be undone, and the caret. */
+export type KeptField = { readonly state: unknown };
+const KEPT = { history: historyField };
+
 export interface FieldHandle {
+  kept(): KeptField;
+  /** Go on with what another field of the same draft has. */
+  takesOver(it: KeptField): void;
   format(it: Format): void;
   focus(): void;
   /** Put `text` in place of all there is, with the caret at `at`, as one step that can be undone. */
@@ -59,6 +66,8 @@ interface FieldProps {
   /** Whether the key was taken. */
   press: (event: KeyboardEvent) => boolean;
   handle: Ref<FieldHandle>;
+  /** The field that this one goes on from, when it opens. */
+  before?: KeptField | null;
   page?: { told: (it: PageState) => void; isPlain: boolean };
 }
 
@@ -67,6 +76,7 @@ export function Field({ handle, ...props }: FieldProps) {
   const own = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   const plug = useRef<Styled>(null);
+  const extended = useRef<Extension>([]);
   const now = useRef(props);
   now.current = props;
   const { text, hint, list, named } = props;
@@ -74,7 +84,10 @@ export function Field({ handle, ...props }: FieldProps) {
   useLayoutEffect(() => {
     const styled = markdown((text) => now.current.named(text));
     plug.current = styled;
-    const it = new EditorView({ parent: own.current!, state: EditorState.create({ doc: now.current.text, selection: { anchor: now.current.text.length }, extensions: [styled, now.current.page ? pageExtensions(styled, (it) => now.current.page?.told(it)) : [], extensions(styled, now)] }) });
+    const all = [styled, now.current.page ? pageExtensions(styled, (it) => now.current.page?.told(it)) : [], extensions(styled, now)];
+    extended.current = all;
+    const { before, text } = now.current;
+    const it = new EditorView({ parent: own.current!, state: before ? EditorState.fromJSON(before.state, { extensions: all }, KEPT) : EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: all }) });
     view.current = it;
     return () => {
       view.current = null;
@@ -112,6 +125,8 @@ export function Field({ handle, ...props }: FieldProps) {
   useEffect(() => () => tips.hide(), []);
 
   useImperativeHandle(handle, () => ({
+    kept: () => ({ state: view.current!.state.toJSON(KEPT) }),
+    takesOver: (it) => view.current!.setState(EditorState.fromJSON(it.state, { extensions: extended.current }, KEPT)),
     write(text, at) {
       const it = view.current!;
       it.focus();

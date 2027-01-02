@@ -38,6 +38,12 @@ const NUMBERS = [
   ["377", "Webhooks give up too early", "closed issue", "completed"],
 ] as const;
 
+/** The sessions of `scene-data.ts` that another one can name. */
+const SESSIONS = [
+  ["Rate limiter", "working", "api", "rate"], ["Nightly import", "saved", "api", "night"], ["Fix flaky login test", "saved", "api", "login"],
+  ["Export invoices as CSV", "needs the user", "billing", "bill"], ["Dependency update", "working", "web", "deps"], ["Docs cleanup", "saved", "docs", "docs"],
+] as const;
+
 /** What a stand-in for Servo says of the files, agents, and issues that a message can name. */
 export function files(method: string, params: Record<string, unknown>): object | null {
   const typed = String(params.typed ?? params.text ?? "").toLowerCase();
@@ -57,6 +63,12 @@ export function files(method: string, params: Record<string, unknown>): object |
       if (params.kind === "file") {
         const agents = AGENTS.filter(([name]) => name.startsWith(typed)).map(([value, detail]) => ({ value, detail, kind: "agent" }) as const);
         return { rows: [...agents, ...RESOURCES.filter((it) => it.value.includes(typed)), ...PATHS.filter((it) => it.toLowerCase().includes(typed)).map((value) => ({ value }))] } satisfies Servo.Completions;
+      }
+      if (params.kind === "session") {
+        const all = SESSIONS.filter(([title]) => title.toLowerCase().includes(typed.replace(/"/g, "")));
+        const rows = all.filter((it) => params.all || it[2] === "api")
+          .map(([title, state, project, short]) => ({ value: `"${title}"`, label: `"${title}"`, detail: [...(params.all ? [project] : []), state, short].join(" · ") }));
+        return { rows: [...rows, ...(params.all || rows.length === all.length ? [] : [{ value: "", detail: `${all.length - rows.length} more`, kind: "elsewhere" } as const])] } satisfies Servo.Completions;
       }
       if (params.kind === "arguments") return null;
       return { rows: NUMBERS.map(([value, title, detail, state]) => ({ value, label: `#${value}: ${title}`, detail, state })) } satisfies Servo.Completions;

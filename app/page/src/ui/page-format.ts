@@ -1,5 +1,6 @@
 import { type EditorState, type Extension, Prec, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, type ViewPlugin, WidgetType, keymap } from "@codemirror/view";
+import { tablesIn, written } from "../model/tables";
 import type { Typed } from "../model/typed";
 import type { Markdown } from "./markdown";
 
@@ -7,35 +8,11 @@ export type Format = "strong" | "emphasized" | "underlined" | "struck" | "code" 
 /** What the caret stands in. */
 export interface PageState { on: Format[] }
 
-interface Table { from: number; to: number; rows: string[][] }
-const cellsOf = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((it) => it.trim());
-function tablesOf(state: EditorState): Table[] {
-  const all: Table[] = [];
-  const { doc } = state;
-  let isCode = false;
-  for (let n = 1; n < doc.lines; n += 1) {
-    const line = doc.line(n);
-    if (/^ {0,3}(```|~~~)/.test(line.text)) isCode = !isCode;
-    if (isCode || !/^\s*\|.*\|\s*$/.test(line.text) || !/^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(doc.line(n + 1).text)) continue;
-    const rows = [cellsOf(line.text)];
-    let last = n + 1;
-    while (last < doc.lines && /^\s*\|.*\|\s*$/.test(doc.line(last + 1).text)) rows.push(cellsOf(doc.line((last += 1)).text));
-    all.push({ from: line.from, to: doc.line(last).to, rows: rows.map((it) => rows[0]!.map((_, c) => it[c] ?? "")) });
-    n = last;
-  }
-  return all;
-}
-const written = (rows: string[][]) => {
-  const wide = rows[0]!.map((_, c) => Math.max(3, ...rows.map((it) => it[c]!.length)));
-  const line = (it: string[]) => `| ${it.map((cell, c) => cell.padEnd(wide[c]!)).join(" | ")} |`;
-  return [line(rows[0]!), `|${wide.map((it) => "-".repeat(it + 2)).join("|")}|`, ...rows.slice(1).map(line)].join("\n");
-};
-
 /** A table that is filled in where it stands. Its text stays Markdown. */
 class TableWidget extends WidgetType {
   constructor(readonly rows: string[][]) { super(); }
   override eq(it: TableWidget) { return JSON.stringify(it.rows) === JSON.stringify(this.rows); }
-  private cells(dom: HTMLElement) { return [...dom.querySelectorAll("tr")].map((it) => [...it.children].map((one) => one.textContent!.replace(/[|\n]/g, " ").trim())); }
+  private cells(dom: HTMLElement) { return [...dom.querySelectorAll("tr")].map((it) => [...it.children].map((one) => one.textContent!.replace(/(?<!\\)\||\n/g, " ").trim())); }
   override updateDOM(dom: HTMLElement) { return JSON.stringify(this.cells(dom)) === JSON.stringify(this.rows); }
   override toDOM(view: EditorView) {
     const dom = Object.assign(document.createElement("div"), { className: "ptable" });
@@ -50,7 +27,7 @@ class TableWidget extends WidgetType {
     });
     const write = (rows: string[][], focus?: [number, number]) => {
       const from = view.posAtDOM(dom);
-      const own = tablesOf(view.state).find((it) => it.from === from);
+      const own = tablesIn(view.state.doc.toString()).find((it) => it.from === from);
       if (!own) return;
       view.dispatch({ changes: { from: own.from, to: own.to, insert: written(rows) }, userEvent: "input" });
       if (focus) requestAnimationFrame(() => {
@@ -92,7 +69,7 @@ export function pageExtensions(styled: ViewPlugin<Markdown>, told: (it: PageStat
   let view: EditorView | null = null;
   const draws = (state: EditorState): DecorationSet => {
     if (view?.plugin(styled)?.isPlain) return Decoration.none;
-    return Decoration.set(tablesOf(state).map(({ from, to, rows }): Range<Decoration> => Decoration.replace({ widget: new TableWidget(rows), block: true }).range(from, to)));
+    return Decoration.set(tablesIn(state.doc.toString()).map(({ from, to, rows }): Range<Decoration> => Decoration.replace({ widget: new TableWidget(rows), block: true }).range(from, to)));
   };
   const tables = StateField.define<DecorationSet>({
     create: draws, update: (_, it) => draws(it.state),
@@ -164,7 +141,7 @@ export function pageExtensions(styled: ViewPlugin<Markdown>, told: (it: PageStat
     EditorView.domEventHandlers({ format: (event: Event, own: EditorView) => { const it = (event as CustomEvent<Format>).detail; if (!format(own, it)) return false; if (it !== "table") own.focus(); return true; } } as never),
     Prec.high(keymap.of([key("Mod-Alt-0", "text"), key("Mod-Alt-1", "h1"), key("Mod-Alt-2", "h2"), key("Mod-Alt-3", "h3"), key("Mod-Shift-7", "numbers"), key("Mod-Shift-8", "bullets"), key("Mod-Shift-9", "tasks")])),
     EditorView.updateListener.of((it) => {
-      if (!view) { view = it.view; }
+      view = it.view;
       told({ on: near(it.view) });
     }),
   ];

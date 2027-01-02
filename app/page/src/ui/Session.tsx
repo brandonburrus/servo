@@ -2,11 +2,12 @@ import { Bar, Coming } from "./Coming";
 import { McpDock, McpLink, SitesCard } from "./McpView";
 import { isInList, isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type CardKey, type Conversation, otherWay } from "../model/conversation";
-import { withHint } from "../model/keys";
+import { isKeyOf, withHint } from "../model/keys";
+import type { How } from "../model/names";
 import type { Desk } from "../model/desk";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
@@ -34,10 +35,10 @@ import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
 import { LinkCard } from "./LinkCard";
 import { PullsNear, showsCard } from "./PullLinks";
-import { Refs } from "../model/refs";
-import { OpenLink } from "./Rich";
+import { Refs, sentRefs } from "../model/refs";
+import { sessionsSource } from "../model/session-names";
 import { FixCard, FixWaits } from "./FixCard";
-import { Field, type FieldHandle } from "./Field";
+import { Field, type FieldHandle, type KeptField } from "./Field";
 import { iconUrlOf } from "./FileIcon";
 import { SiteIcon, short as shortAddress } from "./Web";
 import { SaidText, Tip } from "./Mention";
@@ -167,9 +168,9 @@ export function Session({ at, desk, place, hasSide, hasTips }: {
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
-              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={at.typedForWaiting(it)} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={at.typedForWaiting(it)} names={sentRefs(at, at.typedForWaiting(it), at.namedByWaiting(it))} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
-            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} request={at.requestOf(it.id)} />] : [])),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={sentRefs(at, it.text, saidIn(it.text, it.files))} request={at.requestOf(it.id)} />] : [])),
             ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),
           ]}
           {at.isBlank && (
@@ -547,30 +548,55 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
   isPageNow.current = isPage;
   const isAwayNow = useRef(isAway);
   isAwayNow.current = isAway;
+  const isCoveredNow = useRef(isCovered);
+  isCoveredNow.current = isCovered;
+  const before = useRef<KeptField | null>(null);
+  const dictation = useStore(desk.dictation);
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
-      if (!isCommand(event) || !event.shiftKey || event.key.toLowerCase() !== "e") return;
+      if (!isKeyOf("larger", event) || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!isAwayNow.current) setPage((is) => !is);
+      toggles.current();
     };
     window.addEventListener("keydown", press, true);
     return () => window.removeEventListener("keydown", press, true);
   }, []);
   // A question takes the place of both sizes of the field. The draft stays.
   useEffect(() => {
-    if (!isAway) return;
-    setPage(false);
-    field.current = inline.current;
+    if (isAway && isPageNow.current) shrinks();
   }, [isAway]);
-  const closes = () => { setPage(false); field.current = inline.current; inline.current?.focus(); };
+  // What is said goes on in the other size.
+  const isSpoken = useRef(false);
+  const leavesSpeech = () => {
+    isSpoken.current = (field.current?.spokenTo() ?? null) !== null;
+    field.current?.leavesSpeech();
+  };
+  useLayoutEffect(() => {
+    if (isSpoken.current) field.current?.beginsSpeech(at.draft);
+    isSpoken.current = false;
+  }, [isPage]);
+  const grows = () => {
+    leavesSpeech();
+    before.current = inline.current!.kept();
+    setPage(true);
+  };
+  const shrinks = () => {
+    leavesSpeech();
+    const page = field.current;
+    if (page && page !== inline.current) inline.current!.takesOver(page.kept());
+    field.current = inline.current;
+    setPage(false);
+  };
+  const closes = () => { shrinks(); inline.current?.focus(); };
+  const toggles = useRef(() => {});
+  toggles.current = () => { if (isPageNow.current) closes(); else if (!isAwayNow.current && !isCoveredNow.current) grows(); };
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
   const typedAt = useRef(-Infinity);
   const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
-  const dictation = useStore(desk.dictation);
   const { press: dictate, isSaying } = useDictation(at, dictation, field, isCovered || isAway);
   const home = at.inside?.of ?? at;
   const isBang = isShell(draft) && !at.inside;
@@ -583,7 +609,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)), sessionsSource((typed) => at.findSessions(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
@@ -594,13 +620,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
   useStore(refs);
   useStore(at.repository);
   useEffect(() => refs.reads(draft), [refs, draft]);
-  const openLink = useContext(OpenLink);
-  const opens = (it: Mention) => {
-    const link = it.ref?.link;
-    if (!it.ref) at.opens(it);
-    else if (link && at.pullsIn(link.repository) === at.repository) at.showsPull(link.number);
-    else if (link) openLink(link.url);
-  };
+  const opens = (it: Mention) => at.opens(it);
   // It was typed already when `change` ran, so this is for what came from elsewhere.
   useLayoutEffect(() => finder.got(draft), [draft]);
 
@@ -694,6 +714,14 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
     : !isWorking || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎");
+  const changes = (text: string, caret: number, how: How | "undone") => {
+    if (!isSaying.current) dictation.stop();
+    typedAt.current = performance.now();
+    lamp.current?.kick();
+    if (how === "pasted") finder.got(text);
+    else finder.look(text, caret);
+    at.write(text, how);
+  };
   return (
     <div ref={own} className={`fplace ${wasAway.current && !isAway ? "back" : ""}`} hidden={isAway}>
     <div ref={box} className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
@@ -711,14 +739,19 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
       >
         <span ref={lit} className="lit" aria-hidden>{Array.from({ length: 12 }, (_, n) => <i key={n} />)}</span>
         <AttachedRow at={at} />
-        {(isLong && !isBang) && <button type="button" className="ib rd widen" aria-label="Write in a full page" title={keyed("Write in a full page  ⇧⌘E")} onClick={() => setPage(true)}><Line d={WIDE} size={15} /></button>}
+        {(isLong && !isBang) && <button type="button" className="ib rd widen" aria-label="Make it larger" title={withHint("Make it larger", "larger")} onClick={grows}><Line d={WIDE} size={15} /></button>}
         {isPage && <PromptPage
-          from={box} field={field} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />}
+          from={box} field={field} before={before.current} hint={dictation.isOn || dictation.phase === "settles" ? hint : "Write your message"} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />}
           attach={() => void at.chooseFiles()} send={() => { send(); closes(); }} isEmpty={isEmpty} way={way ?? ""}
           mic={<Microphone dictation={dictation} press={dictate} isEmpty={!draft} />}
           text={draft} named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
-          list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)} pressed={(event) => finder.press(event)}
-          change={(text, caret, how) => { if (how === "pasted") finder.got(text); else finder.look(text, caret); at.write(text, how); }}
+          list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)} pressed={(event) => {
+            if (finder.press(event)) return true;
+            if (event.key !== "Escape" || !dictation.isOn) return false;
+            dictation.cancel();
+            return true;
+          }}
+          change={changes}
         />}
         <div className="frow" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
           {isBang ? <span className="bch"><Ui of="terminal" size={15} /><b>Shell</b></span> : <Plus at={at} field={field} />}
@@ -726,14 +759,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
             handle={both} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
             named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
-            change={(text, caret, how) => {
-              if (!isSaying.current) dictation.stop();
-              typedAt.current = performance.now();
-              lamp.current?.kick();
-              if (how === "pasted") finder.got(text);
-              else finder.look(text, caret);
-              at.write(text, how);
-            }}
+            change={changes}
             press={(event) => {
               if (finder.press(event)) return true;
               if (event.key === "Escape") {

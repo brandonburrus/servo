@@ -1,6 +1,5 @@
 .mu{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 .sv .widen{position:absolute;right:7px;top:7px;z-index:2;color:var(--dim)!important;animation:in calc(var(--t)*160ms) linear}.sv .widen:hover{color:var(--ink)!important}
-.ppright{margin-left:auto}.pptitle{max-width:calc(50% - 400px)}.pptitle,.ppright{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:10px;font-size:13px}.pptitle b{font-weight:600}.pptitle .cut{color:var(--dim)}.ppright{justify-content:flex-end;gap:6px}
 .ppg{display:flex;align-items:center;gap:2px;padding-left:7px;margin-left:7px;box-shadow:inset 1px 0 0 var(--hair)}
 .sv .ppb{width:28px;height:28px;border-radius:8px;color:var(--dim)}.sv .ppb:hover{color:var(--ink)}.sv .ppb.on{background:var(--on1);color:var(--ink)}
 .ppstyle{position:relative}.sv .ppst{display:flex;align-items:center;justify-content:space-between;gap:6px;width:118px;height:28px;padding:0 8px 0 10px;border-radius:8px;font-size:13px;white-space:nowrap}.sv .ppst:is(:hover,.on){background:var(--hov)}
@@ -21,22 +20,16 @@
 .pptools{position:relative;display:flex;align-items:center;flex:none}.ppbar{position:relative;z-index:3;display:flex;align-items:center;gap:4px;flex:none}.sv .ppbar .ppmd{width:28px;height:28px;border-radius:8px;color:var(--dim)}.sv .ppbar .ppmd:hover{color:var(--ink)}.sv .ppbar .ppmd.on{background:var(--on1);color:var(--ink)}
 .sv .ppshut{color:var(--dim)}.sv .ppshut:hover{color:var(--ink)}.ppage>.ppshut{position:absolute;z-index:4}.ppunder{position:relative;flex:none}.ppstyle hr{height:1px;margin:5px 10px;border:0;background:var(--hair)}.sv .ppstyle .ppo{height:30px}
 /* One bar where the message field was, and the words above it. */
-.l-page>.ppshut{right:12px;top:10px}.l-page>.ppbar{width:min(744px,100% - 32px);box-sizing:border-box;margin:0 auto 16px;padding:7px;border-radius:24px;overflow:visible}.l-page .ppunder{width:min(720px,100% - 48px);margin:0 auto 8px}
-.l-page .ppbody{-webkit-mask:linear-gradient(#000 calc(100% - 28px),transparent);mask:linear-gradient(#000 calc(100% - 28px),transparent)}
 /* The field itself, grown over the conversation. */
-.sv .ppage.l-grown{position:absolute;z-index:6;border-radius:24px;padding:0;background:var(--side);overflow:visible}.sv.light .ppage.l-grown{background:linear-gradient(rgba(255,255,255,.48) 0 0) var(--sheet)}
-.l-grown>.ppshut{right:7px;top:7px;width:34px;height:34px;border-radius:17px}.l-grown .ppbar{padding:7px;border-top:1px solid var(--hair)}.l-grown .ppbody .mdbox .mdin{padding:20px 20px 28px 0;font-size:15px;line-height:24px}.l-grown .ppbody{border-radius:24px 24px 0 0}.l-grown .ppcol{width:calc(100% - 40px)}.l-grown .ppunder{padding:0 20px}
-.sv .l-grown .ppst{width:auto;padding:0 6px 0 8px}.ppaa{font-size:15px;font-weight:500}
+.sv .ppage{position:absolute;z-index:6;border-radius:24px;padding:0;background:var(--side);overflow:visible}.sv.light .ppage{background:linear-gradient(rgba(255,255,255,.48) 0 0) var(--sheet)}
+.ppage>.ppshut{right:7px;top:7px;width:34px;height:34px;border-radius:17px}.ppage .ppbar{padding:7px;border-top:1px solid var(--hair)}.ppage .ppbody .mdbox .mdin{padding:20px 20px 28px 0;font-size:15px;line-height:24px}.ppage .ppbody{border-radius:24px 24px 0 0}.ppage .ppcol{width:calc(100% - 40px)}.ppage .ppunder{padding:0 20px}
+.sv .ppage .ppst{width:auto;padding:0 6px 0 8px}.ppaa{font-size:15px;font-weight:500}
 /* A sheet over the window, with one bar along its top. */
-.ppdim{position:absolute;inset:0;z-index:39;background:rgba(0,0,0,.45);animation:in calc(var(--t)*180ms) linear}.light .ppdim{background:rgba(60,45,15,.28)}
-.l-sheet{left:50%;top:50%;width:min(880px,100% - 48px);height:min(760px,100% - 72px);translate:-50% -50%;border-radius:20px;background:var(--side);box-shadow:inset 0 0 0 1px var(--hair),0 30px 90px -20px rgba(0,0,0,.6)}
-.l-sheet .ppbar{height:50px;padding:0 9px;box-shadow:inset 0 -1px 0 var(--hair)}.l-sheet .ppbody .mdbox .mdin{padding-top:30px}.l-sheet .pptip{bottom:auto;top:38px}.l-sheet .ppstyle .pop{bottom:auto;top:36px;transform-origin:20% 0}.l-sheet .ppbar .send{width:32px;height:32px;margin-left:2px}
-.ppgap{flex:1}.l-grown .ppbar .send{margin-left:2px}
-@media(max-width:800px){.sv .l-sheet .ppst{width:76px}}
+.ppgap{flex:1}.ppage .ppbar .send{margin-left:2px}
 
-/* What can be named is offered at the caret, since the whole page is the field. */
+/* What can be named is offered at the caret. */
 .ppoffer{position:absolute;z-index:5;width:min(380px,100% - 16px)}.ppoffer .lst{position:relative;left:0;right:0;bottom:auto;transition:none}.ppoffer .lst:before{border-radius:16px;box-shadow:0 10px 32px -6px rgba(0,0,0,.5)}.light .ppoffer .lst:before{box-shadow:0 10px 32px -8px rgba(90,62,16,.35)}.ppoffer .lst:not(.open){display:none}.ppoffer .lsk{-webkit-mask:none;mask:none;border-radius:16px}
 .ppoffer .lsp,.light .ppoffer .lsp{padding:6px;border-radius:16px;background:var(--g1);transform:none;transition:none;animation:in calc(var(--t)*110ms) linear}.ppoffer .lsc{max-height:252px;border-radius:11px}.sv .ppoffer .lrow{height:32px;border-radius:10px;padding:0 10px}
-.sv .l-grown .atts{padding:0 0 10px}
+.sv .ppage .atts{padding:0 0 10px}
 /* What is behind it would show at its corners. */
-.read{transition:opacity calc(var(--t)*160ms) linear}.sv:has(>.l-grown) .read{opacity:0}
+.read{transition:opacity calc(var(--t)*160ms) linear}.sv:has(>.ppage) .read{opacity:0}

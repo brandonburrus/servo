@@ -24,6 +24,7 @@ import { Jobs } from "./jobs";
 import { type Mention, type Said, saidIn } from "./mention";
 import type { How } from "./names";
 import { type Named, namedOf } from "./mentions";
+import { type Nearby, nearbyIn, nearbyOf } from "./session-names";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
@@ -390,7 +391,7 @@ export class Conversation extends Store {
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
   private base: string | null = null;
 
-  private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
+  private constructor(readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
     this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking, {
@@ -1790,7 +1791,13 @@ export class Conversation extends Store {
     this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
-  opens({ path, lines, isFolder, name, held }: Mention) {
+  opens({ path, lines, isFolder, name, held, ref }: Mention) {
+    if (ref) {
+      if (ref.session) this.desk.goes(ref.session);
+      else if (ref.link && this.pullsIn(ref.link.repository) === this.repository) this.showsPull(ref.link.number);
+      else if (ref.link) this.desk.host.openLink(ref.link.url);
+      return;
+    }
     const home = this.inside?.of ?? this;
     // Without a side panel a file opens in the owner's editor.
     if (home.isChat) {
@@ -1886,6 +1893,21 @@ export class Conversation extends Store {
       agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
       isReading: false,
     };
+  }
+  /** The sessions that can be named here. An agent can't ask them. */
+  async findSessions(typed: string): Promise<Nearby[] | null> {
+    if (this.inside) return null;
+    const own = await this.complete({ kind: "session", typed });
+    if (!own) return nearbyIn(this.desk, this.root, this.session, typed);
+    const here = nearbyOf(own);
+    if (!own.rows?.some((it) => it.kind === "elsewhere")) return here;
+    const all = await this.complete({ kind: "session", typed, all: true });
+    const others = nearbyOf(all ?? {}, true).filter((it) => !here.some((one) => one.short === it.short));
+    // The owner can have given the project another name here.
+    return [...here, ...others.map((it) => {
+      const row = this.desk.all.find((one) => one.id.startsWith(it.short));
+      return row ? { ...it, project: this.desk.nameOf(rootOf(row)) } : it;
+    })];
   }
   /** The issues and pull requests that can be named here. */
   async numbers(): Promise<Servo.Completions> {

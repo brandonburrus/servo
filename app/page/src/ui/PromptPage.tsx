@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
 import { keyed } from "../model/system";
-import { Field, type FieldHandle } from "./Field";
+import { Field, type FieldHandle, type KeptField } from "./Field";
 import { Icon, Line, Ui } from "./icons";
 import type { Format } from "./page-format";
 
@@ -35,14 +35,13 @@ const LINES: { id: Format; name: string; key: string; type: string }[] = [
   { id: "text", name: "Text", key: "⌥⌘0", type: "" }, { id: "h1", name: "Title", key: "⌥⌘1", type: "#" },
   { id: "h2", name: "Heading", key: "⌥⌘2", type: "##" }, { id: "h3", name: "Small heading", key: "⌥⌘3", type: "###" },
 ];
-/** The layouts that are compared. */
-type Layout = "page" | "grown" | "sheet";
-const layoutNow = (): Layout => { const it = (window as { layout?: Layout }).layout; return it ?? "grown"; };
-/** What has a button of its own where there is little room. The others are in the menu. */
+/** What has a button of its own. The others are in the menu. */
 const FEW = new Set<Format>(["strong", "emphasized", "underlined", "code", "bullets", "tasks"]);
 const NARROW = "M14.500 1.500 9.500 6.500M9.500 2.500v4h4M1.500 14.500l5-5M2.500 9.500h4v4";
 
 interface PageProps {
+  /** What the small field had: its steps to undo, and the caret. */
+  before: KeptField | null; hint: string;
   from: RefObject<HTMLElement | null>; field: RefObject<FieldHandle | null>; close: () => void; send: () => void; attach: () => void;
   offered: ReactNode; attached: ReactNode; mic: ReactNode; isEmpty: boolean; way: string;
   text: string; named: (text: string) => Said[]; shows: (it: Element, mention: Mention) => boolean; open: (it: Mention) => void; pasted: (data: DataTransfer) => boolean;
@@ -50,17 +49,13 @@ interface PageProps {
   change: (text: string, caret: number, how: How | "undone") => void;
 }
 
-/** The message on a page of its own, with every format as a button that says how it is typed. */
+/** The message field grown over the conversation, with every format as a button that says how it is typed. */
 export function PromptPage(props: PageProps) {
   const own = useRef<HTMLDivElement>(null);
-  const [layout] = useState(layoutNow);
   const placed = (): CSSProperties => {
     const all = document.querySelector(".sv")!.getBoundingClientRect();
     const field = props.from.current!.getBoundingClientRect();
-    if (layout === "sheet") return {};
-    if (layout === "grown") return { left: field.left - all.left, width: field.width, top: 56, bottom: all.bottom - field.bottom };
-    const side = document.querySelector(".side")?.getBoundingClientRect();
-    return { left: side && side.width > 60 && side.right > 60 ? side.right - all.left : 0, right: 0, top: 0, bottom: 0 };
+    return { left: field.left - all.left, width: field.width, top: 56, bottom: all.bottom - field.bottom };
   };
   const [place, setPlace] = useState(placed);
   // The side panel, the sidebar and the window can change while it is open, and the field moves with them.
@@ -109,17 +104,16 @@ export function PromptPage(props: PageProps) {
   const button = (it: Tool) => (
     <button key={it.id} type="button" data-of={it.id} className={`ib ppb ${on.includes(it.id) ? "on" : ""}`} aria-label={it.name} aria-pressed={on.includes(it.id)} onClick={() => format(it.id)} onMouseEnter={points(it)} onMouseLeave={leaves} onFocus={points(it)} onBlur={leaves}><Line d={it.d} /></button>
   );
-  const isGrown = layout === "grown";
-  const inRow = isGrown ? TOOLS.map((group) => group.filter((it) => FEW.has(it.id))).filter((it) => it.length) : TOOLS;
-  const inMenu = isGrown ? TOOLS.flat().filter((it) => !FEW.has(it.id)) : [];
+  const inRow = TOOLS.map((group) => group.filter((it) => FEW.has(it.id))).filter((it) => it.length);
+  const inMenu = TOOLS.flat().filter((it) => !FEW.has(it.id));
   const tools = (
     <div className="pptools" role="toolbar" aria-label="Formatting" onMouseDown={(event) => event.preventDefault()}>
       <span className="ppstyle">
-        <button type="button" className={`ppst ${isOpen ? "on" : ""}`} aria-expanded={isOpen} aria-label={isGrown ? "More formatting" : `Kind of line: ${style.name}`} onClick={() => { setTip(null); setOpen(!isOpen); }}>{isGrown ? <span className="ppaa">Aa</span> : <span>{style.name}</span>}<Ui of="chevron-down" size={12} color="var(--dim)" /></button>
+        <button type="button" className={`ppst ${isOpen ? "on" : ""}`} aria-expanded={isOpen} aria-label="More formatting" onClick={() => { setTip(null); setOpen(!isOpen); }}><span className="ppaa">Aa</span><Ui of="chevron-down" size={12} color="var(--dim)" /></button>
         {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
         <div className={`glass pop ${isOpen ? "on" : ""}`} role="menu" inert={!isOpen}>
           {LINES.map((it) => <button key={it.id} type="button" role="menuitemradio" aria-checked={it === style} className="opt" onClick={() => format(it.id)}><span className={`pl-${it.id}`}>{it.name}</span><code>{it.type}</code><kbd>{keyed(it.key)}</kbd></button>)}
-          {inMenu.length > 0 && <hr />}
+          <hr />
           {inMenu.map((it) => <button key={it.id} type="button" role="menuitem" className="opt ppo" onClick={() => format(it.id)}><Line d={it.d} size={15} color="var(--dim)" /><span>{it.name}</span><code>{it.type}</code><kbd>{it.key ? keyed(it.key) : ""}</kbd></button>)}
         </div>
       </span>
@@ -144,7 +138,7 @@ export function PromptPage(props: PageProps) {
     <div className="ppbody" onMouseDown={(event) => { if ((event.target as Element).closest(".mdin,button")) return; event.preventDefault(); props.field.current?.focus(); }}>
       <div className="ppcol">
         <Field
-          handle={props.field} text={props.text} hint="Write your message" named={props.named} shows={props.shows} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
+          handle={props.field} text={props.text} before={props.before} hint={props.hint} named={props.named} shows={props.shows} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
           page={{ told: (it) => setOn((was) => (was.join() === it.on.join() ? was : it.on)), isPlain }}
           press={(event) => {
             if (props.pressed(event)) { event.stopPropagation(); return true; }
@@ -157,19 +151,16 @@ export function PromptPage(props: PageProps) {
     </div>
   );
   return createPortal(
-    <>
-      {layout === "sheet" && <div className="ppdim" onMouseDown={leave} />}
       <div
-        ref={own} className={`ppage fbox l-${layout} ${isGrown ? "glass field" : ""} ${isPlain ? "plain" : ""}`} role="dialog" aria-label="Message" style={place}
+        ref={own} className={`ppage fbox glass field ${isPlain ? "plain" : ""}`} role="dialog" aria-label="Message" style={place}
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (isOpen) setOpen(false); else leave(); } }}
       >
-        {layout === "sheet" ? <div className="ppbar">{plus}{tools}{raw}<span className="ppgap" />{shut}{sends}</div> : shut}
+        {shut}
         {words}
         <div className="ppoffer" style={spot}>{props.offered}</div>
         <div className="ppunder">{props.attached}</div>
-        {layout !== "sheet" && <div className={`ppbar ${isGrown ? "" : "glass field"}`}>{plus}{tools}{raw}<span className="ppgap" />{sends}</div>}
-      </div>
-    </>,
+        <div className="ppbar">{plus}{tools}{raw}<span className="ppgap" />{sends}</div>
+      </div>,
     document.querySelector(".sv")!,
   );
 }
