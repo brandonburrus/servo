@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { type App, FIELD, inApp, wait } from "./app";
+import { type App, FIELD, inAppWithKeys as inApp, wait } from "./app";
 
 /** Files that a message names: how they look, and that they open in `Files`. */
 const CODE = Array.from({ length: 80 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";

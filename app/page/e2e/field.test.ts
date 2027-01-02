@@ -1,10 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { type App, FIELD, inApp as inMacApp, wait } from "./app";
-
-/** WebKit has the keys of Linux here, so the field has them too. */
-const inApp = (setup: Parameters<typeof inMacApp>[0], does: (app: App) => Promise<void>) => inMacApp({ platform: "Linux x86_64", ...setup }, does);
+import { FIELD, inAppWithKeys as inApp, wait } from "./app";
 
 /** The message field, whose typing WebKit does in its own way. */
 test("is as before once all that was typed is gone", () =>

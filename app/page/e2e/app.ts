@@ -61,6 +61,9 @@ export async function inApp(setup: Setup, test: (app: App) => Promise<void>) {
   }
 }
 
+/** The same with the keys that WebKit has here, such as `Ctrl+A`, for a test that types. */
+export const inAppWithKeys: typeof inApp = (setup, test) => inApp({ platform: "Linux x86_64", ...setup }, test);
+
 /** The app in a window, for a test to use as an owner does: it looks for what is there, clicks on it, and types. */
 export class App {
   private constructor(readonly world: World, readonly shell: Shell, readonly page: Browser, private readonly host: NodeHost, private readonly url: string) {}
