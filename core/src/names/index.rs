@@ -180,7 +180,8 @@ impl Index {
     }
 
     /// The files that `typed` finds: those whose name begins with it, then those whose name
-    /// holds it, then those whose path does. Within each, the shorter name first.
+    /// holds it, then those whose path does. Within each, the shorter name first. The
+    /// [`loosely`] found ones come last.
     pub(crate) fn named(&self, typed: &str) -> Vec<&str> {
         let query = typed.to_ascii_lowercase();
         let mut hits: Vec<(u8, usize, usize)> = Vec::new();
@@ -189,7 +190,12 @@ impl Index {
                 Some(0) => 0,
                 Some(_) => 1,
                 None if entry.lower.contains(&query) => 2,
-                None => continue,
+                None => {
+                    hits.extend(
+                        loosely(entry, &query).map(|(tier, spread)| (3 + tier, spread, at)),
+                    );
+                    continue;
+                }
             };
             hits.push((tier, entry.name().len(), at));
         }
@@ -207,7 +213,7 @@ impl Index {
     /// path that begins with the query, which is how a directory is walked into one
     /// segment at a time; then a file whose name begins with it, one whose name holds
     /// it, and one whose path does. Within each, the shallower the better, and then the
-    /// order of the paths. An empty query is every path, which is the top of the
+    /// order of the paths. The [`loosely`] found ones come last. An empty query is every path, which is the top of the
     /// workspace first. Matching ignores ASCII case, but a path that differs from the
     /// query only in case is not named by it: on a filesystem that tells the two apart
     /// the query names nothing, and taking the row is what corrects the spelling. A
@@ -230,6 +236,7 @@ impl Index {
             } else if entry.lower.contains(&query) {
                 4
             } else {
+                hits.extend(loosely(entry, &query).map(|(tier, spread)| (5 + tier, spread, at)));
                 continue;
             };
             hits.push((tier, entry.depth, at));
@@ -241,6 +248,53 @@ impl Index {
             .map(|(_, _, at)| self.entries[at].path.as_str())
             .collect()
     }
+}
+
+/// Whether `query` finds `entry` without standing in it as it is, and how well: 0 when the
+/// path holds each word of it, in any order, and 1 when the letters are there in their order
+/// with others between them, as `sesrow` is in `session_row.ts`. The second number is smaller
+/// the closer the letters are to one another.
+fn loosely(entry: &Entry, query: &str) -> Option<(u8, usize)> {
+    let mut words = query.split_whitespace().peekable();
+    words.peek()?;
+    if words.all(|word| entry.lower.contains(word)) {
+        return Some((0, entry.name().len()));
+    }
+    let letters: Vec<u8> = query
+        .bytes()
+        .filter(|it| !it.is_ascii_whitespace())
+        .collect();
+    // Any two letters are in most names.
+    if letters.len() < 3 {
+        return None;
+    }
+    let text = match query.contains('/') {
+        true => entry.lower.as_str(),
+        false => entry.name(),
+    };
+    spread(text.as_bytes(), &letters).map(|spread| (1, spread))
+}
+
+/// Over how many bytes of `text` the `letters` are, when they are there in their order and
+/// the first of them begins a word.
+fn spread(text: &[u8], letters: &[u8]) -> Option<usize> {
+    let (first, rest) = letters.split_first()?;
+    let begins = |at: &usize| {
+        at.checked_sub(1)
+            .is_none_or(|it| !text[it].is_ascii_alphanumeric())
+    };
+    let from = |start: usize| {
+        let mut end = start;
+        for letter in rest {
+            end += 1 + text[end + 1..].iter().position(|it| it == letter)?;
+        }
+        Some(end - start)
+    };
+    (0..text.len())
+        .filter(|at| text[*at] == *first)
+        .filter(begins)
+        .filter_map(from)
+        .min()
 }
 
 /// The files and directories of `folder` that a mention may name.

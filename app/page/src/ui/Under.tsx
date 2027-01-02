@@ -12,6 +12,7 @@ import { GAP, edgesOf } from "./below";
 import { Bar, Coming } from "./Coming";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
+import { goesThrough } from "./menu-keys";
 import { Heading, More, Search, useLit } from "./menus";
 import { WidgetEntries } from "./Widgets";
 
@@ -173,12 +174,8 @@ export function Under({ at, desk, place, offers, isReading, load }: {
     if (open) (search.current ?? menu.current)?.focus({ preventScroll: true });
   }, [open, hasSearch]);
   const keys = (event: KeyboardEvent) => {
-    const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (event.key === "Enter" && event.target === search.current) menu.current!.querySelector<HTMLElement>(".opt")?.click();
-    else if (by) {
-      const stops = [...menu.current!.querySelectorAll<HTMLElement>("input,.opt")];
-      stops[Math.min(Math.max(stops.indexOf(document.activeElement as HTMLElement) + by, 0), stops.length - 1)]?.focus();
-    } else return;
+    if (event.key !== "Enter" || event.target !== search.current) return void goesThrough(event, [...menu.current!.querySelectorAll<HTMLElement>("input,.opt")], false);
+    menu.current!.querySelector<HTMLElement>(".opt")?.click();
     event.preventDefault();
     event.stopPropagation();
   };

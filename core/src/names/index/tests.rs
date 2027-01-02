@@ -284,3 +284,29 @@ fn rows_past_the_size_of_an_answer_are_left_out() {
     let detailed = Completion::new("a", "y".repeat(BYTES));
     assert!(bounded([detailed]).is_empty());
 }
+
+/// Somebody who remembers a name roughly still finds it, after all that holds what they typed.
+#[test]
+fn words_in_any_order_and_letters_with_others_between_them_come_last() {
+    let index = Index::new(
+        [
+            "src/session_row.ts",
+            "src/row/session.ts",
+            "src/sesrow.ts",
+            "docs/closes.row",
+        ]
+        .map(|path| (path.to_owned(), false)),
+    );
+    let sesrow = ["src/sesrow.ts", "src/session_row.ts"];
+    assert_eq!(index.matching("sesrow"), sesrow);
+    assert_eq!(index.named("sesrow"), sesrow);
+    let words = ["src/row/session.ts", "src/session_row.ts"];
+    assert_eq!(index.named("row session"), words);
+    assert_eq!(
+        index.matching("SRC/sero"),
+        ["src/sesrow.ts", "src/session_row.ts"]
+    );
+    // Two letters are in most names, and a name begins with the first letter of a word.
+    assert_eq!(index.matching("sw"), [""; 0]);
+    assert_eq!(index.named("esrow"), ["src/sesrow.ts"]);
+}

@@ -240,6 +240,68 @@ async fn the_answer_comes_back_and_what_it_used_is_recorded() {
     assert_eq!((usage.input_tokens, usage.output_tokens), (120, 30));
 }
 
+/// What was asked and answered is kept by the id of its record, without secrets, also when the
+/// answer never came.
+#[tokio::test]
+async fn what_it_was_asked_is_kept_beside_the_log() {
+    let broken = || Attempt::Says(vec![text("half of")]);
+    let first = says("it is sk-secret", FinishReason::STOP);
+    let tries = RetryPolicy::immediate().max_attempts;
+    let provider = Scripted::new(std::iter::once(first).chain((0..tries).map(|_| broken())));
+    let session = tempfile::tempdir().expect("a folder");
+    let log = Arc::new(Log::default());
+    let meter = Meter::alone(log.clone()).keeping_in(Some(session.path()));
+    for answered in [true, false] {
+        let reply = ask_summarizer(
+            &summarizer(&provider, ReasoningProfile::default()),
+            &RedactionBoundary::new(Some(Arc::new(Hides)), None),
+            &meter,
+            SummarizerRequest::new("compaction", "shorten this", "sk-secret is long"),
+        )
+        .await;
+        assert_eq!(reply.is_ok(), answered);
+    }
+
+    let logged = log.0.lock().unwrap().clone();
+    let kept: Vec<_> = logged
+        .iter()
+        .map(|payload| match payload {
+            EventPayload::ModelSideRequest { req_id, .. }
+            | EventPayload::ModelUnfinished { req_id, .. } => {
+                let sent = crate::own_text::read(session.path(), req_id).expect("it reads");
+                sent.expect("it is kept")
+            }
+            other => panic!("a record of a request: {other:?}"),
+        })
+        .collect();
+    assert_eq!(kept[0].answer.as_deref(), Some("it is [redacted]"));
+    assert!(kept.len() > 1 && kept[1..].iter().all(|sent| sent.answer.is_none()));
+    for sent in kept {
+        assert_eq!(sent.instructions.as_deref(), Some("shorten this"));
+        assert_eq!(sent.input, "[redacted] is long");
+    }
+}
+
+/// A folder that can't be written is said once for the request, and the answer stands.
+#[tokio::test]
+async fn what_cannot_be_kept_is_said_and_the_answer_stands() {
+    let provider = Scripted::new([says("short", FinishReason::STOP)]);
+    let session = tempfile::tempdir().expect("a folder");
+    std::fs::write(session.path().join("requests"), "a file").expect("written");
+    let log = Arc::new(Log::default());
+    let reply = ask_summarizer(
+        &summarizer(&provider, ReasoningProfile::default()),
+        &RedactionBoundary::default(),
+        &Meter::alone(log.clone()).keeping_in(Some(session.path())),
+        SummarizerRequest::new("compaction", "shorten this", "long"),
+    )
+    .await;
+    assert_eq!(reply.expect("an answer").text, "short");
+    let logged = log.0.lock().unwrap();
+    let warned = |event: &&EventPayload| matches!(event, EventPayload::Warning { code, .. } if code == "request_kept");
+    assert_eq!(logged.iter().filter(warned).count(), 1, "{logged:?}");
+}
+
 /// The text it reads is untrusted, so nothing it says can run; and the answer is
 /// prose, so a format configured for the model's own answers is not asked for.
 #[tokio::test]

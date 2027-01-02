@@ -9,6 +9,8 @@ use tauri::{
     menu::{CheckMenuItem, MenuBuilder, MenuItem, SubmenuBuilder},
 };
 
+const DOCS: &str = "https://getservo.dev/docs/";
+
 const LIGHTS: [(&str, &str); 3] = [
     ("lights-none", "None"),
     ("lights-monotone", "Monotone"),
@@ -17,7 +19,7 @@ const LIGHTS: [(&str, &str); 3] = [
 
 /// What the owner can give another shortcut, with the one it has by itself. `page/src/model/keys.ts` has
 /// the same.
-const ACTIONS: [(&str, &str, Option<&str>); 29] = [
+const ACTIONS: [(&str, &str, Option<&str>); 37] = [
     ("new", "New Session", Some("Cmd+KeyN")),
     ("project", "New Project…", Some("Shift+Cmd+KeyN")),
     ("folder", "Open Folder…", Some("Cmd+KeyO")),
@@ -25,9 +27,19 @@ const ACTIONS: [(&str, &str, Option<&str>); 29] = [
     ("sessions", "All Sessions", Some("Shift+Cmd+KeyA")),
     ("back", "Back", Some("Cmd+BracketLeft")),
     ("forward", "Forward", Some("Cmd+BracketRight")),
+    ("next-session", "Next Session", Some("Alt+Cmd+ArrowDown")),
+    (
+        "previous-session",
+        "Previous Session",
+        Some("Alt+Cmd+ArrowUp"),
+    ),
+    ("rename", "Rename", None),
+    ("archive", "Archive", None),
+    ("export", "Export…", None),
+    ("delete", "Delete…", None),
     ("stop", "Stop", Some("Cmd+Period")),
     ("card", "Go to the Question", Some("Cmd+KeyJ")),
-    ("end", "Go to the End", Some("Alt+Cmd+ArrowDown")),
+    ("end", "Go to the End", Some("Ctrl+Cmd+ArrowDown")),
     ("find", "Find…", Some("Cmd+KeyF")),
     ("find-next", "Find Next", Some("Cmd+KeyG")),
     ("find-previous", "Find Previous", Some("Shift+Cmd+KeyG")),
@@ -35,6 +47,8 @@ const ACTIONS: [(&str, &str, Option<&str>); 29] = [
     ("effort", "Choose the Effort…", None),
     ("sidebar", "Show or Hide the Sidebar", Some("Ctrl+Cmd+KeyS")),
     ("panel", "Show or Hide the Side Panel", Some("Alt+Cmd+KeyB")),
+    ("next-tab", "Show Next Tab", Some("Ctrl+Tab")),
+    ("previous-tab", "Show Previous Tab", Some("Ctrl+Shift+Tab")),
     ("changes", "Changes", Some("Cmd+Digit1")),
     ("files", "Files", Some("Cmd+Digit2")),
     ("terminal", "Terminal", Some("Ctrl+Backquote")),
@@ -144,7 +158,8 @@ fn build(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .separator()
         .item(&action("search")?)
         .separator()
-        .close_window()
+        .item(&item("close-tab", "Close Tab", Some("Cmd+W"))?)
+        .item(&item("close-window", "Close Window", Some("Cmd+Shift+W"))?)
         .build()?;
     // The field draws its text anew, so what WebKit could undo is not what was typed.
     let edit = SubmenuBuilder::new(app, "Edit")
@@ -190,24 +205,39 @@ fn build(app: &AppHandle, look: &Look) -> tauri::Result<()> {
     let session = SubmenuBuilder::new(app, "Session")
         .item(&action("back")?)
         .item(&action("forward")?)
+        .item(&action("next-session")?)
+        .item(&action("previous-session")?)
         .separator()
         .item(&action("card")?)
         .item(&action("end")?)
         .separator()
         .item(&action("model")?)
         .item(&action("effort")?)
-        .separator()
         .item(&action("stop")?)
+        .separator()
+        .item(&action("rename")?)
+        .item(&action("archive")?)
+        .item(&action("export")?)
+        .item(&action("delete")?)
         .build()?;
     let window = SubmenuBuilder::new(app, "Window")
         .minimize()
         .maximize()
+        .separator()
+        .item(&action("next-tab")?)
+        .item(&action("previous-tab")?)
+        .build()?;
+    let help = SubmenuBuilder::new(app, "Help")
+        .item(&item("help-docs", "Servo Documentation", None)?)
+        .item(&item("help-keys", "Keyboard Shortcuts", None)?)
         .build()?;
     app.set_menu(
         MenuBuilder::new(app)
-            .items(&[&servo, &file, &edit, &view, &session, &window])
+            .items(&[&servo, &file, &edit, &view, &session, &window, &help])
             .build()?,
     )?;
+    // macOS puts its search of the menus there.
+    help.set_as_help_menu_for_nsapp()?;
 
     *app.state::<Marks>().lights() = lights;
     Ok(())
@@ -220,11 +250,37 @@ fn picked(app: &AppHandle, id: &str) {
     }
     if id == "open-settings" {
         let _ = look::settings(app, None);
+    } else if id == "help-keys" {
+        let _ = look::settings(app, Some("keys".to_owned()));
+    } else if id == "help-docs" {
+        let _ = super::open_link(DOCS);
+    } else if ["close-tab", "close-window"].contains(&id) {
+        closes(app, id);
     } else if let Some(kind) = id.strip_prefix("lights-") {
         let change = Map::from_iter([("lights".to_owned(), kind.into())]);
         let _ = look::change(app, change);
     } else {
         tell(app, id);
+    }
+}
+
+/// Close the window in front. The main one may have a tab to close first, which its page knows. Without a window in
+/// front, such as after the last one was closed, nothing closes unseen.
+fn closes(app: &AppHandle, id: &str) {
+    if quick::is_open() {
+        return quick::close(app);
+    }
+    let windows = app.webview_windows();
+    let Some(window) = windows
+        .into_values()
+        .find(|it| it.is_focused().unwrap_or(false))
+    else {
+        return;
+    };
+    if id == "close-tab" && window.label() == MAIN {
+        let _ = app.emit_to(MAIN, "picked", id);
+    } else {
+        let _ = window.close();
     }
 }
 
@@ -244,6 +300,8 @@ fn tell(app: &AppHandle, name: &str) {
         "folder",
         "search",
         "sessions",
+        "next-session",
+        "previous-session",
         "card",
         "quit",
         "automations",

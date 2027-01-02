@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Desk } from "../src/model/desk";
+import { Looks } from "../src/model/look";
 import { Place } from "../src/model/place";
 import { type Asked, type Brought, type PanelHost, Quick, type Quote, type Refusal, type Target, type Told, WAITS, knownOf, sourceOf } from "../src/model/quick";
 import { drawnKey, keyOf, whyNot } from "../src/model/shortcut";
@@ -30,7 +31,9 @@ class Panel implements PanelHost {
   private n = 0;
   tell(said: Asked | Told) { this.answers.push(said as Told); }
   told(heard: (said: unknown) => void) { this.heard = heard; }
-  bar(needs: number, isWorking: boolean) { this.items.push(`${needs}${isWorking ? " working" : ""}`); }
+  bar(needs: number, isWorking: boolean, hasBadge: boolean) {
+    expect(hasBadge).toBe(true);
+    this.items.push(`${needs}${isWorking ? " working" : ""}`); }
   async opens() {}
   brought: () => Promise<Brought | null> = async () => null;
   brings(heard: () => void) { this.hears = heard; }
@@ -62,7 +65,7 @@ const opened = (replies: Reply[], run: (it: Opened) => Promise<void>, mode = "al
     desk.hasSetUp(null, null);
     const place = new Place(desk);
     const panel = new Panel();
-    new Quick(desk, place, panel).start();
+    new Quick(desk, place, panel, new Looks(host)).start();
     await run({ world, desk, host, place, panel, fresh: knownOf(desk).fresh[0]! });
   });
 

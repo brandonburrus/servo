@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use servo_agent_plugin_sdk::kept::{KeptRequest, KeptUsage};
@@ -19,6 +19,7 @@ use servo_agent_plugin_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
+use crate::own_text::OwnText;
 use crate::store::{keep, requests_of, today};
 use crate::tree::{Bill, Tree};
 
@@ -28,6 +29,8 @@ pub(crate) struct Meter {
     emitter: Emitter,
     tree: Tree,
     session: SessionId,
+    /// The session's folder, when what its requests said is kept there.
+    folder: Option<PathBuf>,
 }
 
 /// What requests used that no session made, for a [`Meter::alone`].
@@ -67,6 +70,8 @@ pub(crate) struct Sending {
     pub(crate) cache_ttl: Option<CacheTtl>,
     /// How long its body is.
     pub(crate) bytes: usize,
+    /// What it says, when that is kept.
+    pub(crate) text: Option<OwnText>,
 }
 
 /// A request beside the conversation that was answered.
@@ -78,6 +83,8 @@ pub(crate) struct Answered {
     pub(crate) usage: Usage,
     pub(crate) cache_ttl: Option<CacheTtl>,
     pub(crate) latency_ms: u64,
+    /// What it said and what came back, when that is kept.
+    pub(crate) text: Option<OwnText>,
 }
 
 /// An id for a request beside the conversation.
@@ -91,6 +98,29 @@ impl Meter {
             emitter,
             tree,
             session,
+            folder: None,
+        }
+    }
+
+    /// The same, which keeps what requests said in the session's folder.
+    pub(crate) fn keeping_in(mut self, folder: Option<&Path>) -> Self {
+        self.folder = folder.map(Path::to_path_buf);
+        self
+    }
+
+    /// Keep what the request `req_id` said, before its record names it.
+    fn keep(&self, req_id: &ReqId, text: Option<&OwnText>) {
+        let (Some(folder), Some(text)) = (&self.folder, text) else {
+            return;
+        };
+        if let Err(error) = text.keep(folder, req_id) {
+            self.emitter.commit(CommittedPayload::Warning {
+                code: "request_kept".to_owned(),
+                message: format!(
+                    "what one of Servo's own requests said could not be kept: {error}"
+                ),
+                hint: None,
+            });
         }
     }
 
@@ -169,6 +199,7 @@ impl Meter {
                 usage,
                 cache_ttl,
                 latency_ms,
+                text: None,
             });
         }
         let bill = Bill {
@@ -197,6 +228,7 @@ impl Meter {
             usage,
             cache_ttl,
             latency_ms,
+            text,
         } = answered;
         let bill = Bill {
             model: model.clone(),
@@ -208,6 +240,7 @@ impl Meter {
         } else {
             self.tree.charge(&self.session, bill);
         }
+        self.keep(&req_id, text.as_ref());
         self.emitter.commit(CommittedPayload::ModelSideRequest {
             req_id,
             purpose,
@@ -324,12 +357,14 @@ impl Open {
             purpose,
             model,
             cache_ttl,
+            text,
             ..
         } = &self.sending;
         let Meter {
             emitter,
             tree,
             session,
+            ..
         } = &self.meter;
         tree.charge(
             session,
@@ -339,6 +374,7 @@ impl Open {
                 cache_ttl: *cache_ttl,
             },
         );
+        self.meter.keep(req_id, text.as_ref());
         emitter.commit(CommittedPayload::ModelUnfinished {
             req_id: req_id.clone(),
             purpose: purpose.clone(),

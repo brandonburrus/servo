@@ -489,6 +489,32 @@ async fn a_fork_answers_and_leaves_the_session_it_was_cut_from_as_it_was() {
     assert!(!record.contains("what was that?") && !record.contains("a side answer"));
 }
 
+/// The question and its answer are kept beside the log, and nothing of the conversation is kept
+/// a second time.
+#[tokio::test]
+async fn what_a_fork_was_asked_is_kept_with_the_session() {
+    let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
+    let folder = tempfile::tempdir().expect("the session's folder");
+    let parent = tuned(
+        &model,
+        |settings| settings.session_dir = Some(folder.path().to_path_buf()),
+        |_| {},
+    );
+    parent.say("first").await;
+    let before = parent.fanout.committed().len();
+    let fork = parent.handle.ephemeral_fork().await.expect("a fork");
+    fork.ask("what was that?").await.expect("the fork answers");
+
+    let [EventPayload::ModelSideRequest { req_id, .. }] = &parent.since(before)[..] else {
+        panic!("one record: {:?}", parent.since(before));
+    };
+    let kept = crate::own_text::read(folder.path(), req_id).expect("it reads");
+    let kept = kept.expect("it is kept");
+    assert_eq!(kept.instructions, None);
+    assert_eq!(kept.input, "what was that?");
+    assert_eq!(kept.answer.as_deref(), Some("a side answer"));
+}
+
 #[tokio::test]
 async fn a_session_that_only_text_from_elsewhere_was_sent_to_can_be_forked() {
     let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);

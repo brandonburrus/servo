@@ -4,6 +4,7 @@ import type { Place } from "../model/place";
 import type { Item } from "../model/sidebar";
 import type icons from "../design/ui.json";
 import { Ui } from "./icons";
+import { goesThrough } from "./menu-keys";
 
 export const MenuItem = ({ name, icon, keys, pick }: { name: string; icon: keyof typeof icons; keys?: string; pick: () => void }) => (
   <button type="button" className="opt" role="menuitem" onClick={pick}>
@@ -13,7 +14,7 @@ export const MenuItem = ({ name, icon, keys, pick }: { name: string; icon: keyof
   </button>
 );
 
-/** `↑` and `↓` go through the buttons of a menu, which has the keyboard while it is open. */
+/** A menu has the keyboard while it is open. */
 export function useMenuKeys<Box extends HTMLElement>(isOpen: boolean) {
   const own = useRef<Box>(null);
   useEffect(() => {
@@ -24,15 +25,7 @@ export function useMenuKeys<Box extends HTMLElement>(isOpen: boolean) {
       if (own.current?.contains(document.activeElement) || document.activeElement === document.body) before?.focus?.({ preventScroll: true });
     };
   }, [isOpen]);
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (!by) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const all = [...own.current!.querySelectorAll("button")];
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
-    all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length]?.focus();
-  };
+  const onKeyDown = (event: React.KeyboardEvent) => void goesThrough(event, [...own.current!.querySelectorAll<HTMLElement>("button:enabled")]);
   return { ref: own, onKeyDown, tabIndex: -1 };
 }
 

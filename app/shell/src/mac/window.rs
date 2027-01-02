@@ -15,6 +15,12 @@ use tauri::{
 /// from the top. Tauri measures from elsewhere, and a toolbar moves that by 24 (measured on macOS 26.6).
 const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 56.0 };
 
+/// The page has no tab to close, so its window goes.
+#[tauri::command]
+pub async fn close_window(window: WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|error| error.to_string())
+}
+
 /// A window without a title bar of its own, under the buttons of macOS.
 pub fn dressed<'a>(
     window: WebviewWindowBuilder<'a, Wry, AppHandle>,
