@@ -24,7 +24,7 @@ export interface Setup {
   /** What else Servo's config says. */
   config?: object;
   /** Files of the project, by their paths. */
-  files?: Record<string, string>;
+  files?: Record<string, string | Uint8Array>;
   /** The folder of a plugin that its sessions have, in the project. */
   plugin?: string;
   /** Without it, the app opens as for somebody who never used it. */

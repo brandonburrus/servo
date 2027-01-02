@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChangedFile, SessionId};
+use crate::{ChangeSide, ChangedFile, SessionId};
 
 /// List the branches that the checkout around `folder` could switch to.
 ///
@@ -201,6 +201,35 @@ impl ReadUncommittedFile {
     }
 
     with_fields!(with_around => around: Option<u32>);
+}
+
+/// Read a stretch of one of these files as it was before or after the change, at most 2 MiB
+/// at a time. One of more than 32 MiB is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadUncommittedContent {
+    pub folder: PathBuf,
+    /// One of the files that [`ReadUncommitted`] answered with.
+    pub file: ChangedFile,
+    pub side: ChangeSide,
+    /// Where to start, in bytes.
+    #[serde(default)]
+    pub offset: u64,
+}
+
+impl ReadUncommittedContent {
+    #[must_use]
+    pub fn new(folder: PathBuf, file: ChangedFile, side: ChangeSide) -> Self {
+        Self {
+            folder,
+            file,
+            side,
+            offset: 0,
+        }
+    }
+
+    with_fields!(with_offset => offset: u64);
 }
 
 /// Have a session go on in a new worktree of its project, with the files as they are now.

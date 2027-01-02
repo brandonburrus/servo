@@ -507,3 +507,38 @@ fn a_file_is_not_called_the_only_one_when_some_were_not_looked_at() {
     assert_eq!(project.browse().ending(&["page.ts"]), [None]);
     assert_eq!(project.browse().kind("a/page.ts"), Some(EntryKind::File));
 }
+
+#[test]
+fn a_file_comes_in_parts_while_it_stays_the_same() {
+    use base64::Engine as _;
+    let most = BLOB_PART_MOST;
+    let whole: Vec<u8> = (0..most + 5).map(|at| (at % 251) as u8).collect();
+    let project = Project::with(&[("kept", "secret"), ("folder/in", "")]);
+    project.write("film.mp4", &whole);
+    let browse = project.without(&["kept"]);
+    let bytes = |part: &FilePart| {
+        let read = base64::engine::general_purpose::STANDARD.decode(&part.data_b64);
+        read.unwrap()
+    };
+
+    let first = browse.part("film.mp4", 0, u64::MAX, None).unwrap();
+    assert_eq!(first.bytes, whole.len() as u64);
+    assert_eq!(bytes(&first), whole[..most]);
+    let version = Some(first.version.as_str());
+    let rest = browse.part("film.mp4", most as u64, 100, version).unwrap();
+    assert_eq!(bytes(&rest), whole[most..]);
+    let some = browse.part("film.mp4", 3, 4, version).unwrap();
+    assert_eq!(bytes(&some), whole[3..7]);
+    let after = browse.part("film.mp4", u64::MAX / 4, 4, version).unwrap();
+    assert_eq!(bytes(&after), b"");
+
+    project.write("film.mp4", "another one");
+    let refused = browse.part("film.mp4", 0, 4, version).unwrap_err();
+    assert!(matches!(refused, BrowseError::Changed(_)), "{refused}");
+    let refused = browse.part("kept", 0, 4, None).unwrap_err();
+    assert!(matches!(refused, BrowseError::Denied(_)), "{refused}");
+    let refused = browse.part("folder", 0, 4, None).unwrap_err();
+    assert!(matches!(refused, BrowseError::Kind(_)), "{refused}");
+    let refused = browse.part("../film.mp4", 0, 4, None).unwrap_err();
+    assert!(matches!(refused, BrowseError::Path(_)), "{refused}");
+}

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
+import { kindByName, kindOfText } from "../model/kinds";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { type Diff, excerptOf } from "../model/diff";
@@ -18,6 +19,8 @@ import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { AskToFix, Notes, askAbout } from "./PullParts";
+import { Segments } from "./Segments";
+import { Compared, FORMS, type Side, hasSides } from "./ComparedView";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
 export const MARKS: Record<Servo.ChangeStatus, Mark> = {
@@ -143,7 +146,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
           />}
           {it.missing
             ? <p className="none">{`${spelled(it.missing)} is not different any more. Something later undid the change or gave the file another name.`}</p>
-            : <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />}
+            : <File at={at} host={host} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />}
         </div>
       ) : words ? <p className="none">{words}</p>
       : <ComingFiles label="Reading what changed" side={side} hasTree={hasTree} />}
@@ -153,7 +156,7 @@ export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation;
 
 const NO_NOTES: ReadonlyMap<number, ReactNode> = new Map();
 
-function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conversation; place: Place; isWide: boolean; hasTree: boolean }) {
+function File({ at, host, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conversation; host: Host; place: Place; isWide: boolean; hasTree: boolean }) {
   const { changes } = at;
   const { file, lines, set } = changes;
   const own = useRef<HTMLDivElement>(null);
@@ -177,8 +180,16 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
     const { number, url } = pull.summary;
     return new Map([...places].map(([line, some]) => [line, <Notes threads={some} me={at.me} url={url} fix={(it) => <AskToFix at={at} ask={askAbout(number, [it])} isPlain />} />]));
   }, [diff, pull, file?.path]);
+  const [isSource, setSource] = useState(false);
+  const [side, setSide] = useState<Side>("after");
+  const [open, setOpen] = useState<string | null>(null);
   if (!file) return null;
   const shown = lines ?? (last.current?.path === file.path ? last.current.lines : null);
+  const seenAs = shown?.is === "words" && shown.isBinary ? kindByName(file.path) : shown?.is === "lines" ? kindOfText(file.path) : null;
+  const isText = shown?.is === "lines";
+  const hasView = seenAs !== null && !(isText && isSource);
+  const hides = isText && !!shown.hidden && open !== file.path;
+  const lined = !isText ? null : hides ? shown.hidden! : shown.diff;
   const path = set?.root ? `${set.root}/${file.path}` : null;
   const inside = path && changes.view.kind !== "agent" ? at.pathIn(path) : null;
   const cause = changedBy(file.causes);
@@ -194,23 +205,38 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
         </span>
         <Counts of={file.counts} />
         <span style={{ flex: 1 }} />
-        {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
+        {isText && shown.hidden && (
+          <button type="button" className="ib sm" aria-label={hides ? "Show the values" : "Hide the values"} title={hides ? "Show the values" : "Hide the values"} aria-pressed={!hides} onClick={() => { changes.pick(null); setOpen(hides ? file.path : null); }}><Ui of={hides ? "eye" : "eye-off"} size={16} /></button>
+        )}
+        {hasView && hasSides(file, seenAs) && (
+          <Segments label="Which one" className="pvw">
+            {([["Before", "before"], ["After", "after"]] as const).map(([name, to]) => <button key={to} type="button" className={`sg ${side === to ? "on" : ""}`} aria-pressed={side === to} onClick={() => setSide(to)}>{name}</button>)}
+          </Segments>
+        )}
+        {isText && seenAs && (
+          <Segments label="Show the change as" className="pvw">
+            {FORMS.map(([name, icon, to]) => <button key={name} type="button" className={`sg ${isSource === to ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isSource === to} onClick={() => setSource(to)}><Ui of={icon} size={14} stroke={1.4} /></button>)}
+          </Segments>
+        )}
+        {!hasView && lined?.canFold && <Whole diff={lined} show={(it) => changes.showWhole(it)} />}
       </div>
       {cause && (call
         ? <button type="button" className="tx why" title={`${when}\nShow this step in the inspector`} onClick={() => place.inspect(false, call)}><span className="cut">{cause.text}</span></button>
         : <span className="tx why" title={when}><span className="cut">{cause.text}</span></span>)}
-      {shown?.is === "lines" && <FindInText find={at.inFile} />}
-      {shown?.is === "lines" ? (
+      {lined && !hasView && <FindInText find={at.inFile} />}
+      {hasView ? (
+        <Compared key={file.path} at={inside ? at : null} changes={changes} file={file} path={inside ?? file.path} is={seenAs} side={side} show={path && file.status !== "deleted" && !host.isAway ? () => host.reveal(path) : null} toLines={isText ? () => setSource(true) : null} />
+      ) : lined ? (
         <Lines
           find={at.inFile}
-          key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
+          key={`${file.path} ${hides}`} diff={lined} columns={isWide && hasRoom && lined.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
           notes={notes} picked={changes.picked} pick={(it) => changes.pick(it)}
         >
-          {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(shown.diff, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
+          {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(lined, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
         </Lines>
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, display: "flex" }}>
-          {shown ? <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p> : <ComingText isCode label="Reading the lines" />}
+          {shown ? <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? shown.problem.message : ""}</p> : <ComingText isCode label="Reading the lines" />}
         </div>
       )}
     </div>

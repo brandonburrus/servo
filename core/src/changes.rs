@@ -9,8 +9,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use futures::FutureExt as _;
 use servo_agent_plugin_sdk::{
-    ChangeSet, ChangeSource, ChangeView, Error, FileDiff, RegisteredChangeSource, Result,
-    SessionOps,
+    ChangeSet, ChangeSide, ChangeSource, ChangeView, Error, FileDiff, RegisteredChangeSource,
+    Result, SessionOps,
 };
 
 /// The order a surface offers the views in, whichever source gives them.
@@ -119,6 +119,22 @@ impl ChangeSources {
         }
         let source = self.of(session, &set.view).await?;
         guarded(source.hunks(session, set, file, around)).await?
+    }
+
+    pub(crate) async fn content(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        if file >= set.files.len() {
+            return Err(Error::Invalid(
+                "there is no such file in the set".to_owned(),
+            ));
+        }
+        let source = self.of(session, &set.view).await?;
+        guarded(source.content(session, set, file, side)).await?
     }
 
     async fn of(

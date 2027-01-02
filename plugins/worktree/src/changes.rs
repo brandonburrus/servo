@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use servo_agent_plugin_sdk::{
-    ChangeSet, ChangeSource, ChangeView, ChangedFile, Error, FileDiff, Result, SessionCtx,
-    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionOps,
+    ChangeSet, ChangeSide, ChangeSource, ChangeView, ChangedFile, Error, FileDiff, Result,
+    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionOps,
 };
 
 use crate::ID;
@@ -84,6 +84,23 @@ pub fn uncommitted_file(
 ) -> std::result::Result<FileDiff, Refusal> {
     let compared = Compared::at(folder, dir).ok_or_else(no_checkout)?;
     compared.hunks(file, around)
+}
+
+/// What one of the files that [`uncommitted`] found held on `side`, with the same `folder` and
+/// `dir`.
+///
+/// # Errors
+///
+/// As [`uncommitted_file`], and when it is larger than
+/// [`MOST_CONTENT`](servo_agent_plugin_sdk::changes::MOST_CONTENT).
+pub fn uncommitted_content(
+    folder: &Path,
+    dir: &Path,
+    file: &ChangedFile,
+    side: ChangeSide,
+) -> std::result::Result<Vec<u8>, Refusal> {
+    let compared = Compared::at(folder, dir).ok_or_else(no_checkout)?;
+    compared.content(file, side)
 }
 
 #[async_trait]
@@ -168,6 +185,23 @@ impl ChangeSource for Commits {
         let compared = compared(session)
             .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
         blocking(move || compared.hunks(&file, around)).await
+    }
+
+    async fn content(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        let file = set
+            .files
+            .get(file)
+            .cloned()
+            .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
+        let compared = compared(session)
+            .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
+        blocking(move || compared.content(&file, side)).await
     }
 }
 

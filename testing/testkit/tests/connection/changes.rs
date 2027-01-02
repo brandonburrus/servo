@@ -2,10 +2,10 @@
 
 use servo_agent_core::ChangeSources;
 use servo_agent_plugin_sdk::protocol::connection::{
-    ReadChangeViews, ReadChanges, ReadCommandChanges, ReadFileChanges,
+    ReadChangeViews, ReadChangedContent, ReadChanges, ReadCommandChanges, ReadFileChanges,
 };
 use servo_agent_plugin_sdk::{
-    ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, FileDiff, Registry,
+    ChangeSet, ChangeSide, ChangeSource, ChangeStatus, ChangeView, ChangedFile, FileDiff, Registry,
 };
 
 use super::*;
@@ -41,6 +41,19 @@ impl ChangeSource for Two {
         })
     }
 
+    async fn content(
+        &self,
+        _: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        side: ChangeSide,
+    ) -> Result<Vec<u8>> {
+        // More than one answer holds.
+        Ok(format!("{} {side:?} ", set.files[file].path)
+            .repeat(400_000)
+            .into_bytes())
+    }
+
     async fn commands(&self, _: &dyn SessionOps, calls: &[String]) -> Result<Vec<ChangeSet>> {
         let set = |call: &String| ChangeSet::new(ChangeView::command(call), "by it", Vec::new());
         Ok(calls.iter().map(set).collect())
@@ -70,6 +83,15 @@ async fn a_surface_reads_the_views_the_files_and_one_file_while_a_turn_runs() {
     let second = set.only(1).expect("two files");
     let read = surface.client.call(ReadFileChanges::new(second)).await;
     assert_eq!(read.expect("the file"), FileDiff::Binary);
+
+    let first = set.only(0).expect("two files");
+    let asked = ReadChangedContent::new(first, ChangeSide::After, 0);
+    let part = surface.client.call(asked).await.expect("its content");
+    assert_eq!((part.bytes, part.next), (3_200_000, Some(2 * 1024 * 1024)));
+    let last = set.only(1).expect("two files");
+    let asked = ReadChangedContent::new(last, ChangeSide::Before, 2 * 1024 * 1024);
+    let part = surface.client.call(asked).await.expect("the rest");
+    assert_eq!((part.bytes, part.next), (3_600_000, None));
 
     let asked = ReadCommandChanges::new(vec!["call_1".to_owned()]);
     let sets = surface.client.call(asked).await.expect("the commands").sets;

@@ -20,6 +20,7 @@ import "./design/attention.css";
 import "./design/plan.css";
 import "./design/dictate.css";
 import "./design/look.css";
+import "./design/views.css";
 import type { WebHost } from "./host/web";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";

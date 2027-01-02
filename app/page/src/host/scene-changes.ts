@@ -1,6 +1,7 @@
 /** What the rate limiter's session changed, as the design draws it, and `/undo` over it. */
 import type * as Servo from "servo-protocol";
 import { LIMIT } from "./scene-files";
+import { SAMPLE_CHANGES } from "./scene-samples";
 
 export const TESTS = `use api::limit::Limits;
 
@@ -74,6 +75,7 @@ ${["keys", "usage", "invoices", "webhooks", "teams", "members", "events", "expor
 };
 const minutes = (n: number) => Date.now() - n * 60_000;
 const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
+  ...SAMPLE_CHANGES,
   {
     path: "src/limit.rs", status: "added", content: [null, "1"], sizes: [null, 900], counts: { added: 28, removed: 0 },
     causes: [{ at_ms: minutes(8), label: "Write src/limit.rs", call: "1" }], hunks: [all(LIMIT, "after")],
@@ -126,6 +128,7 @@ export function changes(ask: (method: string, params: object) => void) {
         } satisfies Servo.CommandChanges;
       case "changes.file":
         if (params.around && params.set!.files[0]!.path === "src/router.rs") return { kind: "hunks", hunks: params.set!.files[0]!.status === "modified" && params.set!.about === "" ? back([WHOLE]) : [WHOLE] };
+        if (/\.(?:png|mp3)$/.test(params.set!.files[0]!.path)) return { kind: "binary" };
         return { kind: "hunks", hunks: FILES.find((it) => it.path === params.set!.files[0]!.path)!.hunks };
       case "slash.run":
         ask("ui.page", {

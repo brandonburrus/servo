@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
-use servo_agent_plugin_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
+use servo_agent_plugin_sdk::{ChangeCause, ChangeSide, ChangedFile, FileDiff, TurnId};
 
 use super::{Kind, Row, Shadow, Synced, checkout_line, io_refusal, rows_of, unix_now};
 use crate::git::{Refusal, Repo};
@@ -290,6 +290,13 @@ impl Shadow {
     pub(crate) fn hunks(&self, file: &ChangedFile, around: u32) -> Result<FileDiff, Refusal> {
         let _guard = self.guard();
         hunks(&self.repo, file, around)
+    }
+
+    /// What one of the files that [`compare`](Self::compare) found held on `side`.
+    pub(crate) fn content(&self, file: &ChangedFile, side: ChangeSide) -> Result<Vec<u8>, Refusal> {
+        let _guard = self.guard();
+        let run = |args: &[&str], stdin: &[u8]| self.repo.output(args, stdin)?.bytes();
+        compare::content(run, file, side).map_err(refused)
     }
 
     /// The files as they are now, for [`restore`](Self::restore) to compare with.

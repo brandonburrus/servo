@@ -496,7 +496,8 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
   go back to (`max_history`, 50 by default), with two runs of git for all of them, and waits until the files are kept as the last one left them. A command whose files git has pruned is left out, and so are two calls with the same id. A surface reads it
   with `command_changes`, or `changes.commands` over a connection.
 - A surface reads them with `change_views`, `changes`, and `file_changes` of `SessionDriver`, and over a
-  [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
+  [connection](detached-sessions.md) with `changes.views`, `changes`, `changes.file`, and `changes.content`, which has the whole of one file as it was `before`
+  or `after`, in parts of 2 MiB, also when it is no text. All of them
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that
   git did not give never reaches git. Three unchanged lines come before and after each change, or as many as
   `around` says, up to the whole file for a surface that folds them itself.

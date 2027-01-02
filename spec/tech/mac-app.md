@@ -915,7 +915,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. The changed files stand in a tree, each with a mark for
-  new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and [other files](#files-that-are-more-than-text) as they were before and after. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
@@ -932,7 +932,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   changed has its mark in the tree and beside its lines. What changes on the disk is read again.
 - **`Find a file` stands at the bottom of the tree.** What it finds takes the place of the tree: at most 100 files, those whose name begins with the text first, then those that have it in their name, then in
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
-- **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
+- **`⌘F` finds text in the file**, also in a notebook and a formatted one, and filters a table, and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
   stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
 - **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the search of the sidebar, and the field of
   the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
@@ -943,6 +943,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   tabs fit, the row scrolls to the chosen one and a button lists all of them. The browser's tabs do so too. A session keeps its tabs until it works in another folder.
 - **The tabs of a session are there again after a restart**, with the one that was shown in front. Only that file is read then, and each other one when it is chosen. A file that is gone has no tab, unless it has text
   that is not saved. The app keeps the tabs of the 300 sessions where they changed last.
+- **A file that is more than its lines shows as [what it is](#files-that-are-more-than-text)**, such as a PDF, a picture, or a table, in `Files` and in `Changes`.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
@@ -962,6 +963,35 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
 - **What waits for the owner shows over every field of the session**, also while an agent is in view.
 - **A file is attached from its row in the tree**, in `Files` and in `Changes`, with a paperclip at the row's end, before its marks, that is there while the pointer or the keyboard is on the row. The marks stay where they are, and a long name gets shorter.
 - **A file opens in the owner's editor** from the menu of its row, on a right click, which attaches it too.
+
+### Files that are more than text
+
+The owner approved a mock of all of these, and [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`, Apache-2.0), on 2027-01-02. The name of a file says what it is, and its first bytes have the last word.
+A line under each has its facts at the left, and what can be done with it at the right. Where a file is also a text, two buttons switch between the view and its source, which is where it is edited.
+
+| File | How it shows |
+|---|---|
+| PDF | Its pages under each other, with zoom, the number of the page, small pages at the side, and links. Its text can be selected and attached with its page. A password is asked for |
+| Picture, SVG | Zoom at the pointer, dragging, and a double click between the real size and all of it. Checkers, white, or black lie behind one that is see-through |
+| Sound, video | Plays when asked, with its wave, its speed, and repeating. A frame of a video can be attached |
+| CSV, TSV | A table that sorts by a click on a heading and filters while somebody types, with numbers as they are written. Rows are picked and attached as lines are |
+| Notebook of Jupyter | Cells, their output, pictures, and errors. A file of marimo shows the same from its source, without output. Nothing runs |
+| SQLite | Its tables, the first 1,000 rows of each, and a filter. It is never written. It says so when SQLite keeps newer changes in a file beside it |
+| Font | A sentence that can be changed, in four sizes, and its letters |
+| ZIP, TAR, gzip, and formats made of them | The names and sizes of what is inside |
+| JSON, YAML, patches, logs, diagrams, HTML, files with keys | As [replies](#markdown) show them, with values of keys hidden until they are asked for, also in a file whose name says nothing of keys. `Changes` hides them too, and a link or a search that leads into such a file does not show them |
+| Anything else | Its name, format, and size, with a button that shows it in Finder |
+
+- **In `Changes`**, two pictures stand side by side, under a slider, or fade into each other, and zoom as one. Tables are compared by value, and rows that stayed the same are counted. Any other file that is no text has `Before` and `After`. What was
+  there before is as the [views of the changes](visibility.md) have it.
+- **A file comes [in parts](rpc.md#about-files)**, so a PDF, a database, and an archive are read only where somebody looks. What plays comes whole, at most 256 MB for sound and 512 MB for video.
+- **An archive is only listed.** Nothing in it is opened or written anywhere, and no archive inside it is looked into. A ZIP is listed by its index, at most 16 MB of it, without unpacking. What is packed as a whole, such as `.tar.gz`, is unpacked as a
+  stream that is thrown away, and stops at 20,000 files, 512 MB, or 5 seconds. Sizes that a file claims are shown and never used to take memory.
+- **Every other reader has limits too**, since any of these files can be made to do harm. A picture may have 120 million dots, and one whose size can't be read first isn't drawn. A table has 200,000 rows and 500 columns, a PDF 10,000 pages, and one output of a notebook 100,000 letters. A walk through a database ends after 3 seconds, and lets
+  the page draw meanwhile. A reader that reaches a limit shows what it has and says
+  so, and one that can't go on shows the card for any other file with the reason.
+- **A PDF is read in a worker of its own that can reach no network**, runs no script of the file, has no forms made with XFA, and is ended when it has not answered for 45 seconds. A link opens as one in a reply does.
+- **Nothing of a file becomes part of the page.** An SVG is drawn only as a picture, HTML only in the frame for [pages in replies](#markdown), and the HTML of a notebook is read for the text in its tables.
 
 ### Editing a file
 
@@ -1465,7 +1495,8 @@ and act only by opening the app.
 | Chromium closes a page by itself | Its tab closes |
 | No network | The turn retries and fails as in the terminal, and the conversation says so. Everything stored can still be read |
 | A project's folder is gone | Its sessions can be read. A message to one says which folder is missing |
-| A file is too large to show, is no text, or is gone | Says which, in place of its text. A picture is shown |
+| A file is too large to show, or is gone | Says which, in place of it |
+| A file is damaged, or this system can't play it | Shows its name, format, and size, with the reason and a button that shows it in Finder |
 | Lines were attached and the file changed since | They are sent as they were seen, and marked as out of date |
 | GitHub does not answer, or the sign-in ended | Shows no pull requests in the sidebar, keeps the list of the panel with its age, and the page for GitHub says which, with `Sign in…` |
 | A terminal's shell cannot start, or ends by itself | Says so in its tab, with the exit code and a button that starts it again |
@@ -1508,6 +1539,7 @@ are there at first.
 | Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, several during a turn, taken back, after a restart, and when it can't be sent; another one's pull request; signed out while it shows; a text that changed on GitHub, was cut, or hides something; a list that can't be read; a check with and without a log; a pull request created with and without Auto-Merge, as a draft, during a turn, and by a turn that opens none; GitHub slow, gone, and out of requests |
 | Failed turns | Each cause and its buttons; a key fixed, then tried again; tried again after a restart; one that fails again |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
+| Files that are more than text | Each kind, damaged and cut short; a ZIP whose index lies, a gzip that unpacks to 1 GB, and a picture that claims a billion dots; a PDF with a password, without its fonts, and one that never ends; a text with the name of a database; each kind before and after a change |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
 | Agent Plugins and MCP servers | Each kind of part; an update that asks and one that does not; files that changed; a source that cannot be reached; pasted JSON, whole and broken; each way to sign in; a secret that is in no file, log, or answer; a server that does not answer |

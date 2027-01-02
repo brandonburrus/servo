@@ -63,3 +63,8 @@ export const Again = ({ name, isReading, size = 14 }: { name?: string; isReading
 
 /** A few words on what Servo waits for. */
 export const Awaited = ({ children }: { children: ReactNode }) => <span className="wait1">{children}</span>;
+
+/** A picture, or a page of a file. */
+export const ComingPicture = ({ label }: { label: string }) => (
+  <Coming label={label} className="vwcp"><i /></Coming>
+);

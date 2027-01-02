@@ -2,9 +2,12 @@ import type { KeptCanvases } from "./canvases";
 import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
 import { Diff, type Picked, languageOf } from "./diff";
+import { type Bytes, held, opened } from "./bytes";
 import { type Edit, Edits } from "./edits";
+import { type FileKind, codeOf, kindOfBytes, kindOfText } from "./kinds";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
+import { isSecret } from "./secrets";
 import { Problem, type Server } from "./server";
 import { soonOr } from "./soon";
 import { Store } from "./store";
@@ -17,7 +20,9 @@ export type Content =
   /** One that is lent is in use elsewhere too. */
   | { is: "picture"; url: string; isLent?: boolean }
   /** A text from outside of the project, to read. */
-  | { is: "lines"; diff: Diff }
+  | { is: "lines"; diff: Diff; text?: string }
+  /** What is no text, as what it is. */
+  | { is: "bytes"; kind: FileKind; bytes: Bytes }
   | { is: "words"; text: string }
   | { is: "failed"; problem: Problem };
 
@@ -204,7 +209,7 @@ export class Files extends Store {
   picked: Picked | null = null;
   /** The pictures in a Markdown file. */
   pictures: Shown | null = null;
-  /** Whether each Markdown file is shown as its source, where the owner said so. */
+  /** Whether a file that can show as more than its lines is shown as its source, where the owner said so. */
   readonly asSource = new Map<string, boolean>();
 
   /** Where the view of each open file was left. */
@@ -343,7 +348,8 @@ export class Files extends Store {
     if (!lines) return;
     this.hit = { path, lines, isShown: false };
     // Only the source has them.
-    if (isMarkdown(path)) this.asSource.set(path, true);
+    this.asSource.set(path, true);
+    if (this.contentPath === path) this.keepsHidden(path, this.content);
   }
 
   /** The tabs are there at once, and each file is read when it is shown. */
@@ -416,6 +422,12 @@ export class Files extends Store {
     if (path !== null) return;
     this.contentOf += 1;
     this.content = this.contentPath = null;
+  }
+
+  /** Whether SQLite keeps changes of the database at `path` in a file beside it, which is only read once SQLite joins them. */
+  hasLog(path: string) {
+    const [folder, name] = [path.slice(0, Math.max(0, path.lastIndexOf("/"))), path.slice(path.lastIndexOf("/") + 1)];
+    return !!this.folders.get(folder)?.entries.some((it) => it.name === `${name}-wal`);
   }
 
   /** What waits for the owner keeps its tab, too. */
@@ -595,7 +607,7 @@ export class Files extends Store {
     void this.show();
   }
 
-  /** Show a Markdown file as its source, or as what that says. */
+  /** Show a file as its source, or as what that says. */
   showAs(path: string, isSource: boolean) {
     this.asSource.set(path, isSource);
     this.picked = null;
@@ -613,7 +625,7 @@ export class Files extends Store {
     const { path, root } = this;
     if (path === null || root === null) return;
     if (isElsewhere(path)) return this.showOther(root, path, mine);
-    let next: Content;
+    let next: Content | null;
     let hash: string | null = null;
     const steps = this.edits.of(root, path)?.steps;
     try {
@@ -623,7 +635,17 @@ export class Files extends Store {
       // What was read can be older than what was saved meanwhile.
       if (steps !== undefined && this.edits.of(root, path)?.steps !== steps) return this.show();
       if (hash !== null && hash === this.hash && (this.content?.is !== "text" || this.content.edit.hash === hash)) return;
-      next = it.kind === "text" ? { is: "text", text: it.text ?? "", edit: this.edits.read(root, path, it.text ?? "", hash, this.isAtWork()) } : contentOf(it);
+      const text = it.kind === "text" ? it.text ?? "" : null;
+      // A PDF can be made of letters alone.
+      next = text?.startsWith("%PDF-") ? { is: "bytes", kind: "pdf", bytes: held(new TextEncoder().encode(text)) }
+        : text !== null ? { is: "text", text, edit: this.edits.read(root, path, text, hash, this.isAtWork()) } : contentOf(it, path);
+      if (!next) {
+        const bytes = await opened(this.server(), root, path);
+        const head = await bytes.read(0, 512);
+        if (mine !== this.contentOf || bytes.version === this.hash) return;
+        hash = bytes.version;
+        next = { is: "bytes", kind: seenAs(path, head), bytes };
+      }
     } catch (error) {
       const problem = Problem.of(error);
       if (mine !== this.contentOf || problem.code === "gone") return;
@@ -643,7 +665,7 @@ export class Files extends Store {
       if (held) next = await held.read();
       else {
         const { content } = await this.server().ask("files.attach", { folder: root, path });
-        next = content.kind === "text" ? { is: "lines", diff: Diff.whole(content.text ?? "", languageOf(path)) } : contentOf(content);
+        next = content.kind === "text" ? { is: "lines", diff: Diff.whole(content.text ?? "", languageOf(path)), text: content.text ?? "" } : contentOf(content, path) ?? { is: "words", text: content.kind === "large" ? "This file is too large to show here." : "This file has no lines to show." };
       }
     } catch (error) {
       const problem = Problem.of(error);
@@ -653,7 +675,14 @@ export class Files extends Store {
     if (mine === this.contentOf) this.put(path, next, null);
   }
 
+  /** Values stay hidden, also when a message or a search names a line beside them. */
+  private keepsHidden(path: string, it: Content | null) {
+    const text = it?.is === "text" ? it.edit.text : it?.is === "lines" ? it.text : undefined;
+    if (this.hit?.path === path && !this.hit.isShown && text !== undefined && isSecret(text, codeOf(path) ?? "")) this.asSource.delete(path);
+  }
+
   private put(path: string, next: Content, hash: string | null) {
+    this.keepsHidden(path, next);
     const { root, content: old } = this;
     this.content = next;
     this.contentPath = path;
@@ -701,11 +730,11 @@ export class Files extends Store {
   }
 }
 
-function contentOf(it: Servo.FileContent): Content {
-  switch (it.kind) {
-    case "picture":
-      return { is: "picture", url: URL.createObjectURL(new Blob([bytesOf(it.data_b64 ?? "")], { type: it.media_type ?? "" })) };
-    case "large": return { is: "words", text: "This file is too large to show here." };
-    default: return { is: "words", text: "This file has no lines to show." };
-  }
+/** What came whole. Nothing when it has to be read in parts. */
+function contentOf(it: Servo.FileContent, path: string): Content | null {
+  if (it.data_b64 == null) return null;
+  const all = bytesOf(it.data_b64);
+  return { is: "bytes", kind: seenAs(path, all), bytes: held(all) };
 }
+/** A text that is too large to edit can still be a table. */
+const seenAs = (path: string, head: Uint8Array): FileKind => (kindOfText(path) === "table" && !head.subarray(0, 512).includes(0) ? "table" : kindOfBytes(path, head));

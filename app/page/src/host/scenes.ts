@@ -116,7 +116,8 @@ export class SceneHost implements Host {
       try {
         const result = this.answer(method, params);
         // What has to wait, such as a page that is open, is not answered.
-        if (result !== undefined) this.say({ id, result });
+        if (result instanceof Promise) void result.then((it: object) => this.say({ id, result: it }));
+        else if (result !== undefined) this.say({ id, result });
         if (method === "session.changes") this.sought();
       } catch (error) {
         this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });

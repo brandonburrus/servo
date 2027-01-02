@@ -64,7 +64,7 @@ function sizeOf(page: Document): number {
 }
 
 /** A drawing that can be shown, and its size. Nothing when it can't be read. */
-export function drawingOf(code: string, isLight: boolean): { source: string; width: number; height: number; isDark: boolean } | null {
+export function drawingOf(code: string, isLight: boolean): { source: string; width: number; height: number; real: { width: number; height: number }; isDark: boolean } | null {
   const named = /<svg[^>]*\sxmlns\s*=/.test(code) ? code : code.replace(/<svg(?=[\s>])/, '<svg xmlns="http://www.w3.org/2000/svg"');
   const page = new DOMParser().parseFromString(named.trim(), "image/svg+xml");
   const root = page.documentElement;
@@ -76,6 +76,7 @@ export function drawingOf(code: string, isLight: boolean): { source: string; wid
   let width = sized("width") || (sized("height") ? sized("height") * ratio : boxWidth || 300);
   let height = sized("height") || width / ratio;
   if (!(width > 0 && height > 0)) return null;
+  const real = { width: Math.round(width), height: Math.round(height) };
   // A small one, such as an icon, gets large enough to see, and a high one fits.
   const scale = Math.min(MOST / height, Math.max(1, 96 / Math.max(width, height)));
   [width, height] = [width * scale, height * scale];
@@ -86,5 +87,5 @@ export function drawingOf(code: string, isLight: boolean): { source: string; wid
     if (!root.hasAttribute("color")) root.setAttribute("color", INK);
   }
   if (!boxWidth) root.setAttribute("viewBox", `0 0 ${sized("width") || 300} ${sized("height") || 150}`);
-  return { source: new XMLSerializer().serializeToString(root), width: Math.round(width), height: Math.round(height), isDark };
+  return { source: new XMLSerializer().serializeToString(root), width: Math.round(width), height: Math.round(height), real, isDark };
 }

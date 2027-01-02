@@ -46,7 +46,7 @@ const SENT_MOST: usize = 64 * 1024;
 
 /// Only the page's own files, and only from here.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; \
-    img-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
+    img-src 'self' blob:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
     frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// What a canvas is shown in. The page around it gives it what a model or a plugin wrote, so it is no part of this

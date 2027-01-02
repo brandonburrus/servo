@@ -1,3 +1,5 @@
+import type * as Servo from "servo-protocol";
+
 /** A stretch of a file with keys in it. What is hidden shows once it is asked for. */
 export interface Secret {
   text: string;
@@ -129,4 +131,38 @@ export function aboutToken(code: string): { says: string[]; parts: string[] } | 
     says: [typeof about.alg === "string" ? `Signed with ${about.alg.slice(0, 20)}` : null, began && `Issued ${began}`, ends && `${Number(claims!.exp) * 1000 < Date.now() ? "Expired" : "Expires"} ${ends}`].filter((it) => it !== null),
     parts: [about, claims].filter((it) => it !== null).map((it) => JSON.stringify(it, null, 2)),
   };
+}
+
+/** So many dots stand for a value, however long it is. */
+const DOTS = "•".repeat(10);
+/** What changed in a file with keys in it, without its values. What is picked of it has none either. Each side is read by itself, as the file was then. */
+export const withoutValues = (hunks: Servo.Hunk[], language: string): Servo.Hunk[] =>
+  hunks.map((it) => {
+    const all = it.lines.map(() => [] as string[]);
+    for (const other of ["after", "before"]) {
+      const own = it.lines.flatMap((line, n) => (line.side === other ? [] : [n]));
+      secretsOf(own.map((n) => it.lines[n]!.text).join("\n"), language).forEach((parts, k) => all[own[k]!]?.push(parts.map((one) => (one.isHidden ? DOTS : one.text)).join("")));
+    }
+    // A password can stand alone on a line, and its word on the one before, which is not here.
+    const isLost = (n: number) => n === 0 && it.before > 1 && it.after > 1 && LOGINS.test(language);
+    // A line that both have is hidden where one of them hides it.
+    return { ...it, lines: it.lines.map((line, n) => ({ ...line, text: isLost(n) ? DOTS : all[n]!.find((one) => one !== line.text) ?? line.text })) };
+  });
+/** The lines of `hunks` as they are in `whole`, the same change with all lines of the file. */
+export function linesFrom(whole: Servo.Hunk, hunks: Servo.Hunk[]): Servo.Hunk[] {
+  const [before, after] = [new Map<number, string>(), new Map<number, string>()];
+  const walk = (hunk: Servo.Hunk, heard: (line: Servo.Hunk["lines"][number], was: number, is: number) => void) => {
+    let [was, is] = [hunk.before, hunk.after];
+    for (const line of hunk.lines) {
+      heard(line, was, is);
+      if (line.side !== "after") was += 1;
+      if (line.side !== "before") is += 1;
+    }
+  };
+  walk(whole, (line, was, is) => (line.side === "before" ? before.set(was, line.text) : after.set(is, line.text)));
+  return hunks.map((hunk) => {
+    const lines: typeof hunk.lines = [];
+    walk(hunk, (line, was, is) => lines.push({ ...line, text: (line.side === "before" ? before.get(was) : after.get(is)) ?? DOTS }));
+    return { ...hunk, lines };
+  });
 }

@@ -1,0 +1,240 @@
+key,customer,plan,requests,turned_away,p95_ms,last_seen
+key_4a10,Harbor Books,Team,39964,0,42,2026-12-28
+key_68ff,Mirador,Free,1904,0,83,2026-12-18
+key_87ee,Bluebird Tours,Business,87216,0,87,2026-12-18
+key_a6dd,Pine & Co,Free,3268,76,43,2026-12-25
+key_c5cc,Orchard Market,Free,3351,0,115,2026-12-21
+key_e4bb,"Northwind, Oslo",Team,25632,574,99,2026-12-19
+key_103aa,Quill Press,Team,19708,0,43,2026-12-18
+key_12299,Granite Gym,Team,24073,0,107,2026-12-24
+key_14188,Atlas Freight,Business,79067,0,54,2026-12-28
+key_16077,Kestrel Air,Free,2194,0,116,2026-12-27
+key_17f66,Lumen Labs,Team,28035,0,84,2026-12-20
+key_19e55,Teal Dental,Team,11949,0,41,2026-12-26
+key_1bd44,Harbor Books,Team,18572,0,82,2026-12-28
+key_1dc33,Mirador,Free,2959,56,97,2026-12-18
+key_1fb22,Bluebird Tours,Team,29378,965,63,2026-12-23
+key_21a11,Pine & Co,Team,7394,0,53,2026-12-19
+key_23900,Orchard Market,Free,1168,0,104,2026-12-23
+key_257ef,"Northwind, Oslo",Business,38603,0,87,2026-12-29
+key_276de,Quill Press,Business,151413,0,75,2026-12-22
+key_295cd,Granite Gym,Business,164913,0,53,2026-12-21
+key_2b4bc,Atlas Freight,Team,7024,51,63,2026-12-19
+key_2d3ab,Kestrel Air,Team,28065,0,49,2026-12-29
+key_2f29a,Lumen Labs,Free,1855,70,99,2026-12-25
+key_31189,Teal Dental,Business,84452,0,95,2026-12-18
+key_33078,Harbor Books,Free,3375,0,47,2026-12-25
+key_34f67,Mirador,Free,540,0,47,2026-12-22
+key_36e56,Bluebird Tours,Free,742,0,71,2026-12-26
+key_38d45,Pine & Co,Team,27800,0,48,2026-12-24
+key_3ac34,Orchard Market,Business,96176,0,50,2026-12-27
+key_3cb23,"Northwind, Oslo",Team,23447,484,56,2026-12-30
+key_3ea12,Quill Press,Team,11760,0,40,2026-12-24
+key_40901,Granite Gym,Free,2545,0,71,2026-12-20
+key_427f0,Atlas Freight,Team,25347,334,58,2026-12-28
+key_446df,Kestrel Air,Team,34973,1035,58,2026-12-24
+key_465ce,Lumen Labs,Team,32331,1021,80,2026-12-20
+key_484bd,Teal Dental,Team,22342,882,123,2026-12-22
+key_4a3ac,Harbor Books,Team,10195,0,68,2026-12-24
+key_4c29b,Mirador,Free,1920,61,45,2026-12-26
+key_4e18a,Bluebird Tours,Business,139651,2670,54,2026-12-28
+key_50079,Pine & Co,Team,9653,278,79,2026-12-27
+key_51f68,Orchard Market,Free,2627,0,49,2026-12-19
+key_53e57,"Northwind, Oslo",Business,143136,0,112,2026-12-30
+key_55d46,Quill Press,Team,12088,0,39,2026-12-28
+key_57c35,Granite Gym,Free,2056,35,116,2026-12-28
+key_59b24,Atlas Freight,Team,7585,0,83,2026-12-27
+key_5ba13,Kestrel Air,Team,15729,0,49,2026-12-29
+key_5d902,Lumen Labs,Team,38199,1245,84,2026-12-28
+key_5f7f1,Teal Dental,Team,25320,0,39,2026-12-23
+key_616e0,Harbor Books,Team,28021,167,50,2026-12-26
+key_635cf,Mirador,Free,2142,0,84,2026-12-25
+key_654be,Bluebird Tours,Free,3083,0,55,2026-12-18
+key_673ad,Pine & Co,Free,2002,60,120,2026-12-23
+key_6929c,Orchard Market,Team,30984,0,85,2026-12-24
+key_6b18b,"Northwind, Oslo",Team,31212,1176,61,2026-12-25
+key_6d07a,Quill Press,Team,36167,0,48,2026-12-23
+key_6ef69,Granite Gym,Free,2472,0,57,2026-12-21
+key_70e58,Atlas Freight,Free,3123,0,102,2026-12-26
+key_72d47,Kestrel Air,Team,15509,0,80,2026-12-27
+key_74c36,Lumen Labs,Free,1686,0,127,2026-12-28
+key_76b25,Teal Dental,Team,31462,508,75,2026-12-22
+key_78a14,Harbor Books,Free,2619,0,87,2026-12-23
+key_7a903,Mirador,Free,1646,0,64,2026-12-30
+key_7c7f2,Bluebird Tours,Free,3377,131,47,2026-12-21
+key_7e6e1,Pine & Co,Free,3148,0,106,2026-12-28
+key_805d0,Orchard Market,Team,20889,0,84,2026-12-24
+key_824bf,"Northwind, Oslo",Team,9749,0,99,2026-12-23
+key_843ae,Quill Press,Free,1314,0,45,2026-12-21
+key_8629d,Granite Gym,Team,8945,162,68,2026-12-25
+key_8818c,Atlas Freight,Team,28483,0,101,2026-12-30
+key_8a07b,Kestrel Air,Team,15818,0,121,2026-12-26
+key_8bf6a,Lumen Labs,Team,16806,0,54,2026-12-22
+key_8de59,Teal Dental,Free,3404,0,39,2026-12-24
+key_8fd48,Harbor Books,Team,24701,0,78,2026-12-26
+key_91c37,Mirador,Business,121537,0,117,2026-12-30
+key_93b26,Bluebird Tours,Team,30808,422,112,2026-12-27
+key_95a15,Pine & Co,Team,20845,0,42,2026-12-19
+key_97904,Orchard Market,Free,2341,40,42,2026-12-26
+key_997f3,"Northwind, Oslo",Business,152357,1718,59,2026-12-21
+key_9b6e2,Quill Press,Business,53690,0,38,2026-12-22
+key_9d5d1,Granite Gym,Team,40836,0,60,2026-12-30
+key_9f4c0,Atlas Freight,Team,14268,0,68,2026-12-19
+key_a13af,Kestrel Air,Team,24297,0,83,2026-12-18
+key_a329e,Lumen Labs,Team,35359,0,90,2026-12-23
+key_a518d,Teal Dental,Team,17309,0,90,2026-12-24
+key_a707c,Harbor Books,Team,29745,1045,73,2026-12-22
+key_a8f6b,Mirador,Business,48522,1248,41,2026-12-28
+key_aae5a,Bluebird Tours,Business,132674,739,85,2026-12-24
+key_acd49,Pine & Co,Free,2920,104,99,2026-12-27
+key_aec38,Orchard Market,Team,9595,0,95,2026-12-30
+key_b0b27,"Northwind, Oslo",Business,147358,3700,94,2026-12-26
+key_0000,Test account,Free,12,0,51,2026-11-02
+key_b2a16,Quill Press,Business,64986,318,44,2026-12-30
+key_b4905,Granite Gym,Free,2438,0,104,2026-12-21
+key_b67f4,Atlas Freight,Free,2976,0,106,2026-12-20
+key_b86e3,Kestrel Air,Business,98128,0,81,2026-12-26
+key_ba5d2,Lumen Labs,Free,2316,7,51,2026-12-21
+key_bc4c1,Teal Dental,Team,28464,0,81,2026-12-24
+key_be3b0,Harbor Books,Free,2533,29,84,2026-12-24
+key_c029f,Mirador,Business,137472,3019,66,2026-12-19
+key_c218e,Bluebird Tours,Business,29520,0,111,2026-12-30
+key_c407d,Pine & Co,Business,170131,0,120,2026-12-30
+key_c5f6c,Orchard Market,Free,2214,0,85,2026-12-30
+key_c7e5b,"Northwind, Oslo",Team,27838,311,48,2026-12-22
+key_c9d4a,Quill Press,Business,156269,0,40,2026-12-18
+key_cbc39,Granite Gym,Business,125148,0,103,2026-12-23
+key_cdb28,Atlas Freight,Business,72515,5,105,2026-12-28
+key_cfa17,Kestrel Air,Free,3246,0,39,2026-12-27
+key_d1906,Lumen Labs,Team,19702,0,127,2026-12-25
+key_d37f5,Teal Dental,Team,39174,1338,63,2026-12-18
+key_d56e4,Harbor Books,Team,28950,0,125,2026-12-23
+key_d75d3,Mirador,Team,13282,0,124,2026-12-29
+key_d94c2,Bluebird Tours,Business,158533,3482,102,2026-12-18
+key_db3b1,Pine & Co,Business,91923,2369,63,2026-12-18
+key_dd2a0,Orchard Market,Team,12610,0,63,2026-12-21
+key_df18f,"Northwind, Oslo",Team,20898,0,81,2026-12-26
+key_e107e,Quill Press,Free,1021,0,56,2026-12-29
+key_e2f6d,Granite Gym,Business,106255,0,67,2026-12-27
+key_e4e5c,Atlas Freight,Business,47101,0,46,2026-12-22
+key_e6d4b,Kestrel Air,Free,1459,0,110,2026-12-20
+key_e8c3a,Lumen Labs,Free,2699,0,75,2026-12-24
+key_eab29,Teal Dental,Business,65914,1313,89,2026-12-22
+key_eca18,Harbor Books,Team,9859,151,96,2026-12-23
+key_ee907,Mirador,Team,36473,31,40,2026-12-27
+key_f07f6,Bluebird Tours,Business,166432,0,44,2026-12-30
+key_f26e5,Pine & Co,Business,167002,0,47,2026-12-20
+key_f45d4,Orchard Market,Free,3251,84,106,2026-12-23
+key_f64c3,"Northwind, Oslo",Free,543,0,89,2026-12-18
+key_f83b2,Quill Press,Team,40477,855,77,2026-12-27
+key_fa2a1,Granite Gym,Free,742,0,90,2026-12-23
+key_fc190,Atlas Freight,Team,34425,0,86,2026-12-30
+key_fe07f,Kestrel Air,Team,40354,1426,80,2026-12-21
+key_fff6e,Lumen Labs,Team,7630,0,96,2026-12-18
+key_101e5d,Teal Dental,Team,24140,405,61,2026-12-26
+key_103d4c,Harbor Books,Team,14582,0,68,2026-12-23
+key_105c3b,Mirador,Business,55523,1641,83,2026-12-20
+key_107b2a,Bluebird Tours,Team,17572,162,57,2026-12-27
+key_109a19,Pine & Co,Team,10437,254,118,2026-12-24
+key_10b908,Orchard Market,Free,3272,0,73,2026-12-20
+key_10d7f7,"Northwind, Oslo",Team,21221,156,78,2026-12-27
+key_10f6e6,Quill Press,Team,32391,1207,67,2026-12-20
+key_1115d5,Granite Gym,Business,31592,478,71,2026-12-22
+key_1134c4,Atlas Freight,Team,10435,0,45,2026-12-23
+key_1153b3,Kestrel Air,Free,2156,32,107,2026-12-22
+key_1172a2,Lumen Labs,Business,39637,310,86,2026-12-23
+key_119191,Teal Dental,Team,19421,23,74,2026-12-28
+key_11b080,Harbor Books,Business,32853,0,43,2026-12-29
+key_11cf6f,Mirador,Team,13461,0,92,2026-12-22
+key_11ee5e,Bluebird Tours,Team,40310,422,102,2026-12-22
+key_120d4d,Pine & Co,Team,17068,406,110,2026-12-30
+key_122c3c,Orchard Market,Free,609,0,80,2026-12-30
+key_124b2b,"Northwind, Oslo",Business,140731,4586,49,2026-12-24
+key_126a1a,Quill Press,Free,2851,93,107,2026-12-25
+key_128909,Granite Gym,Team,36915,0,108,2026-12-25
+key_12a7f8,Atlas Freight,Team,20387,0,74,2026-12-26
+key_12c6e7,Kestrel Air,Business,106573,0,126,2026-12-29
+key_12e5d6,Lumen Labs,Free,1302,0,46,2026-12-24
+key_1304c5,Teal Dental,Business,51939,0,79,2026-12-29
+key_1323b4,Harbor Books,Team,32928,875,48,2026-12-28
+key_1342a3,Mirador,Team,16434,0,60,2026-12-21
+key_136192,Bluebird Tours,Business,62629,0,51,2026-12-29
+key_138081,Pine & Co,Team,18087,0,127,2026-12-24
+key_139f70,Orchard Market,Team,29467,0,79,2026-12-18
+key_13be5f,"Northwind, Oslo",Free,1907,64,120,2026-12-18
+key_13dd4e,Quill Press,Team,14797,0,92,2026-12-28
+key_13fc3d,Granite Gym,Team,39342,0,115,2026-12-23
+key_141b2c,Atlas Freight,Team,33879,8,95,2026-12-27
+key_143a1b,Kestrel Air,Team,14261,0,50,2026-12-20
+key_14590a,Lumen Labs,Team,7945,290,111,2026-12-28
+key_1477f9,Teal Dental,Business,124678,0,66,2026-12-20
+key_1496e8,Harbor Books,Business,105918,0,47,2026-12-23
+key_14b5d7,Mirador,Team,29099,0,52,2026-12-27
+key_14d4c6,Bluebird Tours,Business,169306,2829,42,2026-12-27
+key_14f3b5,Pine & Co,Team,21175,0,106,2026-12-28
+key_1512a4,Orchard Market,Team,20353,0,122,2026-12-23
+key_153193,"Northwind, Oslo",Team,21516,349,117,2026-12-23
+key_155082,Quill Press,Team,11175,0,50,2026-12-28
+key_156f71,Granite Gym,Business,39820,590,83,2026-12-19
+key_158e60,Atlas Freight,Team,12295,0,44,2026-12-22
+key_15ad4f,Kestrel Air,Team,17216,29,120,2026-12-22
+key_15cc3e,Lumen Labs,Business,39426,1085,118,2026-12-26
+key_15eb2d,Teal Dental,Team,28461,223,80,2026-12-25
+key_160a1c,Harbor Books,Free,1691,0,72,2026-12-19
+key_16290b,Mirador,Team,40768,314,117,2026-12-28
+key_1647fa,Bluebird Tours,Free,2463,0,73,2026-12-23
+key_1666e9,Pine & Co,Team,29445,0,60,2026-12-23
+key_1685d8,Orchard Market,Team,22326,0,40,2026-12-26
+key_16a4c7,"Northwind, Oslo",Business,93999,0,93,2026-12-28
+key_16c3b6,Quill Press,Team,35130,0,44,2026-12-22
+key_16e2a5,Granite Gym,Team,9828,0,83,2026-12-18
+key_170194,Atlas Freight,Team,9494,295,84,2026-12-18
+key_172083,Kestrel Air,Business,120995,125,43,2026-12-25
+key_173f72,Lumen Labs,Free,1097,21,124,2026-12-29
+key_175e61,Teal Dental,Team,30751,271,112,2026-12-25
+key_177d50,Harbor Books,Team,12188,134,111,2026-12-19
+key_179c3f,Mirador,Business,56998,0,83,2026-12-22
+key_17bb2e,Bluebird Tours,Free,1112,0,95,2026-12-21
+key_17da1d,Pine & Co,Team,38118,0,108,2026-12-19
+key_17f90c,Orchard Market,Free,2372,0,116,2026-12-25
+key_1817fb,"Northwind, Oslo",Free,1265,0,115,2026-12-27
+key_1836ea,Quill Press,Team,15919,367,70,2026-12-27
+key_1855d9,Granite Gym,Business,60126,2303,64,2026-12-24
+key_1874c8,Atlas Freight,Team,29101,681,97,2026-12-22
+key_1893b7,Kestrel Air,Free,2691,0,64,2026-12-26
+key_18b2a6,Lumen Labs,Business,100825,532,58,2026-12-26
+key_18d195,Teal Dental,Free,696,8,85,2026-12-24
+key_18f084,Harbor Books,Business,111037,906,94,2026-12-24
+key_190f73,Mirador,Team,7096,200,78,2026-12-18
+key_192e62,Bluebird Tours,Team,37269,599,61,2026-12-18
+key_194d51,Pine & Co,Team,27534,662,84,2026-12-24
+key_196c40,Orchard Market,Team,38403,0,85,2026-12-23
+key_198b2f,"Northwind, Oslo",Team,12204,51,93,2026-12-26
+key_19aa1e,Quill Press,Team,11607,0,92,2026-12-24
+key_19c90d,Granite Gym,Business,144126,0,65,2026-12-21
+key_19e7fc,Atlas Freight,Free,3402,65,86,2026-12-22
+key_1a06eb,Kestrel Air,Business,134306,0,104,2026-12-23
+key_1a25da,Lumen Labs,Team,41680,0,95,2026-12-19
+key_1a44c9,Teal Dental,Team,31651,0,87,2026-12-23
+key_1a63b8,Harbor Books,Team,17005,608,45,2026-12-24
+key_1a82a7,Mirador,Team,15764,0,104,2026-12-30
+key_1aa196,Bluebird Tours,Team,13356,0,92,2026-12-22
+key_1ac085,Pine & Co,Business,94988,0,38,2026-12-18
+key_1adf74,Orchard Market,Team,26675,0,57,2026-12-26
+key_1afe63,"Northwind, Oslo",Free,2167,0,40,2026-12-19
+key_1b1d52,Quill Press,Team,18739,0,40,2026-12-18
+key_1b3c41,Granite Gym,Free,2547,6,91,2026-12-22
+key_1b5b30,Atlas Freight,Free,3073,87,72,2026-12-21
+key_1b7a1f,Kestrel Air,Team,10541,0,114,2026-12-28
+key_1b990e,Lumen Labs,Free,2916,33,46,2026-12-19
+key_1bb7fd,Teal Dental,Team,16964,0,61,2026-12-22
+key_1bd6ec,Harbor Books,Team,8303,302,107,2026-12-25
+key_1bf5db,Mirador,Business,149598,185,75,2026-12-23
+key_1c14ca,Bluebird Tours,Free,1538,33,57,2026-12-29
+key_1c33b9,Pine & Co,Free,2194,0,77,2026-12-24
+key_1c52a8,Orchard Market,Team,33428,5,82,2026-12-24
+key_1c7197,"Northwind, Oslo",Team,40643,1556,84,2026-12-25
+key_1c9086,Quill Press,Team,16587,0,100,2026-12-24
+key_1caf75,Granite Gym,Free,3243,63,127,2026-12-25
+key_1cce64,Atlas Freight,Free,2348,0,74,2026-12-23
+key_1ced53,Kestrel Air,Free,1755,26,65,2026-12-23

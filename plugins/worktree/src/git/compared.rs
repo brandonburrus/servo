@@ -15,7 +15,7 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_plugin_sdk::changes::git::{self as compare, Problem};
-use servo_agent_plugin_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
+use servo_agent_plugin_sdk::{AgentWorktree, ChangeSide, ChangedFile, FileDiff, read_unlinked};
 
 use super::agent::{Repo, STARTS, Tree};
 use super::named::is_hash;
@@ -297,6 +297,14 @@ impl Compared {
         let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let private = self.private(&own, &self.checkout)?;
         compare::hunks(|args, stdin| private.run(args, stdin), file, around).map_err(refused)
+    }
+
+    /// What one of the files that a comparison found held on `side`.
+    pub(crate) fn content(&self, file: &ChangedFile, side: ChangeSide) -> Result<Vec<u8>, Refusal> {
+        let own = Repo::at(&self.checkout.root)?;
+        let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let private = self.private(&own, &self.checkout)?;
+        compare::content(|args, stdin| private.run(args, stdin), file, side).map_err(refused)
     }
 
     /// The files of `copy` that are not as the commit `from` has them, or every file when

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp, look, wait } from "./app";
 
@@ -5,6 +6,8 @@ import { type App, FIELD, inApp, look, wait } from "./app";
 const SLOW = 400;
 /** What a person takes for at once, in milliseconds. */
 const GOAL = 40;
+
+const sample = (name: string) => readFileSync(new URL(`../src/host/samples/${name}`, import.meta.url));
 
 type Answer = { at: number; frames: number; what: string };
 
@@ -96,7 +99,7 @@ class Times {
 }
 
 test("a click or a key shows something at once, however slow Servo is", { timeout: 120_000 }, () =>
-  inApp({ replies: [{ text: "First answer." }, { text: "Second answer." }, { text: "Third answer." }], files: { "a.md": "# A\n", "src/b.ts": "const b = 1;\n" } }, async (app) => {
+  inApp({ replies: [{ text: "First answer." }, { text: "Second answer." }, { text: "Third answer." }], files: { "a.md": "# A\n", "src/b.ts": "const b = 1;\n", "c.pdf": sample("limits.pdf"), "d.csv": "key,plan\na,Free\n", "e.png": sample("dashboard.png") } }, async (app) => {
     const row = 'nav[aria-label="Sessions"] [data-id]';
     await app.send("One");
     await app.says("First answer.");
@@ -140,6 +143,7 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await settles();
     await times.click(".panel", ".nd", "src");
     await times.click(".panel", ".nd", "b.ts");
+    for (const name of ["c.pdf", "d.csv", "e.png"]) await times.click(".panel", ".nd", name);
     for (const command of ["mcp", "goal"]) {
       await app.click(FIELD);
       await app.page.type(`/${command} `);

@@ -2877,6 +2877,14 @@
       ],
       "type": "object"
     },
+    "ChangeSide": {
+      "description": "One of the two states of a file that changed.",
+      "enum": [
+        "before",
+        "after"
+      ],
+      "type": "string"
+    },
     "ChangeStatus": {
       "description": "How a file differs.",
       "oneOf": [
@@ -9703,6 +9711,31 @@
       },
       "required": [
         "entries"
+      ],
+      "type": "object"
+    },
+    "FilePart": {
+      "description": "A stretch of a file of a project.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole file has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Base64 of this part alone. It is empty from the end of the file on.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Another one once the file changes. It says nothing else.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "data_b64",
+        "bytes",
+        "version"
       ],
       "type": "object"
     },
@@ -18839,6 +18872,47 @@
       ],
       "type": "object"
     },
+    "ReadFilePart": {
+      "description": "Read a stretch of a file of a project, whatever is in it and however large it is, so that\nan app can show a part of it or put it together.",
+      "properties": {
+        "limit": {
+          "description": "How many bytes to read, at most 2 MiB, which it also is when absent.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "As [`ListFiles::path`].",
+          "type": "string"
+        },
+        "root": {
+          "description": "As [`ListFiles::root`].",
+          "type": "string"
+        },
+        "version": {
+          "description": "The [`FilePart::version`] of the parts before this one. A file that is another one by\nnow is refused as `changed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "type": "object"
+    },
     "ReadForkChanges": {
       "description": "Ask what is new in a fork that has a worktree of its own.",
       "properties": {
@@ -19105,6 +19179,34 @@
       },
       "required": [
         "folder"
+      ],
+      "type": "object"
+    },
+    "ReadUncommittedContent": {
+      "description": "Read a stretch of one of these files as it was before or after the change, at most 2 MiB\nat a time. One of more than 32 MiB is refused.",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/ChangedFile",
+          "description": "One of the files that [`ReadUncommitted`] answered with."
+        },
+        "folder": {
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "side": {
+          "$ref": "#/$defs/ChangeSide"
+        }
+      },
+      "required": [
+        "folder",
+        "file",
+        "side"
       ],
       "type": "object"
     },
@@ -25192,6 +25294,15 @@
         "$ref": "#/$defs/FileList"
       }
     },
+    "files.part": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadFilePart"
+      },
+      "reply": {
+        "$ref": "#/$defs/FilePart"
+      }
+    },
     "files.read": {
       "from": "app",
       "params": {
@@ -26249,6 +26360,15 @@
       },
       "reply": {
         "$ref": "#/$defs/FileDiff"
+      }
+    },
+    "workspaces.file_content": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadUncommittedContent"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
       }
     },
     "workspaces.list": {

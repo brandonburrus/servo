@@ -110,6 +110,16 @@ fn what_is_not_committed_can_be_read_without_a_session() {
             let lines = lines.unwrap_or_else(|| panic!("{diff}"));
             let new = json!({"side": "after", "text": "changed"});
             assert!(lines.contains(&new), "{diff}");
+            for (side, text, offset) in [
+                ("before", "", 99),
+                ("after", "Y2hhbmdlZAo=", 0),
+                ("after", "ZWQK", 5),
+            ] {
+                let ask =
+                    json!({"folder": project, "file": files[0], "side": side, "offset": offset});
+                let part = other.call("workspaces.file_content", ask).await;
+                assert_eq!(part["result"]["data_b64"], text, "{part}");
+            }
             assert_eq!(git_in(&project, &["status", "--porcelain"]), before);
 
             let plain = root.canonicalize().expect("a folder").join("plain");
