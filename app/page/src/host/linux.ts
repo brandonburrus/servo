@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { type OwnWindow, type Press, closes } from "../model/host";
+import { type Notice, type OwnWindow, type Press, type Standing, closes } from "../model/host";
 import { isOfApp } from "../model/terminals";
 import { APP_KEYS, pickOf } from "./browser";
 import { TauriHost } from "./tauri";
@@ -20,6 +20,24 @@ export class LinuxHost extends TauriHost {
     press: (press) => this.press(press),
     grows: (heard) => void getCurrentWebviewWindow().listen<boolean>("maximized", (it) => heard(it.payload)),
   };
+
+  // A desktop may show it on a locked screen, and none promises that all of it can be read.
+  readonly tellsLittle = true;
+  override notifying() {
+    return invoke<Standing | null>("notifying");
+  }
+  override allowNotices() {
+    return this.notifying();
+  }
+  override notify(notice: Notice) {
+    void invoke("notify", { notice }).catch(() => {});
+  }
+  override withdraw(id: string) {
+    void invoke("withdraw", { id });
+  }
+  override acted(heard: (id: string, act: string | null) => void) {
+    void getCurrentWebviewWindow().listen<{ id: string; act: string | null }>("acted", ({ payload: it }) => heard(it.id, it.act));
+  }
 
   private press(press: Press | "fill" | "quit" | "heard") {
     void invoke("window_press", { press });

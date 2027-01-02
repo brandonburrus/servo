@@ -1,6 +1,7 @@
 //! All of the shell that Linux alone has or wants in its own way, with the same functions as `mac`.
 
 pub mod files;
+pub mod notices;
 mod sandbox;
 pub mod window;
 
@@ -87,6 +88,7 @@ pub fn after_window(app: &AppHandle, _: &Look) -> tauri::Result<()> {
             sandbox::replace();
         }
     });
+    notices::hear(app);
     if let Some(window) = app.get_webview_window(look::MAIN) {
         window::comes_back(&window)?;
     }
@@ -116,7 +118,9 @@ pub fn leaves() {
     window::keep_size();
 }
 
-pub fn end() {}
+pub fn end() {
+    notices::clear();
+}
 
 #[cfg(test)]
 mod tests {

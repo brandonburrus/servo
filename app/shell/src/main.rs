@@ -102,6 +102,12 @@ fn main() {
             mac::browser::browser_take,
             #[cfg(target_os = "linux")]
             linux::window::window_press,
+            #[cfg(target_os = "linux")]
+            linux::notices::notifying,
+            #[cfg(target_os = "linux")]
+            linux::notices::notify,
+            #[cfg(target_os = "linux")]
+            linux::notices::withdraw,
             terminals::terminal_shell,
             terminals::terminal_open,
             terminals::terminal_write,

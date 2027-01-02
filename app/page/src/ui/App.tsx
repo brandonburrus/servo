@@ -188,6 +188,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       // The sessions go on without the app, and only a terminal ends with it.
       close: () => {
         const running = desk.running.map((it) => it.name);
+        desk.notices.goesOn(looks);
         if (running.length) setQuits({ working: [], running });
         else leave();
       },

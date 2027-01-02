@@ -3,6 +3,8 @@ import { describe, expect, test } from "vitest";
 import type { Ask } from "../src/model/ask";
 import type { Conversation } from "../src/model/conversation";
 import type { Desk } from "../src/model/desk";
+import type { Host, Notice } from "../src/model/host";
+import type { Look, LookChange } from "../src/model/look";
 import { Notices, saidOf } from "../src/model/notices";
 import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
@@ -234,4 +236,22 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
       await desk.notices.allow();
       expect([desk.notices.isOffered, desk.notices.standing]).toEqual([false, "on"]);
     }));
+});
+
+test("closing the window says once that the sessions go on, and only when some work", () => {
+  const told: string[] = [];
+  const looks = { now: {} as Look, set(it: LookChange) { Object.assign(this.now, it); } };
+  const desk = { working: [] as object[] };
+  const notices = new Notices(desk as unknown as Desk, { notify: (it: Notice) => told.push(it.id) } as unknown as Host);
+  const closes = () => notices.goesOn(looks);
+  notices.standing = "on";
+  closes();
+  desk.working.push({});
+  notices.standing = null;
+  closes();
+  expect([told, looks.now]).toEqual([[], {}]);
+  notices.standing = "on";
+  closes();
+  closes();
+  expect(told).toEqual(["goes-on"]);
 });

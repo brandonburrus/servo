@@ -216,7 +216,7 @@ jobs:
       - name: Install WebKit and a screen without a monitor
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev dbus-daemon xdg-dbus-proxy xvfb xauth openbox xdotool python3-gi
       - name: Allow bubblewrap
         run: scripts/allow-bubblewrap.sh
       - name: Install Rust and its cache

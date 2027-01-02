@@ -2,11 +2,12 @@
 
     python3 test/linux.py <servo-agent-app> <servo>
 
-It needs `xvfb`, `dbus`, `openbox`, `xdotool`, and `bubblewrap`, and does not run as root, as the app
+It needs `xvfb`, `dbus`, `openbox`, `xdotool`, `bubblewrap`, and `python3-gi`, and does not run as root, as the app
 doesn't either. The app gets a home folder and an environment of its own.
 """
 
 import fcntl
+import json
 import os
 import pty
 import shutil
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 from pathlib import Path
 
@@ -163,6 +165,78 @@ def on_screen(app, home):
                 it.kill()
 
 
+def with_a_session(app, home):
+    """Have a scripted model ask for a command while the owner looks elsewhere."""
+    here = Path(__file__).parent
+    script = Path(home, "script.json")
+    script.write_text(json.dumps([{"text": "One moment please.", "pause": 1, "run": ["touch secret-file"]}, {"text": "Then another way.", "pause": 1, "run": ["touch secret-file"]}]))
+    settings = Path(home, ".servo")
+    settings.mkdir(exist_ok=True)
+    (settings / "config.json").write_text(json.dumps({"permissions": {"mode": "manual"}, "sandbox": {"mode": "none"}}))
+    project = Path(home, "shop")
+    project.mkdir()
+    # A project that the app has already, so it asks nothing first.
+    kept = Path(home, ".local/share/dev.getservo.app/workspaces.json")
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({"roots": [str(project)], "sessions": [], "closed": []}))
+    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+    model = subprocess.Popen([sys.executable, here.parent.parent / "page/test/model.py", script], **pipes)
+    desktop = subprocess.Popen([sys.executable, here / "notifications.py"], **pipes)
+    said = []
+    threading.Thread(target=lambda: said.extend(map(json.loads, desktop.stdout)), daemon=True).start()
+    env = {
+        "SERVO_MODEL": "mock/scenario", "SERVO_BASE_URL": f"http://127.0.0.1:{model.stdout.readline().strip()}/v1",
+        "SERVO_API_KEY_ENV": "MOCK_API_KEY", "MOCK_API_KEY": "scenario-key", "SERVO_MODELS_DEV_URL": "",
+    }
+    until("the service is there", lambda: said)
+    it = subprocess.Popen([app, str(project)], env={**os.environ, **env})
+    asked = Path(home, "asked.jsonl")
+
+    def given():
+        return [one for one in said if "title" in one]
+
+    def sends(text, requests):
+        """Type a message until the model has it, since the page may have to be read first."""
+        def goes():
+            if in_front() == "Servo":
+                xdotool("type", text)
+                xdotool("key", "Return")
+            time.sleep(1)
+            return asked.exists() and len(asked.read_text().splitlines()) >= requests
+        until("the model is asked", goes)
+
+    try:
+        until("the window is in front", lambda: in_front() == "Servo")
+        until("it has its `servo rpc`", lambda: named(it.pid, "rpc"))
+        time.sleep(1)
+        sends("<b>touch</b> it", 1)
+        press("ctrl+comma", "Servo", "Settings")
+        one = until("it says that a session waits", given)[0]
+        assert one["acts"] == ["default", "Open", "no", "No", "open", "Open"], one
+        assert one["body"] == "Needs you: permission" and "secret" not in json.dumps(one) and one["urgency"] == 1, one
+        time.sleep(1.2)
+        desktop.stdin.write(f"{one['number']} no\n")
+        desktop.stdin.flush()
+        two = until("the session goes on, and waits again", lambda: given()[1:])[0]
+        assert not (project / "secret-file").exists()
+        print("a notification says what a session wants, and refuses it")
+
+        desktop.stdin.write(f"{two['number']} default\n")
+        desktop.stdin.flush()
+        until("a click brings the window", lambda: in_front() == "Servo")
+        print("a click on one opens the session")
+    finally:
+        for one in (it, model, desktop):
+            one.kill()
+
+
+def ends(servo, env):
+    """End the sessions that the app left at work, which go on without it."""
+    listed = subprocess.run([servo, "session", "ls", "--json"], env=env, capture_output=True, text=True).stdout
+    for line in listed.splitlines():
+        subprocess.run([servo, "session", "stop", json.loads(line)["id"]], env=env, capture_output=True)
+
+
 def main():
     app, servo = (Path(it).resolve() for it in sys.argv[1:3])
     if sys.argv[3:] == ["--inside"]:
@@ -170,10 +244,11 @@ def main():
         try:
             until("there is a window manager", lambda: xdotool("get_desktop"))
             on_screen(app, os.environ["HOME"])
+            with_a_session(app, os.environ["HOME"])
         finally:
             wm.kill()
         return
-    with tempfile.TemporaryDirectory() as home:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         # The app uses the `servo` beside it, as in the package.
         beside = Path(home, "bin")
         beside.mkdir()
@@ -184,7 +259,10 @@ def main():
         inside = [sys.executable, __file__, beside / "servo-app", beside / "servo", "--inside"]
         screen = ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24", "dbus-run-session", "--", *inside]
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "SHELL": "/bin/bash", "LANG": "C.UTF-8", "NO_AT_BRIDGE": "1"}
-        sys.exit(subprocess.run(screen, env=env).returncode)
+        try:
+            sys.exit(subprocess.run(screen, env=env).returncode)
+        finally:
+            ends(beside / "servo", env)
 
 
 if __name__ == "__main__":

@@ -392,12 +392,15 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         act: it.notices === "off" ? { name: "Open System Settings", run: () => it.host.noticeSettings() } : { name: "Turn on", run: () => void it.allowNotices() },
       }],
     }] : []),
+    ...(it.notices === null && it.host.tellsLittle ? [{
+      name: "", rows: [{ id: "notices", label: "Nothing shows notifications on this computer", help: "The desktop has no service for them" }],
+    }] : []),
     {
       name: "Tell me when", rows: [
         event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
       ],
     },
-    ...(it.notices ? [{
+    ...(it.notices && !it.host.tellsLittle ? [{
       name: "In the notification", rows: [{
         id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",
         control: { is: "switch", on: look.previews !== false, set: (on) => prefer({ previews: on ? null : false }) },
