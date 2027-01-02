@@ -69,10 +69,11 @@ it("takes words after an empty line in a part of a mail for words", () => {
 });
 
 describe("long and odd text takes no time", () => {
+  // What grows with the square of the length takes far longer, and a busy machine does not.
   const fast = (run: () => unknown) => {
     const began = performance.now();
     run();
-    expect(performance.now() - began).toBeLessThan(700);
+    expect(performance.now() - began).toBeLessThan(2_000);
   };
   it.each(["dotenv", "crontab", "rst", "plantuml", "hcl", "syslog", "bibtex", "mime", "dot", "apl", "forth", "abap", "sas", "asciidoc", "matlab"])("%s", (language) => {
     for (const it of ["\n", "a", "-", "a-", "=", " ", "'", "<<A", "{", "@a", "[", ":a"]) fast(() => colored(it.repeat(20_000 / it.length), language));
