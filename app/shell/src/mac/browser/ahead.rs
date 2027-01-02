@@ -5,25 +5,31 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
-static IS_READING: AtomicBool = AtomicBool::new(false);
+/// For so long nothing else is likely to have taken their memory.
+const STAYS: Duration = Duration::from_secs(60);
+static READ_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Read them in the background, unless that is being done already.
+/// Read them in the background, unless that was done just now.
 pub fn read() {
     let Ok(frameworks) = super::chromium::frameworks() else {
         return;
     };
-    if IS_READING.swap(true, Relaxed) {
+    let Ok(mut at) = READ_AT.lock() else {
+        return;
+    };
+    if at.is_some_and(|it| it.elapsed() < STAYS) {
         return;
     }
+    *at = Some(Instant::now());
     std::thread::spawn(move || {
         for file in files(&frameworks) {
             // What can't be read is for the start to tell.
             let _ = fs::File::open(file).and_then(|mut it| io::copy(&mut it, &mut io::sink()));
         }
-        IS_READING.store(false, Relaxed);
     });
 }
 
