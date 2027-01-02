@@ -122,6 +122,7 @@ fn parts(
         program,
         args: Vec::new(),
         servo_home,
+        holder: None,
     });
     (Arc::new(Setup::new(settings, kit, dir)), launch)
 }

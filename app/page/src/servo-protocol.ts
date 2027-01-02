@@ -13408,6 +13408,8 @@ export interface VoiceFiles {
 export interface VoiceLevel {
   /** From 0, silence, to 100, in even steps for the ear. */
   level: number;
+  /** Whether the model still loads. What is said is kept, and its words come after that. */
+  loading?: boolean;
 }
 
 /** How far a download is. */
@@ -13415,6 +13417,12 @@ export interface VoiceProgress {
   /** How many bytes are here. */
   bytes: number;
   total: number;
+}
+
+/** How a recording is made. */
+export interface VoiceReady {
+  /** Whether one lasts for as long as its key or button is held, as `voice.record` says. */
+  holds?: boolean;
 }
 
 /** The owner turned the `voice` plugin off. */
@@ -13438,11 +13446,11 @@ export interface VoiceStateInstalling extends VoiceProgress {
 }
 
 /** Another Servo on this machine listens, or did a moment ago. */
-export interface VoiceStateInUse {
+export interface VoiceStateInUse extends VoiceReady {
   state: "in_use";
 }
 
-export interface VoiceStateReady {
+export interface VoiceStateReady extends VoiceReady {
   state: "ready";
 }
 

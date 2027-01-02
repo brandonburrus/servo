@@ -441,6 +441,7 @@ fn falling_behind_is_told_once_and_not_while_the_loading_is_caught_up_with() {
 fn the_terminal_app_is_called_what_the_settings_call_it() {
     assert_eq!(terminal(Some("iTerm.app")), "iTerm");
     assert_eq!(terminal(Some("Apple_Terminal")), "Terminal");
+    assert_eq!(terminal(Some(APP)), "Servo");
     assert_eq!(terminal(Some("tmux")), "your terminal app");
     assert_eq!(terminal(None), "your terminal app");
 }

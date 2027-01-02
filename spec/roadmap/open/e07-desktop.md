@@ -27,7 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change. Switch and make branches, and work in a new worktree ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S872** — Find sessions, what was said in them, files, commands, and settings from one field with a shortcut ([what comes first](../../tech/mac-app.md#what-comes-first)).
-  - [ ] **S873** — Dictate into the message field with the voice plugin.
+  - [x] **S873** — Dictate into the message field with the voice plugin.
   - [ ] **S874** — Change every setting of Servo and of the app in a settings window, with one page for each workspace that holds all about it: its look, what its `.servo.json` sets, and the project's own agents, skills, and MCP servers.
   - [ ] **S883** — Offer signing in to GitHub as a step of the first start that can be left out, show the pull requests of each branch with it, and hide them without it.
   - [x] **S976** — Open several terminals for each session in the panel, which go on while others are in view, and attach their output, with nothing of them seen by Servo otherwise ([ADR-0136](../../adr/0136-terminals-in-the-mac-app-are-the-owners.md)).
