@@ -2,13 +2,13 @@ import { Bar, Coming } from "./Coming";
 import { McpDock, McpLink, SitesCard } from "./McpView";
 import { isInList, isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type CardKey, type Conversation, otherWay } from "../model/conversation";
 import { withHint } from "../model/keys";
 import type { Desk } from "../model/desk";
-import { type Said, saidIn } from "../model/mention";
+import { type Mention, type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Notices } from "../model/notices";
@@ -33,7 +33,9 @@ import { HandoffCard } from "./Began";
 import { PlanButton } from "./PlanCard";
 import { PlanOver } from "./PlanReview";
 import { LinkCard } from "./LinkCard";
-import { PullsNear } from "./PullLinks";
+import { PullsNear, showsCard } from "./PullLinks";
+import { Refs } from "../model/refs";
+import { OpenLink } from "./Rich";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -588,6 +590,17 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
     }),
   ], (text, caret) => field.current?.write(text, caret)));
   useStore(finder);
+  const refs = useMemo(() => new Refs(at), [at]);
+  useStore(refs);
+  useStore(at.repository);
+  useEffect(() => refs.reads(draft), [refs, draft]);
+  const openLink = useContext(OpenLink);
+  const opens = (it: Mention) => {
+    const link = it.ref?.link;
+    if (!it.ref) at.opens(it);
+    else if (link && at.pullsIn(link.repository) === at.repository) at.showsPull(link.number);
+    else if (link) openLink(link.url);
+  };
   // It was typed already when `change` ran, so this is for what came from elsewhere.
   useLayoutEffect(() => finder.got(draft), [draft]);
 
@@ -703,7 +716,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
           from={box} field={field} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />}
           attach={() => void at.chooseFiles()} send={() => { send(); closes(); }} isEmpty={isEmpty} way={way ?? ""}
           mic={<Microphone dictation={dictation} press={dictate} isEmpty={!draft} />}
-          text={draft} named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
+          text={draft} named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
           list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)} pressed={(event) => finder.press(event)}
           change={(text, caret, how) => { if (how === "pasted") finder.got(text); else finder.look(text, caret); at.write(text, how); }}
         />}
@@ -712,7 +725,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered, isAway, to
           <Field
             handle={both} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
-            named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
+            named={refs.named} shows={(it, one) => !!one.ref?.link && showsCard(it, one.ref.link, at)} open={opens} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {
               if (!isSaying.current) dictation.stop();
               typedAt.current = performance.now();

@@ -168,6 +168,7 @@ main.gone{visibility:hidden;opacity:0;transition:opacity calc(var(--t)*90ms) lin
 .att{padding:5px 5px 5px 5px;gap:9px}
 .fm{cursor:pointer;border-radius:5px;white-space:nowrap}.fm:before{content:"";display:inline-block;width:16px;height:16px;margin:0 4px 0 1px;vertical-align:-3px;background:var(--fi) center/contain no-repeat}.light .fm:before{background-image:var(--fl)}
 .fm.fd:before{content:none}.fm svg{width:16px;height:16px;margin:0 4px 0 1px;vertical-align:-3px}
+.fref svg{margin:0 4px 0 1px;vertical-align:-2px}.fref:hover{background:none}
 .fm:hover{background:color-mix(in srgb,var(--blue) 16%,transparent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}.fm .hid{font-size:0;line-height:0;font-style:normal}
 .ftip{position:absolute;z-index:12;transform:translateY(-100%);box-sizing:border-box;padding:0 9px;border-radius:8px;background:var(--ink);color:var(--paper-tip);font-size:12px;line-height:24px;white-space:nowrap;pointer-events:none;max-width:560px;overflow:hidden;text-overflow:ellipsis;animation:in calc(var(--t)*90ms) linear}
 /* It begins where the text does, past the + button, and ends before the button at the top right. */

@@ -50,21 +50,21 @@ const hide = () => tips.hide();
 
 /** What is no file has an icon of its own. */
 const drawnOf = (it: Mention) => (it.isFolder ? "folder" : it.isTerminal ? "terminal" : null);
-const classOf = (it: Mention) => `at fm${drawnOf(it) ? " fd" : ""}`;
+const classOf = (it: Mention) => `at fm${drawnOf(it) || it.ref ? " fd" : ""}`;
 export function iconsOf(it: Mention): [name: string, value: string][] {
-  if (drawnOf(it)) return [];
+  if (drawnOf(it) || it.ref) return [];
   const { dark, light } = iconUrlsOf(it.path ?? it.name);
   return [["--fi", dark], ["--fl", light]].map(([name, url]) => [name!, `url(${JSON.stringify(new URL(url!, document.baseURI).href)})`]);
 }
 
-function drawing(name: keyof typeof ui): Element {
+function drawing(path: string): Element {
   const make = (name: string, all: Record<string, string>) => {
     const it = document.createElementNS("http://www.w3.org/2000/svg", name);
     for (const [key, value] of Object.entries(all)) it.setAttribute(key, value);
     return it;
   };
   const it = make("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round", "aria-hidden": "true" });
-  it.append(make("path", { d: ui[name] }));
+  it.append(make("path", { d: path }));
   return it;
 }
 
@@ -74,9 +74,17 @@ export function mentionNode(text: string, name: Said, mention: Mention): HTMLEle
   it.className = classOf(mention);
   it.contentEditable = "false";
   for (const [key, value] of iconsOf(mention)) it.style.setProperty(key, value);
-  if (text.length > LONG) it.style.whiteSpace = "normal";
+  if (text.length > LONG && !mention.ref) it.style.whiteSpace = "normal";
+  if (mention.ref) {
+    const { path, color, label } = mention.ref;
+    const icon = drawing(path) as SVGElement;
+    icon.style.color = color;
+    it.classList.add("fref");
+    it.append(icon, Object.assign(document.createElement("i"), { className: "hid", textContent: text }), label);
+    return it;
+  }
   const icon = drawnOf(mention);
-  if (icon) it.append(drawing(icon));
+  if (icon) it.append(drawing(ui[icon]));
   for (const piece of piecesOf(text, name)) {
     if (!piece.isHidden) it.append(piece.text);
     else it.append(Object.assign(document.createElement("i"), { className: "hid", textContent: piece.text }));

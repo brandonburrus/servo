@@ -45,7 +45,7 @@ const NARROW = "M14.500 1.500 9.500 6.500M9.500 2.500v4h4M1.500 14.500l5-5M2.500
 interface PageProps {
   from: RefObject<HTMLElement | null>; field: RefObject<FieldHandle | null>; close: () => void; send: () => void; attach: () => void;
   offered: ReactNode; attached: ReactNode; mic: ReactNode; isEmpty: boolean; way: string;
-  text: string; named: (text: string) => Said[]; open: (it: Mention) => void; pasted: (data: DataTransfer) => boolean;
+  text: string; named: (text: string) => Said[]; shows: (it: Element, mention: Mention) => boolean; open: (it: Mention) => void; pasted: (data: DataTransfer) => boolean;
   list: string | undefined; moved: (caret: number) => void; pressed: (event: KeyboardEvent) => boolean;
   change: (text: string, caret: number, how: How | "undone") => void;
 }
@@ -144,7 +144,7 @@ export function PromptPage(props: PageProps) {
     <div className="ppbody" onMouseDown={(event) => { if ((event.target as Element).closest(".mdin,button")) return; event.preventDefault(); props.field.current?.focus(); }}>
       <div className="ppcol">
         <Field
-          handle={props.field} text={props.text} hint="Write your message" named={props.named} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
+          handle={props.field} text={props.text} hint="Write your message" named={props.named} shows={props.shows} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
           page={{ told: (it) => setOn((was) => (was.join() === it.on.join() ? was : it.on)), isPlain }}
           press={(event) => {
             if (props.pressed(event)) { event.stopPropagation(); return true; }

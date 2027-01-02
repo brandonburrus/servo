@@ -6,6 +6,7 @@ import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
 import { isCommand } from "../model/system";
 import { type Typed, apartFrom, nextLine } from "../model/typed";
+import { tips as cards } from "./LinkCard";
 import { tips } from "./Mention";
 import { markdown, mentions, renamed } from "./markdown";
 import * as Spoken from "./spoken";
@@ -46,6 +47,8 @@ interface FieldProps {
   text: string; hint: string; change: (text: string, caret: number, how: How | "undone") => void;
   /** What the text names, to draw it. */
   named: (text: string) => Said[];
+  /** Show more of `mention` than its tip, when there is more. */
+  shows?: (it: Element, mention: Mention) => boolean;
   open: (it: Mention) => void;
   /** Whether what is pasted was taken as something else than its words. */
   pasted: (data: DataTransfer) => boolean;
@@ -89,7 +92,7 @@ export function Field({ handle, ...props }: FieldProps) {
   };
   useLayoutEffect(() => takes(text), [text]);
   // A name gets its color once it is known to be one.
-  const names = named(text).map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}`).join();
+  const names = named(text).map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}${it.mention?.name ?? ""}`).join();
   useLayoutEffect(() => view.current!.dispatch({ effects: renamed.of(null) }), [names]);
   const isPlain = !!props.page?.isPlain;
   useLayoutEffect(() => {
@@ -290,6 +293,7 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
     return true;
   };
 
+  let over: Element | null = null;
   /** The mentions beside what an input method puts together. */
   let besides: { at: number; isBehind: boolean; isBefore: boolean } | null = null;
   let here: EditorView | null = null;
@@ -369,14 +373,22 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
       },
       mouseover(event) {
         const it = mentionAt(event.target);
-        if (it) tips.show(it.node!, it.mention.tip);
-        else tips.hide();
+        if (it?.node === over) return;
+        over = it?.node ?? null;
+        cards.leave();
+        if (!it) tips.hide();
+        else if (!now.current.shows?.(it.node, it.mention)) tips.show(it.node, it.mention.tip);
       },
-      mouseleave: () => tips.hide(),
+      mouseleave() {
+        over = null;
+        cards.leave();
+        tips.hide();
+      },
       click(event) {
         const it = mentionAt(event.target);
         if (!it) return false;
         tips.hide();
+        cards.hide();
         now.current.open(it.mention);
         return true;
       },

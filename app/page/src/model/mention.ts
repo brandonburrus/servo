@@ -3,6 +3,7 @@ import { type Attached, isTerminal } from "./attach";
 import type { Content } from "./files";
 import { type Name, namesOf } from "./names";
 import { type Pictures, urlOf } from "./pictures";
+import type { Ref } from "./refs";
 import { spelled } from "./seen";
 
 /** A file or a folder that a message names, which is shown by its icon and its name. */
@@ -17,11 +18,14 @@ export interface Mention {
   name: string;
   /** Where it is, which the text does not show. */
   tip: string;
+  /** The pull request or the issue that it is. */
+  ref?: Ref;
   /** What the message has of something without a path. */
   held?: { id: object | string; read: () => Promise<Content> };
 }
 
 export interface Said extends Pick<Name, "from" | "to" | "path" | "isMark"> {
+  sign?: Name["sign"];
   /** Up to the next space, where the text is still typed. */
   end?: number;
   mention?: Mention | undefined;

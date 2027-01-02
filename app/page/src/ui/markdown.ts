@@ -74,7 +74,7 @@ class Named extends WidgetType {
     super();
   }
   override eq(it: Named) {
-    return it.text === this.text && it.said.mention!.tip === this.said.mention!.tip && it.said.mention!.held?.id === this.said.mention!.held?.id;
+    return it.text === this.text && it.said.mention!.name === this.said.mention!.name && it.said.mention!.tip === this.said.mention!.tip && it.said.mention!.held?.id === this.said.mention!.held?.id;
   }
   override toDOM() {
     const it = mentionNode(this.text, this.said, this.said.mention!);
