@@ -325,6 +325,41 @@ async fn a_command_reaches_no_other_program() {
 }
 
 #[tokio::test]
+async fn a_command_reaches_the_agent_of_the_owner_while_it_has_the_network() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::with_sockets();
+    std::fs::create_dir_all(home.at("agents")).expect("a folder");
+    let bound = |name: &str| {
+        let socket = home.at("agents").join(name);
+        (UnixListener::bind(&socket).expect("socket"), socket)
+    };
+    let (_named, named) = bound("named.sock");
+    let (_of_config, of_config) = bound("config.sock");
+    let (_other, _) = bound("other.sock");
+    home.write(
+        ".ssh/config",
+        &format!("Host *\n  IdentityAgent \"{}\"\n", of_config.display()),
+    );
+    let to = |name: &str| {
+        format!("python3 -c 'import socket; socket.socket(1).connect(\"agents/{name}\")'")
+    };
+    let from_home = |line: &str| format!("cd ~ && {line}");
+    let [to_named, to_config, to_other] =
+        ["named.sock", "config.sock", "other.sock"].map(|name| from_home(&to(name)));
+    let context = home.context().with_ssh_agent(Some(named.clone()));
+    let open = created(&context);
+    let told = format!("test \"$SSH_AUTH_SOCK\" = {}", named.display());
+    assert_each(&home, &open, true, &[&to_named, &to_config, &told]).await;
+    assert_each(&home, &open, false, &[&to_other, "rm ~/agents/named.sock"]).await;
+    let (offline, _) = run(&open, home.spec(&to_named).with_offline(true)).await;
+    assert!(!offline);
+    let held = created(&context.with_read_only(true));
+    assert_each(&home, &held, false, &[&to_named, &to_config]).await;
+}
+
+#[tokio::test]
 async fn a_command_reaches_no_abstract_socket_where_the_kernel_can_refuse_it() {
     let status = std::fs::read_to_string("/proc/sys/kernel/osrelease").expect("release");
     let mut parts = status

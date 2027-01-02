@@ -50,6 +50,8 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            passages: crate::passages::Passages::default(),
+            here_documents: None,
             caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
@@ -147,6 +149,8 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            passages: crate::passages::Passages::default(),
+            here_documents: None,
             caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
@@ -208,6 +212,8 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            passages: crate::passages::Passages::default(),
+            here_documents: None,
             caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
@@ -537,6 +543,8 @@ fn executor_with_broker() -> MacosExecutor {
                 readable: Vec::new(),
                 readable_locks: Vec::new(),
                 ssh: None,
+                passages: crate::passages::Passages::default(),
+                here_documents: None,
                 caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
@@ -4078,6 +4086,8 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            passages: crate::passages::Passages::default(),
+            here_documents: None,
             caches: crate::caches::Caches::default(),
             own_session: Some(own_session.clone()),
             redirected: None,
@@ -4185,6 +4195,8 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 readable: Vec::new(),
                 readable_locks: Vec::new(),
                 ssh: None,
+                passages: crate::passages::Passages::default(),
+                here_documents: None,
                 caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
@@ -6269,6 +6281,75 @@ async fn a_held_project_leaves_only_the_folders_open_that_it_names() {
     assert!(!writable.contains(&main), "{writable:?}");
 }
 
+/// The bash that macOS comes with makes a file for each, where it runs when the folders of the
+/// system are closed.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_bash_of_macos_has_here_documents_in_a_project_that_is_only_read() {
+    let root = home_scratch("here-documents");
+    let main = repository(root.path(), &[]);
+    std::fs::create_dir(main.join("sub")).expect("a folder");
+    let (context, _) = session_context(root.path(), &main);
+    let read_only = context.with_read_only(true);
+    let held = read_only
+        .clone()
+        .with_read_only_except(Some(vec![main.join("target")]));
+    for context in [read_only, held] {
+        let executor = MacosExecutorFactory.create(&context).expect("executor");
+        let here = "/bin/bash -c $'cat <<E\\nhello\\nE'";
+        for line in [here.to_owned(), format!("cd sub && {here}")] {
+            let (ok, output) = shell(&executor, &main, &line).await;
+            assert!(ok && output == "hello\n", "{line}: {output}");
+        }
+        for line in [
+            "echo x > sh-thd-a",
+            "echo x > sh-thd-1.txt",
+            "echo x > my-sh-thd-1",
+            "echo x > .git/sh-thd-1",
+        ] {
+            let (ok, output) = shell(&executor, &main, line).await;
+            assert!(!ok, "{line}: {output}");
+        }
+    }
+    let left = std::fs::read_dir(main.join("sub")).expect("a folder");
+    assert_eq!(left.count(), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_reaches_the_agent_of_the_owner_while_it_has_the_network() {
+    let root = home_scratch("agent");
+    let main = repository(root.path(), &[]);
+    // The path of a socket has to be short.
+    let sockets = tempfile::tempdir_in("/private/tmp").expect("a folder");
+    let bound = |name: &str| {
+        let socket = sockets.path().join(name);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        (listener, socket)
+    };
+    let (_named, named) = bound("named");
+    let (_other, other) = bound("other");
+    let (context, _) = session_context(root.path(), &main);
+    let context = context
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Open))
+        .with_ssh_agent(Some(named.clone()));
+    let to = |socket: &Path| {
+        let connect = "use IO::Socket::UNIX; IO::Socket::UNIX->new(Peer => shift) or exit 1";
+        format!("/usr/bin/perl -e '{connect}' {}", shell_quote(socket))
+    };
+    let open = MacosExecutorFactory.create(&context).expect("executor");
+    let (ok, output) = shell(&open, &main, &to(&named)).await;
+    assert!(ok, "{output}");
+    let (ok, output) = shell(&open, &main, "test -n \"$SSH_AUTH_SOCK\"").await;
+    assert!(ok, "{output}");
+    let held = context.with_read_only(true);
+    let held = MacosExecutorFactory.create(&held).expect("executor");
+    for (executor, socket) in [(&open, &other), (&held, &named)] {
+        let (ok, output) = shell(executor, &main, &to(socket)).await;
+        assert!(!ok, "{output}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn no_grant_lets_a_read_only_session_write_its_project() {
@@ -6460,6 +6541,8 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         readable: Vec::new(),
         readable_locks: Vec::new(),
         ssh: None,
+        passages: crate::passages::Passages::default(),
+        here_documents: None,
         caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,
@@ -6507,6 +6590,8 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         readable: Vec::new(),
         readable_locks: Vec::new(),
         ssh: None,
+        passages: crate::passages::Passages::default(),
+        here_documents: None,
         caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,

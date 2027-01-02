@@ -289,6 +289,10 @@ pub struct ExecutorContext {
     /// What commands can read. Only an executor whose factory
     /// [`enforces_read_scope`](ExecutorFactory::enforces_read_scope) holds to it.
     pub reads: ReadScope,
+    /// The SSH agent that the environment names, for commands that fetch, push, or sign.
+    pub ssh_agent: Option<PathBuf>,
+    /// The other sockets outside that commands can connect to.
+    pub passages: Vec<crate::Passage>,
 }
 
 /// What an executor lets commands read.
@@ -330,6 +334,8 @@ impl fmt::Debug for ExecutorContext {
             .field("read_only_except", &self.read_only_except)
             .field("reads_denials", &self.reads_denials)
             .field("reads", &self.reads)
+            .field("ssh_agent", &self.ssh_agent)
+            .field("passages", &self.passages)
             .finish()
     }
 }
@@ -368,6 +374,8 @@ impl ExecutorContext {
             read_only_except: None,
             reads_denials: true,
             reads: ReadScope::Open,
+            ssh_agent: None,
+            passages: Vec::new(),
         }
     }
 
@@ -384,6 +392,8 @@ impl ExecutorContext {
         with_read_only_except => read_only_except: Option<Vec<PathBuf>>,
         with_reads_denials => reads_denials: bool,
         with_reads => reads: ReadScope,
+        with_ssh_agent => ssh_agent: Option<PathBuf>,
+        with_passages => passages: Vec<crate::Passage>,
     );
 }
 

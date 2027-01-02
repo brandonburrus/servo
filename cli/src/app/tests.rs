@@ -1428,6 +1428,16 @@ fn executor_context_uses_the_active_redaction_boundary() {
     }
 }
 
+#[test]
+fn the_executor_learns_of_the_owners_ssh_agent() {
+    let (dir, mut prepared, _, _) = prepared_with_homes(&[]);
+    let agent = |prepared: &Prepared| prepared.executor_context(dir.path(), None, None).ssh_agent;
+    assert_eq!(agent(&prepared), None);
+    let named = ("SSH_AUTH_SOCK".to_owned(), "/run/agent.sock".to_owned());
+    prepared.env.extend([named]);
+    assert_eq!(agent(&prepared), Some(PathBuf::from("/run/agent.sock")));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn the_macos_posture_protects_paths_under_the_user_home() {
