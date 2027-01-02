@@ -1,0 +1,476 @@
+---
+title: Reflection
+description: "The reflection built-in plugin: which finished sessions it reads, what becomes a memory or a suggestion, how it looks over instruction files, limits, and settings."
+order: 23
+---
+
+<Callout type="warning" label="Experimental">
+Reflection is off by default, and how it works can still change.
+</Callout>
+
+`reflection` reads your finished sessions again in the background and saves what a later one should know as a
+[memory](/reference/built-in-plugins/memory/). What everybody in the project needs, it suggests as a change to the
+project. It is off until you turn it on in
+[`/reflect setup`](/reference/slash-commands/reflect/#setup), or in your config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "reflection": { "auto": true }
+}
+```
+
+[`/reflect`](/reference/slash-commands/reflect/) shows what came of each session. The guide is
+[Reflection](/docs/use/reflection/).
+
+## Which sessions are read
+
+A session is read when all of these hold:
+
+- It belongs to the project you have open, and you did not decline to trust that project.
+- You typed something in it, or dictated it with [`/voice`](/docs/use/voice/).
+- Nothing has happened in it for three hours (`idle_hours`), and it was used in the last 14 days.
+- It is not the session of an agent or an automation, a [review](#the-reflect-command), or one that
+  [corrects a ticket](#something-that-an-mcp-server-gave), and it was saved.
+- It has something in it that was not read before.
+
+Servo looks for such sessions 60 seconds after the first message of a session, and then every 30 minutes
+(`every_minutes`) while Servo is open. Each look reads up to three, the newest first. Only one Servo on a computer
+does this at a time. Runs of an [automation](/docs/use/automations/) don't start it.
+
+A session that goes on after it was read is read again once it has rested. Only what is new in it can lead to
+a memory or a suggestion then.
+
+[`/reflect here`](/reference/slash-commands/reflect/#here) reads the session you are in at once. It needs no rest for
+that, and works with `auto` off too.
+
+## What is read
+
+| Part of the session | Read |
+|---|---|
+| Your messages | Yes. What you typed is told apart from what you pasted |
+| The model's replies | Yes |
+| Commands | The line, without comments and here-documents, and whether it passed |
+| Here-documents given to an `mcp-<server>` command | Yes, when `outside` is in `reflection.changes`, since they hold the arguments |
+| What commands, MCP servers, and pages returned | No |
+| Permission questions you said no to | The command, and the reason you typed |
+| `/undo` | The names of the files it put back |
+| What the model told the agents it started | Yes, when `workflows` or `agents` is in `reflection.changes` |
+| What the model thought, and answers of agents | No |
+
+When a lesson may belong in the project's instructions, the same model also gets the text of the files that hold them,
+up to 48 KiB. When it writes a workflow, it gets those that the project has, up to 32 KiB. Of workflows that are only
+yours, and of those with more files than one, it gets the name and the description. For an agent definition or a skill
+it gets those of the project in the same way.
+
+[Secrets that Servo knows](/docs/customize/secrets/) are taken out before anything is sent. A password that Servo
+doesn't know is sent as you typed it.
+
+## Who receives the text
+
+The text goes to one model, without tools or commands. Servo takes the first of these:
+
+1. `reflection.model`, when you set it
+2. `model.summarizer` of your own config
+3. A small model of the provider that the session ran on
+4. The model that the session ran on
+
+A project can't choose the model. When you set one, its provider receives every session that is read, whichever
+provider the session ran on.
+
+## What may become a memory
+
+One request points at the places where something can be learned. Servo looks each quote and command up in the session,
+and drops what isn't there. A second request words the lesson from that evidence alone. It also says whether you
+alone need it or everybody who works in the project, and in doubt it is you. A lesson for everybody becomes a
+[suggestion](#what-it-suggests), and any other a memory:
+
+| Evidence | Memory |
+|---|---|
+| Words you typed say all of it, as a rule or a fact | Saved |
+| A command failed, and another way to do the same passed | Saved, with the names of variables and not their values |
+| The same, but the way that passed may weaken security, or it isn't clear | Waits for you |
+| The model took something back in a reply | Waits for you |
+| Your words say only a part of it | Waits for you |
+
+What waits is in [`/memory`](/reference/slash-commands/memory/) under `To approve`.
+
+A command may weaken security when it turns off a check, has more rights, or takes software or data from another
+place, such as `--no-verify`, `sudo`, or another package registry. Servo looks for the usual forms, and the
+model is asked as well. Neither finds every case.
+
+Some changes are never made:
+
+- A memory you wrote or edited stays as it is. `/reflect` shows what speaks against it.
+- What you undid, declined, or removed isn't saved again.
+- Memories for every project are left alone.
+
+## What it suggests
+
+| Lesson | Suggestion |
+|---|---|
+| Everybody in the project needs to know it | A line in the project's [instructions](/docs/customize/instructions/) |
+| You typed that a command must never run | A `deny` rule for it in [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) of the project's `.servo.json` |
+| You typed that you want to be asked before a command runs | An `ask` rule there |
+| You had to say something again [that was written down already](#a-line-that-did-not-help), and a command went against it | An `ask` rule for that command |
+| You typed that [a command has to run every time](#a-command-that-becomes-a-hook), and it changes files by itself | A [hook](/reference/built-in-plugins/hooks/) in the project's `.servo.json` that runs it at the end of each turn |
+| You directed [work of several steps](#work-that-becomes-a-workflow) by hand | A [workflow](/reference/built-in-plugins/workflows/) in `.servo/workflows`, or a change to one that is there |
+| You asked for the [same helper](#a-helper-that-becomes-an-agent-definition) on two pieces of work | An [agent definition](/reference/built-in-plugins/agents/#definition-files), or a change to one that is there |
+| The model did the [same job of several steps](#a-job-that-becomes-a-skill) twice | A [skill](/reference/built-in-plugins/skills/), or a change to one that is there |
+| You corrected [something that an MCP server gave](#something-that-an-mcp-server-gave), such as a ticket | An update of it, through that server |
+
+A suggestion waits in [`/reflect`](/reference/slash-commands/reflect/) and changes nothing before you accept it. When you
+do, Servo writes exactly the text that the page showed. If a file changed in the meantime, it writes nothing and
+shows the new change. In a git repository it goes to a [new branch](/reference/slash-commands/reflect/#where-a-change-goes)
+unless you choose another place. When it goes to your open files, a project that you trust stays trusted.
+
+These are never suggested:
+
+- A rule that allows a command, or anything else that makes permissions looser.
+- A line from a command that may weaken security. That stays a memory that waits for you.
+- What you declined, in the same or in other words.
+- What a file of the project says already.
+
+At most five suggestions are shown at a time, those from your own words first.
+
+### Where a line goes
+
+Servo looks at the instruction files that it [loads](/reference/built-in-plugins/context-files/), when git tracks them and
+they aren't empty. Outside git, every such file counts. It groups them by kind: `AGENTS.md`, `CLAUDE.md`,
+`GEMINI.md`, `CONTEXT.md`, Copilot, and Cursor, each with its files in folders.
+
+A new line goes into every kind that has at least half as many lines as the largest one. With `AGENTS.md` at 150
+lines, Copilot at 80, and Cursor at 20, it goes into the first two.
+
+| The line is about | `AGENTS.md` and the like | Copilot | Cursor |
+|---|---|---|---|
+| The whole project | The file at the top | `.github/copilot-instructions.md` | The longest rule with `alwaysApply: true`, or a new one |
+| A folder with a file or rule of its own | That one | That one | That one |
+| Another folder | The file at the top, and the line names the folder | A new file with `applyTo` | A new rule with `globs` |
+
+- When a line in a file is wrong, the new one takes its place.
+- Links, and files that only import another with `@`, lead to the file that holds the text.
+- A file that says it is generated is left alone.
+- A file that is as long as Servo loads it gets no more lines. The lesson becomes a memory.
+- A project without instructions gets an `AGENTS.md`.
+
+With the `context_files` plugin off, no lines are suggested.
+
+### A command that becomes a hook
+
+The request that words what you typed also gets the commands that passed in the session, up to 4 KiB, the latest first. It
+picks one when you want it to run every time and it changes or makes files of the project, as a formatter does. A check
+such as a test isn't picked, because nobody reads what a hook at the end of a turn prints.
+
+Servo takes only a command from that list, and leaves out of it:
+
+- a command with quotes, variables, pipes, or a second command, since no shell reads the command of a hook
+- a program named by a path that starts in the project, such as `./fmt.sh`
+- `git`, `gh`, `rm`, `sudo`, `npx`, and others that reach past the files of the project
+- a command that may turn a check off, as `--no-verify` does
+
+When you accept the suggestion, Servo adds a `turn_end` handler to `hooks.handlers` in the `.servo.json` at the root of the
+project. It runs in the session's [sandbox](/docs/use/permissions/), for at most 30 seconds. A project that you trust stays
+trusted. What the command does is up to the project, so a later change there can change it without a new question.
+
+Without a command that fits, or with the `hooks` plugin off, the lesson becomes a line or a memory. A command that a hook
+runs already isn't suggested. When you had to repeat an [accepted line](#a-line-that-did-not-help), a hook can be suggested
+for it too.
+
+### A rule that becomes a hook
+
+When Servo [looks over the instruction files](#what-is-taken-out-of-the-instructions), it also looks for a rule that a hook
+could carry out, such as "make sure that the code is formatted". It needs no correction from you for that. The request gets
+a list of commands, up to 4 KiB, and the model can only pick from it:
+
+1. commands written as code in the instructions of the whole project, such as `` `make fmt` ``
+2. scripts of the `package.json` and tasks of the `Taskfile.yml` at the root of the project, with the first 200 characters
+   of what each one runs, without the values of variables
+3. the usual formatter, when the project has one of these files
+
+| File | Command |
+|---|---|
+| `Cargo.toml` | `cargo fmt` |
+| `go.mod` | `go fmt ./...` |
+| `deno.json` | `deno fmt` |
+| `ruff.toml`, or `pyproject.toml` with settings of Ruff | `ruff format` |
+| `pyproject.toml` with settings of Black | `black .` |
+
+Servo leaves out what it leaves out [above](#a-command-that-becomes-a-hook), programs that aren't installed on your
+computer, commands that name a missing file or script, and commands that a hook in your config runs already. A `Taskfile.yml` with `includes` or `aliases` isn't read.
+
+- The model picks a command that changes files by itself and is quick. A rule to run the tests, a step of a release, and a
+  rule that needs judgment stay rules.
+- A rule for a part of the project leads to no hook, such as one in `web/AGENTS.md` or in a Cursor rule with `globs`.
+- At most two hooks are suggested each time.
+- The rule stays in the instructions. When you remove it there, a suggestion that still waits isn't shown any more.
+
+Both `context_files` and `hooks` have to be in `reflection.changes`.
+
+### Work that becomes a workflow
+
+The request that looks for lessons also names the messages with which you directed work of several steps. Servo looks
+them up. Only messages that you typed count, and one time needs three of them, or one after which at least two agents
+were started.
+
+| You directed | Suggested |
+|---|---|
+| The same work judged and fixed again, for three rounds or more | At once |
+| Other steps, such as plan, write, and review, or the same task for several agents | The second time, in the same session or within 60 days |
+
+Another try at the same change is the same time. What came up once is noted without your words.
+
+A second request writes the `WORKFLOW.md`. It gets what you typed, what the agents were told, and the commands that
+passed. Servo checks the answer as `workflow check` does, and asks once more when something is wrong. A suggested
+workflow:
+
+- runs only commands that passed in those sessions
+- has no scripts and no `setup`, and uses no other files, skills, agent definitions, or workflows
+- has a limit of three times the requests that the work took by hand, at least 20 and at most 1,000
+- isn't larger than 16 KiB
+
+When a workflow covers the work already, the suggestion changes that one, or there is none. Only a workflow of the
+project whose whole text is in one file is changed, and it keeps its limits. At most one workflow comes from
+each session that is read.
+
+Accepting one writes the file. Starting it follows [its own rules](/docs/customize/workflows/). With the `workflows` plugin off, none are
+suggested.
+
+### A helper that becomes an agent definition
+
+The same request names the messages with which you asked for an agent and said how it should work. Servo checks that you
+typed them and that an agent was started after them without a definition. It counts from the second piece of work on, in
+the same session or within 60 days. Asking again about the same change is the same time.
+
+A second request words the definition from what you typed and what the agents were told. The definition:
+
+- has a name, a description, and instructions
+- has `read_only: true` when you said that the agent changes nothing, or when it was started that way each time
+- sets no `model`, `effort`, or `commands`, so the agent has what it has without a definition
+- isn't larger than 16 KiB
+
+It goes into the `agents` folder of the project that has the most definitions, and else into `.servo/agents`. When a
+definition does the job already, its description or its instructions are changed, and its other fields stay. A definition
+that isn't the project's is never changed. At most one comes from each session that is read.
+
+A project that you trust stays trusted when you accept one. With the `agents` plugin off, or in a project that isn't
+trusted, none are suggested.
+
+### A job that becomes a skill
+
+The same request names the commands with which the model did a job that has steps of its own in your project. Servo looks
+them up. A command counts when the model ran it, it passed, and it turns no check off, as `--no-verify` does. Commands that
+only look, such as `ls`, `rg`, and `git status`, are no steps.
+
+It counts from the second piece of work on, in the same session or within 60 days, when at least three of the same steps
+ran in the same order each time. `cargo test -p web` and `cargo test -p api` are the same step. What came up once is noted
+without the commands.
+
+A second request words the skill from those commands and from what you had typed before them. The skill:
+
+- has a name, a description, and instructions, all in one `SKILL.md`
+- has no scripts and no other files
+- has no option that may turn a check off
+- isn't larger than 16 KiB
+
+It goes into the first folder of [`skills.project_dirs`](/reference/built-in-plugins/skills/) that the project has, and
+else into `.servo/skills`. When a skill covers the job already, its description or its instructions are changed, and its other
+fields stay. A skill that isn't the project's is never changed. At most one comes from each session that is read.
+
+A project that you trust stays trusted when you accept one. With the `skills` plugin off, in a project that isn't
+trusted, or when `skills.project_dirs` has only folders that Servo doesn't look in by default, none are suggested.
+
+### Something that an MCP server gave
+
+The same request names an item that an `mcp-<server>` command read, such as a ticket, and the words with which you corrected
+it. Servo suggests to update the item when all of these hold:
+
+- The command passed, and its arguments name the item, such as `API-42`.
+- You typed the correction after it. A typed yes counts too, when the model asked right before whether the item is wrong.
+- No later command of that session changed the item.
+- The server is set up and approved, and has a tool that isn't tagged as read-only. Servo looks at the
+  [tools that it kept](/reference/built-in-plugins/mcp/#prompts-and-resources) and doesn't connect for this.
+
+A second request says in two lines what is wrong and what is right. It gets the name of the item, the command that read it,
+and what you typed, with the model's question if you said yes to one.
+
+When the server can't change anything, or isn't there any more, a correction that you typed out becomes a memory. It waits
+for you when your words don't name the item or don't say all of it. A yes alone becomes nothing.
+
+An item has one suggestion, and what you said last counts. At most three come from each session that is read. After 14 days
+a suggestion that you didn't decide on isn't shown any more.
+
+`Enter` starts a session in the background that makes the change:
+
+- It can run the command of this one server and nothing else, as one line with every word written out and at most one
+  here-document. It can't read or write your project.
+- It has no memories, instructions, or skills. Its task is the item, what is wrong, and what is right.
+- It reads the item first, and stops when that is right already.
+- Servo asks you before each call of a tool that isn't tagged as read-only, with `No` and `Once`. The question shows the
+  tool, every argument, and how they differ from the item as it was just read, or says that it can't tell. No
+  permission mode and no `allow` entry skips it.
+
+The session is in [`/sessions`](/reference/slash-commands/sessions/), where you answer. When nobody does, nothing is sent.
+A change that was sent can't be taken back in Servo. With the `mcp` plugin off, no updates are suggested.
+
+### A line that did not help
+
+An accepted line is kept in view for 30 days. The request that looks for lessons then also gets the accepted lines that the
+instructions still have, and names one that you had to say again. A [memory](/reference/built-in-plugins/memory/) of the
+project counts too when the session had it in its list. Servo looks up two things in the session:
+
+- the words with which you said it again, which you typed
+- a command that the model ran against the line before that
+
+With such a command, Servo suggests an `ask` rule for the words the command starts with, such as `npm install`. You are asked
+before each one from then on, and the line stays. Without one, a [hook](#a-command-that-becomes-a-hook) is suggested when the
+line is about a command that has to run every time, and else nothing. In all cases the accepted line moves to
+`Did not help` in `/reflect`, with what you typed.
+
+Only sessions that started after you accepted the line count, and only lines are watched. Servo doesn't say that a line
+helped, since a session without a correction doesn't prove it.
+
+### What is taken out of the instructions
+
+Reflection also looks over the instruction files themselves. It does so after the sessions of a look, when the files
+changed since the last time and that was at least a week ago. It reads the same files that a new line can go into, up to
+48 KiB, and splits them into entries: a list item, or a paragraph.
+
+| It suggests to remove an entry that | Found by |
+|---|---|
+| Names a file or folder, written as code, that a commit deleted | Servo, in the history of git |
+| Names a script that no `package.json` has, as in `npm run lint`, or a task that the `Taskfile.yml` doesn't have | Servo |
+| Says the same as another entry of the same kind of file | The model |
+| Says the opposite of another entry, in any file | The model |
+
+The model gets the entries with what Servo found missing, and answers only with their numbers. It writes no text. An
+entry that names something missing stays when the rest of it is still of use.
+
+- A path that git never had, such as an example or the output of a build, doesn't count as missing.
+- A `Taskfile.yml` with `includes` or `aliases` isn't checked.
+- At most five entries are suggested each time. They come after all other suggestions.
+- Accepting one removes exactly that entry. When its reason is gone, such as a file that is back, it isn't shown any more.
+- The same request looks for [rules that a hook could carry out](#a-rule-that-becomes-a-hook).
+- No session is read for this, and none is sent. `/reflect` also names the files that are longer than Servo loads.
+
+The model is the one you set, or else `model.summarizer`, or a small model of the provider that the open session uses.
+With `context_files` left out of `reflection.changes`, nothing is looked over.
+
+### The `reflect` command
+
+`r` in `/reflect` opens a [review](/reference/slash-commands/reflect/#review), a session to talk a suggestion over with
+a model. Only there the model has this command:
+
+| Command | Does |
+|---|---|
+| `reflect show [<id>]` | Prints the suggestions that wait, or one with its evidence and its exact change |
+| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions`. For a workflow, an agent definition, or a skill, standard input has the whole file. The command of a hook and an update of a ticket can't be reworded, but a hook can become a line |
+| `reflect note <id> <why>` | Keeps why you don't want it, in one line |
+
+A rule is written as `deny <pattern>` or `ask <pattern>`. The command can't accept or decline a suggestion, and it works
+only in a turn that you started. It refuses a text that:
+
+- you declined before, or that another suggestion or a file of the project has already
+- may weaken security
+- is longer than one line, unless it is a workflow, an agent definition, or a skill
+- has a secret that Servo knows in it
+- is a workflow that can't run, or that has a command which the suggestion didn't have
+- is an agent definition with another field, such as `model`, or one that lets an agent of the project change files which
+  could not before
+- is a skill with another field, or with an option that may turn a check off
+- is of a kind that `reflection.changes` leaves out
+
+A note stays with the suggestion. The page shows it, and later passes are told of it when you declined that suggestion.
+
+A fork of a review and the agents that it starts don't have the command.
+
+## Which memories are listed first
+
+A session starts with a list of memories that has [room for 8 KiB](/reference/built-in-plugins/memory/#what-a-session-starts-with).
+The request that looks for lessons also finds out which memories the session needed. When not all of them fit in a
+later list, those needed most come first:
+
+| In a session | Points |
+|---|---|
+| A memory was not listed, and would have prevented a mistake or something you had to say again | 4 |
+| It was not listed, and the model found and used it | 2 |
+| It was listed and used | 1 |
+
+Servo looks up a command or a quote for each. A session counts once for a memory, and only when the memory was there at its
+start and still says the same. Points halve every 60 days and belong to the project. A memory that no session needed
+stays, and `memory search` finds it.
+
+When you type that forgetting something is costly, such as that it lost you a day, its memory is marked as
+important, at most one for each session. `/memory` then says `Marked: important by Reflection`. Press `i` to
+take the mark off, and it isn't set again. Memories you wrote yourself, and those for every project, are never
+marked.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Sessions read at each look | 3 |
+| Memories changed from one session | 20 |
+| Workflows suggested from one session | 1 |
+| Agent definitions suggested from one session | 1 |
+| Skills suggested from one session | 1 |
+| Updates of tickets suggested from one session | 3 |
+| Days that such an update is shown | 14 |
+| Days that an accepted line is watched | 30 |
+| Memories that wait for you in a project | 10. More follow when you have decided on some |
+| Suggestions shown at a time in a project | 5. More follow when you have decided on some |
+| Looks at the instructions of a project | One a week |
+| Cost in a day, over all projects | `day_cost`, $1 by default |
+
+Before Servo reads a session, it works out the most that this can cost. When the rest of the daily limit is
+smaller, it waits for the next day, which starts at midnight UTC. A model without a
+[known price](/reference/configuration/models/) isn't used. The cost isn't part of any session's limits. The
+[usage report](/reference/commands/usage/) counts it under all sessions.
+
+A session that couldn't be read is left alone for six hours.
+
+## Files
+
+| Path | Holds |
+|---|---|
+| `~/.servo/sessions/<id>/plugins/reflection/passes.json` | What came of the session, with your words that it rests on. It is deleted with the session. |
+| `~/.servo/sessions/<id>/plugins/reflection/review.json` | Which suggestion a review is about |
+| `~/.servo/plugins/reflection/state.json` | What today cost, and when each project was last looked at |
+| `~/.servo/plugins/reflection/files.json` | When the instructions of each project were last looked over, and what came of it |
+| `~/.servo/plugins/reflection/notebook.json` | Work of several steps and helpers that came up once in each project, in a line that a model wrote, with the numbers of your messages. An entry goes after 60 days, or with its session |
+| `~/.servo/plugins/reflection/suggestions.json` | The suggestions for each project, with those you accepted or declined |
+
+## Settings
+
+All of them can be set in your config only, not in a project's.
+
+To read finished sessions in the background, for at most 50 cents a day:
+
+```jsonc title="~/.servo/config.json"
+{
+  "reflection": {
+    "auto": true,
+    "model": "anthropic/claude-haiku-5-5",
+    "day_cost": 0.5
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `reflection.auto` | boolean | `false` | Read finished sessions in the background. |
+| `reflection.model` | string | none | The model that reads them, as `provider/model`. |
+| `reflection.changes` | array of strings | `["memory", "context_files", "permissions", "workflows", "agents", "skills", "hooks", "outside"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, commands to deny or ask about, workflows, agent definitions, skills, hooks, and with `outside` updates of tickets and other items that an MCP server gave. |
+| `reflection.every_minutes` | integer | `30` | Minutes between two looks, from 1 to 1,440. |
+| `reflection.idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
+| `reflection.day_cost` | number | `1` | The most it may cost in a day, in US dollars. |
+| `reflection.disabled` | boolean | `false` | Turn the plugin off, with `/reflect`. The memories stay. |
+
+[`memory.approve`](/reference/configuration/plugin-settings/#memory) set to `reflection` or `both` has every change
+wait for you. With the `memory` plugin off, nothing is read.
+
+## Related
+
+- [Reflection guide](/docs/use/reflection/)
+- [`/reflect`](/reference/slash-commands/reflect/)
+- [Memory plugin](/reference/built-in-plugins/memory/)
+- [MCP plugin](/reference/built-in-plugins/mcp/)

@@ -1,0 +1,169 @@
+---
+title: Using Servo in an Editor
+description: "Add Servo to Zed, a JetBrains IDE, or another editor, answer its questions there, and move a session between the editor and the terminal."
+order: 12
+---
+
+You can write to Servo in your editor's agent panel and see its replies, commands, and
+changes there. It works in editors that speak the Agent Client Protocol (ACP), such as
+Zed and the JetBrains IDEs. This page assumes that Servo is
+[installed](/docs/install/) and has a [provider](/docs/setup-provider/).
+
+## Add Servo to your editor
+
+You name a command in the editor's settings, and the editor starts it for you.
+
+### Zed
+
+Open Zed's Agent Settings, go to External Agents, and choose Add Custom Agent. Zed opens
+your settings file, where the entry for Servo is:
+
+```json title="settings.json"
+{
+  "agent_servers": {
+    "Servo": {
+      "type": "custom",
+      "command": "servo",
+      "args": ["acp"],
+      "env": {}
+    }
+  }
+}
+```
+
+Choose Servo in the new-thread menu of the agent panel.
+
+### JetBrains IDEs
+
+In the AI Chat window, open the menu in the upper right corner and choose Add Custom
+Agent. The IDE opens `~/.jetbrains/acp.json`. It needs the full path of `servo`, which
+`command -v servo` prints in a terminal:
+
+```json title="~/.jetbrains/acp.json"
+{
+  "agent_servers": {
+    "Servo": {
+      "command": "/Users/you/.local/bin/servo",
+      "args": ["acp"],
+      "env": {}
+    }
+  }
+}
+```
+
+If the file has other agents already, add Servo beside them. Then choose Servo in the AI
+Chat window.
+
+### Other editors
+
+Any editor that can start an ACP agent needs only the command `servo` with the argument
+`acp`. [`servo acp`](/reference/commands/acp/) lists what it supports.
+
+## Send your first message
+
+Say you want a test for a function that you have open. Mention the file in the message
+the way your editor does it, and write:
+
+<Prompt>
+  Add a test for the empty input case, then run the tests.
+</Prompt>
+
+Each command that Servo runs shows up as an entry with its output. When Servo is done,
+one more entry shows what the turn changed, as diffs. Servo saves files as it works, so
+the changes are in your project already. To take them back, open the session in a terminal
+and use [`/undo`](/reference/slash-commands/undo/).
+
+The diffs need a Git repository, because they come from the
+[checkpoints](/docs/use/checkpoints/) that Servo keeps of it.
+
+## Trust a project
+
+Servo asks whether you [trust a project](/docs/customize/configuration-and-trust/) before
+it reads the project's own configuration. An editor that can show a form asks you there.
+In one that cannot, the session does not open and Servo names the command that you run in
+the project's folder:
+
+```sh
+servo trust grant
+```
+
+Trusting the project in your editor does not count for Servo, because the editor asks
+about its own features.
+
+## Answer questions
+
+Servo asks in the editor before it runs a command that needs your
+[permission](/docs/use/permissions/), when the [sandbox](/docs/use/sandbox/) stopped
+one, and when a job wants to listen on a port. Each choice says what it allows, such as `Allow once` or
+`Always allow cargo test`. To allow a pattern of your own or to say why not, answer in a
+terminal that has the session open.
+
+Turning on an automation takes a terminal too, because you read all of it first. The chat
+then shows the command that opens the session there.
+
+When the model asks you something, a form opens. It can hold several questions, and leaves out
+the ones you don't fill in. Some questions don't stop the work: the chat says what the model
+wants to know, and the form opens when the turn is over.
+
+A [plan](/docs/use/plans/) is written in the chat, and a form takes your answer and your notes. Its tasks then show as
+the plan of the editor. Handing a plan off to a new session takes a terminal.
+
+You can change the model, its effort, and the permission mode in the menus beside the
+prompt field.
+
+## Use slash commands
+
+Type `/` to see the commands that work in an editor: `/compact`, `/effort`, `/goal`, `/plan`,
+`/reload`, `/rename`, `/update`, your skills, and the prompts of MCP servers. Type a goal
+after `/goal`, because its form needs a terminal.
+
+The other commands open a page or change the terminal itself, such as `/cost` and `/quit`.
+If you type one, Servo tells you to use it in a terminal.
+
+## Move between the editor and the terminal
+
+A conversation in the editor is a session like any other, so you can go on with it in a
+terminal:
+
+```sh
+servo -r
+```
+
+Both can have it open at the same time. A question shows in both, and the first answer
+counts. It also works the other way: your editor's list of past conversations has the
+sessions that you started in a terminal in that folder.
+
+When you quit the editor, a task that is running
+[goes on](/docs/use/detach/). When you close a conversation in the editor, its session stops
+and stays saved. If a terminal has it open too, closing only interrupts the turn.
+
+## Use your editor's MCP servers
+
+If your editor has MCP servers, it sends them to Servo, and each becomes a command such as
+`mcp-github` for that session. The conversation starts with a list of them, and says why
+one is left out. A server in your
+[Servo configuration](/docs/customize/mcp/) is used instead of one with the same name in
+the editor.
+
+A server that the project's own `.zed/settings.json` names stays off until you approve it:
+
+```sh
+servo mcp approve <name>
+```
+
+## If it does not work
+
+- The editor cannot find `servo`. An editor that you open from the Dock may not know your
+  shell's `PATH`. Run `command -v servo` and use the full path as the `command`.
+- Servo has no provider. Run `servo` once in a terminal and set one up. Some editors
+  offer to open that terminal for you.
+- Another process has the session. A `servo run` that is still going keeps its session to
+  itself. Wait for it to end.
+- Servo does not see your latest edit. It reads files from the disk, so save the file
+  first.
+
+## Next
+
+- [Leave a Session Running](/docs/use/detach/)
+- [Permissions](/docs/use/permissions/)
+- [`servo acp`](/reference/commands/acp/)
