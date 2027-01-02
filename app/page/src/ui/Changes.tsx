@@ -18,6 +18,9 @@ import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { AskToFix, Notes, askAbout } from "./PullParts";
+import { Segments } from "./Segments";
+import { FileView, PictureChange, TableChange } from "../mock/Views";
+import { BEFORE, VIEWS } from "../mock/data";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
 export const MARKS: Record<Servo.ChangeStatus, Mark> = {
@@ -177,7 +180,11 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
     const { number, url } = pull.summary;
     return new Map([...places].map(([line, some]) => [line, <Notes threads={some} me={at.me} url={url} fix={(it) => <AskToFix at={at} ask={askAbout(number, [it])} isPlain />} />]));
   }, [diff, pull, file?.path]);
+  const [isSource, setSource] = useState(false);
+  const [isBefore, setBefore] = useState(false);
   if (!file) return null;
+  const [was, is] = [BEFORE[file.path], VIEWS[file.path]];
+  const isTable = is?.is === "table";
   const shown = lines ?? (last.current?.path === file.path ? last.current.lines : null);
   const path = set?.root ? `${set.root}/${file.path}` : null;
   const inside = path && changes.view.kind !== "agent" ? at.pathIn(path) : null;
@@ -194,13 +201,26 @@ function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; a
         </span>
         <Counts of={file.counts} />
         <span style={{ flex: 1 }} />
-        {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
+        {isTable && (
+          <Segments label="Show the change as" className="pvw">
+            {([["Formatted", "eye", false], ["Source", "code", true]] as const).map(([name, icon, to]) => <button key={name} type="button" className={`sg ${isSource === to ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isSource === to} onClick={() => setSource(to)}><Ui of={icon} size={14} stroke={1.4} /></button>)}
+          </Segments>
+        )}
+        {was?.is === "audio" && (
+          <Segments label="Which one" className="pvw">
+            {([["Before", true], ["After", false]] as const).map(([name, to]) => <button key={name} type="button" className={`sg ${isBefore === to ? "on" : ""}`} aria-pressed={isBefore === to} onClick={() => setBefore(to)}>{name}</button>)}
+          </Segments>
+        )}
+        {!is && shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
       </div>
       {cause && (call
         ? <button type="button" className="tx why" title={`${when}\nShow this step in the inspector`} onClick={() => place.inspect(false, call)}><span className="cut">{cause.text}</span></button>
         : <span className="tx why" title={when}><span className="cut">{cause.text}</span></span>)}
       {shown?.is === "lines" && <FindInText find={at.inFile} />}
-      {shown?.is === "lines" ? (
+      {was?.is === "picture" && is?.is === "picture" ? <PictureChange before={was} after={is} />
+      : was && is ? <FileView key={`${isBefore}`} it={isBefore ? was : is} path={file.path} at={at} />
+      : isTable && !isSource ? <TableChange />
+      : shown?.is === "lines" ? (
         <Lines
           find={at.inFile}
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}

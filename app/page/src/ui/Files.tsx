@@ -27,6 +27,8 @@ import { useLight } from "./light";
 import { Doc, Pictures } from "./Rich";
 import { ComingFiles, IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 import { Segments } from "./Segments";
+import { FileView } from "../mock/Views";
+import { VIEWS } from "../mock/data";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
@@ -41,6 +43,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
   showsIgnored: boolean; showIgnored: (is: boolean) => void;
 }) {
   useStore(at);
+  Object.assign(window, { shownHere: at });
   const it = useStore(at.files);
   const edits = useStore(it.edits);
   const changes = useStore(at.changes);
@@ -194,9 +197,11 @@ function File({ at, opensFormatted, change }: {
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
   const [folder, name] = split(path);
-  const canFormat = isMarkdown(path) && !isElsewhere(path);
+  const view = VIEWS[path];
+  const canFormat = (isMarkdown(path) || /\.(csv|svg|ipynb)$/.test(path)) && !isElsewhere(path);
   const text = shown?.is === "text" ? shown : null;
   const isDoc = canFormat && !!text?.edit.text && isMarkdown(shownPath) && !(files.asSource.get(path) ?? !opensFormatted);
+  const hasView = !!view && !files.asSource.get(path);
   const inside = at.pathIn(isElsewhere(path) ? path : `${files.root}/${path}`);
   const marked = shownPath !== path ? undefined : change ? changes.newLinesOf(path) : NO_LINES;
   const bar = picked && text && (
@@ -214,7 +219,7 @@ function File({ at, opensFormatted, change }: {
         <span style={{ flex: 1 }} />
         {canFormat && (
           <Segments label="Show the file as" className="pvw">
-            {([["Formatted", "eye", isDoc], ["Source", "code", !isDoc]] as const).map(([name, icon, isOn]) => (
+            {([["Formatted", "eye", isDoc || hasView], ["Source", "code", !isDoc && !hasView]] as const).map(([name, icon, isOn]) => (
               <button key={name} type="button" className={`sg ${isOn ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isOn} onClick={() => files.showAs(path, name === "Source")}>
                 <Ui of={icon} size={14} stroke={1.4} />
               </button>
@@ -234,8 +239,8 @@ function File({ at, opensFormatted, change }: {
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
       )}
-      {!compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
-      {compared ? (
+      {!hasView && !compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
+      {hasView ? <FileView key={path} it={view!} path={path} at={at} /> : compared ? (
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>

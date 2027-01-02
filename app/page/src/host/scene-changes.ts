@@ -1,6 +1,7 @@
 /** What the rate limiter's session changed, as the design draws it, and `/undo` over it. */
 import type * as Servo from "servo-protocol";
 import { LIMIT } from "./scene-files";
+import { CHANGED_ROWS } from "../mock/data";
 
 export const TESTS = `use api::limit::Limits;
 
@@ -73,7 +74,17 @@ ${["keys", "usage", "invoices", "webhooks", "teams", "members", "events", "expor
   ],
 };
 const minutes = (n: number) => Date.now() - n * 60_000;
+const line = (cells: (string | [string, string])[], at: 0 | 1) => cells.map((it) => (typeof it === "string" ? it : it[at])).join(",");
+const MEDIA = new URLSearchParams(location.search).has("media") ? ([
+  { path: "assets/dashboard.png", status: "modified", content: ["a", "b"], sizes: [52_240, 56_814], causes: [{ at_ms: Date.now() - 120_000, label: "Draw the dashboard again", call: "m1" }], hunks: [] },
+  { path: "assets/ready.mp3", status: "modified", content: ["c", "d"], sizes: [29_511, 87_189], causes: [{ at_ms: Date.now() - 180_000, label: "Make a longer sound", call: "m2" }], hunks: [] },
+  {
+    path: "data/usage.csv", status: "modified", content: ["e", "f"], sizes: [14_000, 14_100], counts: { added: 4, removed: 3 }, causes: [{ at_ms: Date.now() - 240_000, label: "Count this week's requests", call: "m3" }],
+    hunks: [{ before: 2, after: 2, lines: CHANGED_ROWS.flatMap((it): Servo.DiffLine[] => it.is === "gap" ? [] : it.is === "same" ? [{ side: "both", text: line(it.cells, 1) }] : [...(it.is === "new" ? [] : [{ side: "before" as const, text: line(it.cells, 0) }]), ...(it.is === "gone" ? [] : [{ side: "after" as const, text: line(it.cells, 1) }])]) }],
+  },
+] satisfies (Servo.ChangedFile & { hunks: Servo.Hunk[] })[]) : [];
 const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
+  ...MEDIA,
   {
     path: "src/limit.rs", status: "added", content: [null, "1"], sizes: [null, 900], counts: { added: 28, removed: 0 },
     causes: [{ at_ms: minutes(8), label: "Write src/limit.rs", call: "1" }], hunks: [all(LIMIT, "after")],
