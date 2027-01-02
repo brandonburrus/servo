@@ -1,12 +1,26 @@
 ---
 interface Props {
+  /** A band of light that crosses the lines. */
   sweep?: boolean;
+  /** Draws the lines a second time, behind the title of a docs page, where they scroll away. */
+  title?: boolean;
 }
 
-const { sweep = false } = Astro.props;
+const { sweep = false, title = false } = Astro.props;
 ---
 
-<div class="topography" data-topography aria-hidden="true">
+{title && (
+  <div class="ambient ambient--title" aria-hidden="true">
+    <div class="topography" data-topography-title>
+      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+        <path class="topography-contours topography-contours--minor" data-topography-minor></path>
+        <path class="topography-contours topography-contours--major" data-topography-major></path>
+      </svg>
+    </div>
+  </div>
+)}
+<div class="ambient" aria-hidden="true">
+<div class="topography" data-topography>
   <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
     <path class="topography-contours topography-contours--minor" data-topography-minor></path>
     <path class="topography-contours topography-contours--major" data-topography-major></path>
@@ -17,6 +31,7 @@ const { sweep = false } = Astro.props;
     </div>
   )}
 </div>
+</div>
 
 <script>
   import { FADE_HEIGHT, FADE_WIDTH } from '../lib/topography-fade';
@@ -26,6 +41,7 @@ const { sweep = false } = Astro.props;
   const worker = new Worker(new URL('../lib/topography.worker.ts', import.meta.url), { type: 'module' });
   let requestId = 0;
   let cleanup: (() => void) | null = null;
+  const layers = () => document.querySelectorAll<HTMLElement>('[data-topography], [data-topography-title]');
 
   /** Hands the worker a canvas over the contours, which it paints in the page color and dissolves. */
   function createCover(root: HTMLElement): TopographyRequest['cover'] {
@@ -63,10 +79,12 @@ const { sweep = false } = Astro.props;
       return;
     }
     for (const weight of ['minor', 'major'] as const) {
-      root.querySelector(`[data-topography-${weight}]`)?.setAttribute('d', paths[weight]);
+      for (const path of document.querySelectorAll(`[data-topography-${weight}]`)) {
+        path.setAttribute('d', paths[weight]);
+      }
     }
     lightLines(root, paths);
-    root.dataset.ready = 'true';
+    for (const layer of layers()) layer.dataset.ready = 'true';
   });
 
   function initTopography() {
@@ -84,7 +102,7 @@ const { sweep = false } = Astro.props;
     worker.postMessage(request, cover ? [cover.canvas] : []);
 
     cleanup = () => {
-      delete root.dataset.ready;
+      for (const layer of layers()) delete layer.dataset.ready;
     };
   }
 

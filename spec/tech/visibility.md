@@ -61,7 +61,7 @@ words what is compared, such as what the owner asked in the last turn.
 The files are listed with their status and line counts, grouped by folder, and the selected one
 shows beside the list from 110 columns up. In a narrower terminal the list has the screen
 first. Enter opens a file at full width, as a unified diff with syntax colors and line numbers.
-Breadcrumbs on the first line name the view, the agent, the file, and the change.
+In an open file, breadcrumbs on the top edge name the view, the agent, the file, and the change.
 
 | Key | Does |
 |---|---|

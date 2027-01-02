@@ -24,6 +24,7 @@ use crate::list::{self, cells, fit};
 use crate::markdown::Chrome;
 use crate::pager::{one_line, wrap};
 use crate::palette_style::PaletteStyle;
+use crate::trail::{self, EDGES};
 
 /// What is said beside the choices that are held back.
 const FIRST: &str = "↓ Read to the end first";
@@ -274,8 +275,8 @@ pub(crate) fn draw(
     frame.buffer_mut().set_style(area, palette.page_style());
     let (width, height) = (area.width as usize, area.height as usize);
     let inner = width.saturating_sub(4);
-    // The two edges, the path, the choices, and a line over and under the text.
-    let room = height.saturating_sub(6);
+    // The two edges, the choices, and a line under the text.
+    let room = height.saturating_sub(4);
     if inner < 8 || room == 0 {
         // Nothing of it is read here, so nothing but the last choice can be taken.
         let small = fit("Make the window larger to read this", width);
@@ -294,25 +295,16 @@ pub(crate) fn draw(
     }
 
     let faint = palette.style(Role::Faint);
-    let rule = || vec![Span::styled("─".repeat(inner), faint)];
-    let mut lines = vec![
-        list::edge('╭', '╮', width, palette.style(Role::Dim)),
-        list::row(
-            width,
-            way(&reading.path, inner, palette),
-            Vec::new(),
-            false,
-            palette,
-        ),
-        list::row(width, rule(), Vec::new(), false, palette),
-    ];
+    let rule = vec![Span::styled("─".repeat(inner), faint)];
+    let path = way(&reading.path, width.saturating_sub(EDGES), palette);
+    let mut lines = vec![trail::top(width, &path, Vec::new(), Vec::new(), palette)];
     for line in text.into_iter().skip(first).take(room) {
         lines.push(list::row(width, line, Vec::new(), false, palette));
     }
-    while lines.len() < 3 + room {
+    while lines.len() < 1 + room {
         lines.push(list::row(width, Vec::new(), Vec::new(), false, palette));
     }
-    lines.push(list::row(width, rule(), Vec::new(), false, palette));
+    lines.push(list::row(width, rule, Vec::new(), false, palette));
 
     let y = area.y + lines.len() as u16;
     let choices = &reading.choices;

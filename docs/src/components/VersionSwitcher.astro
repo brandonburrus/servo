@@ -5,22 +5,21 @@ import type { VersionOption } from '../lib/nav';
 interface Props {
   options: VersionOption[];
   activeVersion: string;
-  variant?: 'header' | 'footer' | 'inline';
+  /** `inline` opens upward, from the foot of the mobile menu. */
+  variant?: 'header' | 'inline';
   idPrefix?: string;
 }
 
-const { options, activeVersion, variant = 'footer', idPrefix = 'version' } = Astro.props;
+const { options, activeVersion, variant = 'header', idPrefix = 'version' } = Astro.props;
 const activeLabel = options.find((option) => option.version === activeVersion)?.label ?? activeVersion;
-const summaryLabel = variant === 'header' ? activeVersion : activeLabel;
 const inputId = `${idPrefix}-search-input`;
 const menuId = `${idPrefix}-menu`;
 ---
 
 <details class:list={['version-switcher', `version-switcher--${variant}`]}>
   <summary aria-label={`Docs version: ${activeLabel}. Change version`} aria-controls={menuId}>
-    {variant !== 'header' && <Icon name="history" size={16} />}
-    <span class="version-current">{summaryLabel}</span>
-    <Icon name="chevron-down" size={16} class="chev" />
+    <span>{activeVersion}</span>
+    <Icon name="chevron-down" size={14} class="chev" />
   </summary>
   <div class="version-menu" id={menuId}>
     <div class="version-search">

@@ -162,6 +162,15 @@ impl Gh {
         Some(login.to_owned())
     }
 
+    /// The login itself, for what is sent to `host` in the owner's name.
+    pub(crate) async fn token(&self, folder: &Path, host: &str, limit: Duration) -> Option<String> {
+        let args = ["auth", "token", "--hostname", host];
+        let said = self.run(folder, host, &args, limit).await.ok()?;
+        let token = String::from_utf8(said).ok()?;
+        let token = token.trim();
+        (!token.is_empty()).then(|| token.to_owned())
+    }
+
     async fn run(
         &self,
         folder: &Path,

@@ -34,6 +34,8 @@ mod asker;
 mod gh;
 mod reader;
 mod references;
+#[cfg(unix)]
+mod relay;
 mod renewing;
 mod repository;
 mod settings;
@@ -110,6 +112,13 @@ impl Plugin for GitHub {
             }
             return Ok(());
         };
+        #[cfg(unix)]
+        registry.service::<dyn servo_agent_plugin_sdk::PassageKeeper>(Arc::new(relay::Relay {
+            gh: self.gh.clone(),
+            account: account.clone(),
+            folder: cwd.to_owned(),
+            named: settings.repo.clone(),
+        }));
         let finder = Arc::new(Finder::new(cwd, settings.repo));
         let github = Asker::new(self.gh.clone(), Some(account.clone()));
         let reader = Reader::new(Arc::clone(&finder), github.clone(), cwd);

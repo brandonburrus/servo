@@ -4,8 +4,6 @@ expression: surface.wide()
 ---
  ~/src/shop
  ╭ Cost · Unknown of $5.00 ───────────────────────────────────────────────────────────────────────────────────────────╮
- │ Cost › By agent                                                                                                    │
- │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  │ By agent  By message  By model                                                                                     │
  │                                                                                                                    │
  │ ≡ Whole session                      Unknown │ Whole session                                               Unknown │
@@ -28,6 +26,8 @@ expression: surface.wide()
  │                                              │ $0.7000    Sonnet 5  6 requests                                     │
  │                                              │ $0.1800    Haiku 5  6 requests, 3 reviews                           │
  │                                              │ Unknown    local/qwen  3 requests                                   │
+ │                                              │                                                                     │
+ │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │

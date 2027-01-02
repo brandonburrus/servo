@@ -190,6 +190,8 @@ describe("what Servo says of the sandbox before an output", () => {
     const last = "[sandbox denied: file-write-create /b. Not rerun: refused by the user.]";
     expect(sandboxed(`${first}\n${last}`)).toEqual({ says: "The sandbox refused it 2 times", note: `${first}\n${last}`, rest: "" });
   });
+  test("one that the owner was not asked about", () =>
+    expect(sandboxed("[sandbox denied: file-read-data /a. The user was not asked, because the line ended without an error. Run that command by itself to ask them.]\nok")).toMatchObject({ says: "The sandbox refused it once", rest: "ok" }));
   test("any other output stays as it is", () => {
     for (const text of ["", "done", "a\n[sandbox denied: x. y.]", "[sandbox denied: cut of"]) expect(sandboxed(text)).toEqual({ says: null, note: "", rest: text });
   });

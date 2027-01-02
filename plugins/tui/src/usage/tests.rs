@@ -220,7 +220,8 @@ async fn enter_on_this_session_goes_on_to_cost() {
     let news = cost.next().await;
     crate::cost::heard(&mut surface.app, news);
     let frame = surface.wide();
-    assert!(frame.contains("Cost › By model › Sonnet 5"), "{frame}");
+    assert!(frame.contains("╭ Cost · "), "{frame}");
+    assert!(frame.contains("│ Sonnet 5 "), "{frame}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -438,7 +439,7 @@ async fn since_opens_on_all_sessions_from_that_day_on() {
     let mut surface = Surface::opened(of(rows()), |screen| screen.since(day));
     surface.hear().await;
     let frame = surface.wide();
-    assert!(frame.contains("Usage › All sessions"), "{frame}");
+    assert!(frame.contains("12 sessions, agents included"), "{frame}");
     assert!(frame.contains("Since Dec 20, 2026"), "{frame}");
     assert!(!frame.contains("Sat Nov 28"), "{frame}");
     surface.press(KeyCode::Right);
@@ -565,7 +566,7 @@ async fn a_click_shows_a_scope() {
     let done = surface.app.clicks_on("All sessions", 120, 36);
     assert!(done.is_some());
     let frame = surface.wide();
-    assert!(frame.contains("Usage › All sessions"), "{frame}");
+    assert!(frame.contains("Reading the sessions"), "{frame}");
 }
 
 /// Every screen holds the keys, so its keys are taught whatever the status line shows.
