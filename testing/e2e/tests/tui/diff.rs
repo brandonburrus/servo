@@ -163,7 +163,7 @@ fn the_work_of_an_agent_in_its_own_copy_is_a_row_to_go_into() {
     surface.wait_for("In an agent's own copy");
     surface.wait_for("Task    write the export");
     surface.type_at("\r");
-    surface.wait_for("Diff \u{203a} Agent exporter \u{203a} shop/export.py");
+    surface.wait_for("\u{256d} Diff \u{203a} Agent exporter \u{b7} 1 file");
     surface.wait_for("1 + import csv");
     surface.type_at(ESC);
     surface.wait_for("In an agent's own copy");
@@ -208,9 +208,9 @@ fn a_repository_can_neither_run_a_program_nor_hide_a_change() {
     surface.wait_for("1 + x = 1");
     surface.type_at(ESC);
     surface.wait_until_gone("1 of ");
-    for view in ["Session", "Branch", "Last turn"] {
+    for about in ["Since before this", "left main.", "Since you asked"] {
         surface.type_at(TAB);
-        surface.wait_for(&format!("Diff \u{203a} {view}"));
+        surface.wait_for(about);
         surface.wait_for_row("A hidden.py", &["+1"]);
     }
     let left: Vec<_> = std::fs::read_dir(&workspace.project)
@@ -229,7 +229,7 @@ fn without_a_plugin_or_a_checkout_it_says_what_is_missing() {
     let mock = Mock::start(Vec::new());
     let mut surface = wide(&workspace, &mock);
     surface.type_at("/diff\r");
-    surface.wait_for("Diff \u{203a} Uncommitted");
+    surface.wait_for("Since the last commit");
     surface.wait_for("needs a git checkout and the checkpoints plugin");
     surface.wait_for("Everything is committed.");
     surface.type_at(ESC);
@@ -262,7 +262,7 @@ fn it_opens_on_two_hundred_files_at_once() {
     assert!(took < Duration::from_secs(3), "{took:?}");
     eprintln!("opened in {took:?}");
     surface.type_at(DOWN);
-    surface.wait_for("Diff \u{203a} Uncommitted \u{203a} src/d0/f10.txt");
+    surface.wait_for("\u{2502} src/d0/f10.txt  +200");
 }
 
 /// What is commented on goes to the model with the lines, as text that names no file and
@@ -287,7 +287,7 @@ fn comments_go_to_the_prompt_and_a_command_opens_in_inspect() {
     surface.wait_for("Changed by  work with an agent");
     surface.type_at("i");
     surface.wait_for("Inspect");
-    surface.wait_for("Session \u{203a}");
+    surface.wait_for("\u{256d} Inspect \u{b7} ");
     surface.wait_for("sed -i.old");
     // The keys on the last row are drawn last.
     surface.wait_for("r Records");

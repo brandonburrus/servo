@@ -4,17 +4,18 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 use servo_agent_plugin_sdk::palette::{Palette, Role};
 use servo_agent_plugin_sdk::{Result, SpendingReport};
 
 use crate::app::plain;
 pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};
-use crate::clicks::Zone;
+use crate::clicks::{Clicks, Zone};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
+use crate::trail::{self, Trail};
 
 /// The narrowest and shortest the screen is drawn.
 pub(crate) const MIN_WIDTH: u16 = 24;
@@ -136,30 +137,21 @@ pub(crate) fn row_of(
     }
 }
 
-/// Where the person is, the last part being the row under the cursor. A click on another part
-/// goes back there.
-pub(crate) fn trail(parts: Vec<String>, palette: &Palette) -> Drawn {
-    let last = parts.len() - 1;
-    let mut row = Drawn::blank();
-    let mut at = 0;
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            row.spans
-                .push(Span::styled(" › ", palette.style(Role::Faint)));
-            at += 3;
-        }
-        let style = match index == last {
-            true => bold(palette.style(Role::Prose)),
-            false => palette.style(Role::Dim),
-        };
-        let end = at + cells(&part);
-        if index < last {
-            row.zones.push((at..end, Zone::Path(index)));
-        }
-        at = end;
-        row.spans.push(Span::styled(part, style));
+/// The top edge of a screen: the path to where the person is, `facts` about that, and `behind`
+/// at the other end. A click on a part that is not the last goes back there.
+pub(crate) fn top(
+    area: Rect,
+    trail: &Trail,
+    facts: Spans,
+    behind: Spans,
+    clicks: &Clicks<Zone>,
+    palette: &Palette,
+) -> Line<'static> {
+    let places: Vec<Rect> = trail.places(area).collect();
+    for (at, place) in places.iter().enumerate().take(places.len().max(1) - 1) {
+        clicks.add(*place, Zone::Path(at));
     }
-    row
+    trail::top(usize::from(area.width), trail, facts, behind, palette)
 }
 
 /// The views by their names, with the one that is shown marked.
