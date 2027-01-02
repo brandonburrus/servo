@@ -26,13 +26,11 @@ afterAll(async () => {
 });
 
 /**
- * How old a page is, in milliseconds, once the side panel has opened by itself or will not. The app looks for changes half a second after it has the
- * session. Settings have no panel. A test that goes on before that finds buttons and the field somewhere else when it clicks.
+ * Where the buttons and rows are, or null while nothing is drawn. With `hasPanel` it is also null until the side panel has opened by itself or will
+ * not, which the scene says. A test that goes on before that finds buttons and the field somewhere else when it clicks. Settings have no panel.
  */
-const DECIDED = 1000;
-/** Where the buttons and rows are, or null while nothing is drawn. */
-const places = (decided: number) => {
-  if (performance.now() < decided) return null;
+const places = (hasPanel: boolean) => {
+  if (hasPanel && (window as { unsettled?: number }).unsettled !== 0) return null;
   const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
   return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
 };
@@ -42,7 +40,7 @@ export async function open(query: string) {
   await wait(400);
   const giveUp = Date.now() + 10_000;
   for (let was: string | null = null; ; ) {
-    const is = await page.run(places, query.includes("scene=") ? DECIDED : 0);
+    const is = await page.run(places, query.includes("scene="));
     if (is !== null && is === was) return;
     if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
     was = is;

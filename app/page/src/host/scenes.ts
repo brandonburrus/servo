@@ -57,7 +57,26 @@ export class SceneHost implements Host {
     this.scene = { ...SCENES, ...PLANS }[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
     call(this.at.get("calls") ?? "");
+    this.settles(1000);
   }
+  /**
+   * Tell tests, as `unsettled`, when nothing opens by itself any more: `after` this time in the page, or once what it returns is called. What is there
+   * then is drawn first.
+   */
+  private settles(after: number) {
+    const own = window as { unsettled?: number };
+    own.unsettled = (own.unsettled ?? 0) + 1;
+    let isOver = false;
+    const over = () => {
+      if (isOver) return;
+      isOver = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => (own.unsettled! -= 1)));
+    };
+    setTimeout(over, after);
+    return over;
+  }
+  /** The app looked for changed files, for which it opens the side panel. */
+  private sought = () => {};
 
   async start(heard: (lines: string[]) => void) {
     this.heard = heard;
@@ -79,10 +98,15 @@ export class SceneHost implements Host {
         const result = this.answer(method, params);
         // What has to wait, such as a page that is open, is not answered.
         if (result !== undefined) this.say({ id, result });
+        if (method === "session.changes") this.sought();
       } catch (error) {
         this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });
       }
-      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) this.play();
+      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) {
+        this.play();
+        // It looks half a second after it has drawn what a command did. In a session without commands it never does.
+        this.sought = this.settles(2000);
+      }
     });
   }
 

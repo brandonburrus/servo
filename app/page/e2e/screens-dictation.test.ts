@@ -18,6 +18,7 @@ async function listens() {
   await open("scene=thought");
   await click(MIC);
   // The note is there once.
+  await until("it listens or has its note", () => !!document.querySelector(".hearing,dialog.dict"));
   if (await page.run((css) => !!document.querySelector(css), DIALOG)) await click(`${DIALOG} .go`, "Start dictating");
   await until("it listens", () => !!document.querySelector(".hearing"));
 }
