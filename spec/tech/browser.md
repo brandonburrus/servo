@@ -424,7 +424,9 @@ A dev server has to listen on a port, and the sandbox refuses that for an ordina
 - **It is behind Chrome.** On 2026-12-29 the newest stable CEF 158 was from 2026-12-03. From 14 days on the tab has a mark,
   and the question about a site says how old it is.
 - **Its own sandbox stays on.** Servo never starts Chromium without it.
-- **It starts with the first tab.** Until then nothing of it is loaded.
+- **It starts with the first tab.** Until then nothing of it is loaded. Its files are read once in the background when the
+  owner looks at the browser, so that they are in the memory that macOS gives away as soon as anything else wants it. Each of
+  Chromium's processes needs them at once, and a disk that has not read them since the Mac started takes seconds to give them.
 
 ### What the prototype showed
 
@@ -463,12 +465,13 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's. Three are over their target there. No
+Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's, and not always equally slow. Three are over their target there. No
 owner's Mac was measured yet.
 
 | What | On GitHub's Mac |
 |---|---|
-| The first tab after the app started | 6.1 s and 2.7 s the first two times Chromium ever started there, then about 1 s, in 5 starts |
+| The first tab after the app started | About 1 s in a quick run, 1.3 to 2.3 s in the slowest |
+| The same when the Mac has read nothing of Chromium yet | 1.6 to 2.1 s in a quick run, and 1.5 to 2.4 s in the slowest. Without reading ahead it was 3.7 to 14.9 s in the quick one |
 | A click to its answer | p95 284 ms |
 | `read` of 2,000 buttons | p95 367 ms, over the target. On a Linux machine it was 331 ms, about 290 of it Chromium's own accessibility tree |
 | Added by the proxy | p95 1.0 ms, and 74 ms for the first to a local port, half of them within 43 ms |
@@ -479,7 +482,7 @@ owner's Mac was measured yet.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| The first tab after the app started | p95 at most 2 s | `browser_speed.py` |
+| The first tab after the app started, and after the Mac started | p95 at most 2 s | `browser_speed.py` |
 | A click to its answer, on a page that does nothing slow | p95 at most 400 ms | `app/page/test/browser.test.ts` |
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
 | Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | `browser_speed.py` |

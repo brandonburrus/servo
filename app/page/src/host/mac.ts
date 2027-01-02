@@ -46,6 +46,7 @@ export class MacHost extends TauriHost {
     void getCurrentWebviewWindow().listen<{ id: string; act: string | null; text?: string }>("acted", ({ payload: it }) => heard(it.id, it.act, it.text));
   }
   readonly chromium: Chromium = {
+    nears: () => void invoke("browser_nears"),
     start: async (proxy, heard) => {
       const channel = new Channel<Told>();
       channel.onmessage = heard;

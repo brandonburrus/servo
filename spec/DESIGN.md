@@ -2154,6 +2154,10 @@ What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like 
   code, metadata and headings inside a quote keep their own attributes. When
   the margin cannot hold the quote's furniture, the furniture gives way before
   the prose does.
+- **Alerts:** a quote that begins with GitHub's `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+  `[!WARNING]`, or `[!CAUTION]` has that word as its first row, in `BOLD` and without
+  the brackets. Word and spine are in `STEER`, `HEADING`, `AGENT`, `WARN`, and `ALERT`
+  in that order, and the prose stands upright. Any other word in brackets is text.
 - **Tables:** a rounded Unicode grid — `╭ ┬ ╮`, `│`, `├ ┼ ┤`, `╰ ┴ ╯` and `─` in
   `FAINT` — with a bold header row and a mid rule beneath it; an entirely empty
   header row is not drawn. Columns are as wide as their widest cell, and any room

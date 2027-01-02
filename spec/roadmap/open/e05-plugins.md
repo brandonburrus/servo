@@ -23,3 +23,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
   - [x] **S1057** — Run `@codex` the same way, and both at once.
   - [x] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`). ([E2E](../../../testing/e2e/tests/agents_programs.rs))
+- [ ] **F242 — An index of the code as a graph (proposed)** (M23) (P5) (after `F62`, `F214`, `F241`) ([spec](../../tech/linked-files.md#an-index-of-the-code)). The owner asked for it on 2027-01-02 and put it last on the roadmap.
+  - [ ] **S1194** — Measure with a prototype whether a model that can ask who calls and uses what does better than with `rg` alone. The owner sees the price first, and decides from the numbers whether the rest is built.
+  - [ ] **S1195** — Keep an index of a project's functions, types, calls, and imports on the owner's computer, and read a changed file again before an answer names it (after `S1194`).
+  - [ ] **S1196** — Give the model one command that asks the index, with its text approved by the owner (after `S1195`).
+  - [ ] **S1197** — Show the code in the graph of the Markdown files (after `S1193`, `S1195`).

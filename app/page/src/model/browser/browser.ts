@@ -157,6 +157,11 @@ export class Browser extends Store {
     return this.leaves.some((it) => it.tab);
   }
 
+  /** The owner looks here, so a tab may be opened soon. */
+  nears() {
+    this.views.nears();
+  }
+
   /** Have the tabs again that the session had when the app was closed. */
   recalls(): Promise<void> {
     const { session } = this.at;
