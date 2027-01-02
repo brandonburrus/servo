@@ -49,7 +49,7 @@ test("files that are no text show as what they are", { timeout: 90_000 }, async 
   await row("data/usage.csv");
   await shows("a table", "aside .vwb td.n");
   await click('aside .nd[title="data/latency.ipynb"]');
-  await shows("a notebook", "aside .vw img");
+  await shows("a notebook", "aside .vwnb img");
   await click('aside .nd[title="data/dev.db"]');
   await shows("a database", "aside .vwb td.n");
   await click('aside .nd[title="data/export.zip"]');

@@ -52,7 +52,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
             "reload apply_config run_shell system_prompt inspect change_views "
             "changes command_changes spending_report spending_totals context_use read_output "
-            "read_blob widgets press_widget file_changes interrupt_run workflow stop_workflow"
+            "read_blob widgets press_widget file_changes changed_content interrupt_run workflow stop_workflow"
         ),
     },
     "core/src/actor.rs::Driven": {

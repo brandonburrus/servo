@@ -7,7 +7,7 @@ import { Ui } from "./icons";
 import { Beside, PickedBar } from "./PickedBar";
 import { OpenLink } from "./Rich";
 import { useRead } from "./useBytes";
-import { Foot, STEPS, ZoomButtons } from "./Zoom";
+import { Foot, STEPS, ZoomButtons } from "./ZoomBox";
 
 /** The space over each page, in points. */
 const GAP = 14;
@@ -17,14 +17,18 @@ interface Size { width: number; height: number }
 export default function PdfView({ bytes, path, at, fails }: { bytes: Bytes; path: string; at: Conversation | null; fails: (why: string) => void }) {
   const [asks, setAsks] = useState<{ gives: (password: string) => void; wasWrong: boolean } | null>(null);
   const open = useRef<(() => void) | null>(null);
+  const reads = useRef(0);
+  const kept = useRef<Kept>({ top: 0, own: null, hasRail: false });
   const { it, problem } = useRead(bytes, async (isOver) => {
     open.current?.();
     const { ready, stop } = Pdf.open(bytes, (gives, wasWrong) => !isOver() && setAsks({ gives: (password) => (setAsks(null), gives(password)), wasWrong }));
     open.current = stop;
     const pdf = await ready;
+    open.current = () => pdf.close();
+    pdf.stuck = () => !isOver() && fails("This PDF takes too long to read.");
     const first = await pdf.page(1);
     const { width, height } = first.getViewport({ scale: 1 });
-    return { pdf, size: { width, height } };
+    return { pdf, size: { width, height }, n: (reads.current += 1) };
   });
   useEffect(() => () => open.current?.(), []);
   useEffect(() => {
@@ -32,7 +36,8 @@ export default function PdfView({ bytes, path, at, fails }: { bytes: Bytes; path
   }, [problem]);
   if (asks) return <><div className="paper vw"><Password key={`${asks.wasWrong}`} {...asks} /></div><Foot facts={["PDF", sized(bytes.size)]} /></>;
   if (!it) return <><div className="paper vw"><ComingPicture label="Reading the PDF" /></div><Foot facts={["PDF", sized(bytes.size)]} /></>;
-  return <Pages pdf={it.pdf} size={it.size} bytes={bytes.size} path={path} at={at} />;
+  // A file that was written again can have other pages, and is as far down as the one before.
+  return <Pages key={it.n} kept={kept.current} pdf={it.pdf} size={it.size} bytes={bytes.size} path={path} at={at} />;
 }
 
 function Password({ gives, wasWrong }: { gives: (password: string) => void; wasWrong: boolean }) {
@@ -59,16 +64,19 @@ function placed(sizes: Size[], scale: number): { tops: number[]; high: number } 
 const LEAST = 0.25;
 const MOST = 5;
 
-function Pages({ pdf, size, bytes, path, at }: { pdf: Pdf; size: Size; bytes: number; path: string; at: Conversation | null }) {
+interface Kept { top: number; own: number | null; hasRail: boolean }
+function Pages({ pdf, size, bytes, path, at, kept }: { kept: Kept; pdf: Pdf; size: Size; bytes: number; path: string; at: Conversation | null }) {
   const box = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ width: 500, height: 700 });
-  const [own, setOwn] = useState<number | null>(null);
-  const [top, setTop] = useState(0);
-  const [hasRail, setRail] = useState(false);
+  const [own, setOwn] = useState(kept.own);
+  const [top, setTop] = useState(kept.top);
+  const [hasRail, setRail] = useState(kept.hasRail);
+  Object.assign(kept, { top, own, hasRail });
   const [sizes, setSizes] = useState<Size[]>(() => Array.from({ length: pdf.count }, () => size));
   const [picked, pick] = useState<{ first: number; last: number; text: string; top: number; bottom: number } | null>(null);
   useLayoutEffect(() => {
     const eye = new ResizeObserver(() => box.current?.clientWidth && setRoom({ width: box.current.clientWidth, height: box.current.clientHeight }));
+    box.current!.scrollTop = kept.top;
     eye.observe(box.current!);
     return () => eye.disconnect();
   }, []);
@@ -144,7 +152,7 @@ function Pages({ pdf, size, bytes, path, at }: { pdf: Pdf; size: Size; bytes: nu
           )}
         </div>
       </div>
-      <Foot facts={["PDF", sized(bytes)]}>
+      <Foot facts={["PDF", sized(bytes), ...(pdf.isCut ? [`First ${pdf.count.toLocaleString()} pages`] : [])]}>
         <span className="vwn">
           <button type="button" className={`ib sm ${hasRail ? "on" : ""}`} aria-label="Small pages" title={hasRail ? "Hide the small pages" : "Show small pages"} aria-pressed={hasRail} onClick={() => setRail(!hasRail)}><Ui of="gallery-vertical-end" size={15} /></button>
           <label>
@@ -164,7 +172,7 @@ function Pages({ pdf, size, bytes, path, at }: { pdf: Pdf; size: Size; bytes: nu
 }
 
 /** A canvas in `box` with the page at `scale`. What was drawn stays until the next one is whole. */
-function useDrawn(box: RefObject<HTMLElement | null>, page: PDFPageProxy | null, scale: number, wait: number, dots?: number): boolean {
+function useDrawn(pdf: Pdf, box: RefObject<HTMLElement | null>, page: PDFPageProxy | null, scale: number, wait: number, dots?: number): boolean {
   const [isThere, setThere] = useState(false);
   const was = useRef(false);
   useEffect(() => {
@@ -174,7 +182,7 @@ function useDrawn(box: RefObject<HTMLElement | null>, page: PDFPageProxy | null,
     const timer = setTimeout(() => {
       drawing = draws(page, scale, dots);
       const { canvas } = drawing;
-      drawing.done.then(() => {
+      pdf.while(drawing.done).then(() => {
         box.current?.replaceChildren(canvas);
         was.current = true;
         setThere(true);
@@ -203,15 +211,15 @@ function Page({ pdf, n, size, scale, top, isReal, show }: { pdf: Pdf; n: number;
   const [canvas, words] = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
   const openLink = useContext(OpenLink);
   const page = usePage(pdf, n);
-  const isThere = useDrawn(canvas, page, scale, 120);
+  const isThere = useDrawn(pdf, canvas, page, scale, 120);
   const [links, setLinks] = useState<PdfLink[]>([]);
   useEffect(() => {
     if (!page) return;
     const { width, height } = page.getViewport({ scale: 1 });
     isReal(n, { width, height });
     let isOver = false;
-    void wordsOver(page, words.current!, () => isOver).catch(() => {});
-    linksOf(page).then((it) => !isOver && setLinks(it), () => {});
+    void pdf.while(wordsOver(page, words.current!, () => isOver)).catch(() => {});
+    pdf.while(linksOf(page)).then((it) => !isOver && setLinks(it), () => {});
     return () => {
       isOver = true;
     };
@@ -265,7 +273,7 @@ function Rail({ pdf, sizes, page, show }: { pdf: Pdf; sizes: Size[]; page: numbe
 function Small({ pdf, n, size, top, isOn, press }: { pdf: Pdf; n: number; size: Size; top: number; isOn: boolean; press: () => void }) {
   const canvas = useRef<HTMLSpanElement>(null);
   const page = usePage(pdf, n);
-  useDrawn(canvas, page, SMALL / size.width, 0);
+  useDrawn(pdf, canvas, page, SMALL / size.width, 0);
   return (
     <button type="button" aria-label={`Go to page ${n + 1}`} aria-current={isOn || undefined} style={{ top }} onClick={press}>
       <span ref={canvas} style={{ height: Math.round((size.height / size.width) * SMALL) }} />{n + 1}

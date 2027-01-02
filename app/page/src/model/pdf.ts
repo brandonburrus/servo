@@ -8,6 +8,10 @@ export type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 const CHUNK = 256 * 1024;
 /** One that says nothing for so long is given up, in milliseconds: a small file can be made to keep its reader busy for ever. */
 const PATIENCE = 30_000;
+/** A file can claim any number of pages. */
+export const PAGES_MOST = 10_000;
+/** WebKit draws no side that is longer. */
+const SIDE_MOST = 16_384;
 /** A canvas has at most so many dots, which is what WebKit draws. */
 const CANVAS_MOST = 16_000_000;
 
@@ -42,7 +46,40 @@ class Parts extends PDFDataRangeTransport {
 
 /** A PDF that is open. It is read in a worker of its own, page by page, and no script in it runs. */
 export class Pdf {
+  /** What was asked and has no answer yet. */
+  private open = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private unheard = 0;
+  /** Called once, when the worker is stuck and was ended. */
+  stuck: () => void = () => {};
   private constructor(private readonly it: PDFDocumentProxy, private readonly ends: () => void) {}
+
+  /**
+   * Wait for `asked`, and look meanwhile whether the worker still answers at all. How long something takes says nothing, because nothing is
+   * drawn while the window is hidden.
+   */
+  async while<It>(asked: Promise<It>): Promise<It> {
+    this.open += 1;
+    this.timer ??= setInterval(() => {
+      if (this.unheard === 2) {
+        this.close();
+        return this.stuck();
+      }
+      this.unheard += 1;
+      this.it.getDestination("-").then(() => (this.unheard = 0), () => (this.unheard = 0));
+    }, PATIENCE / 2);
+    try {
+      return await asked;
+    } finally {
+      this.open -= 1;
+      if (!this.open) this.rests();
+    }
+  }
+  private rests() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.unheard = 0;
+  }
 
   /** `asks` gets a password that somebody typed, and hears whether the last one was wrong. */
   static open(bytes: Bytes, asks: (gives: (password: string) => void, wasWrong: boolean) => void): { ready: Promise<Pdf>; stop: () => void } {
@@ -63,7 +100,12 @@ export class Pdf {
     const stop = () => {
       clearTimeout(timer);
       range.abort();
-      void task.destroy().catch(() => {}).finally(() => port.terminate());
+      // One that is stuck never says that it is done.
+      const ends = setTimeout(() => port.terminate(), 1000);
+      void task.destroy().catch(() => {}).finally(() => {
+        clearTimeout(ends);
+        port.terminate();
+      });
     };
     task.onPassword = (gives: (password: string) => void, reason: number) => {
       // Nobody types in a hurry.
@@ -92,9 +134,13 @@ export class Pdf {
   }
 
   get count() {
-    return this.it.numPages;
+    return Math.min(PAGES_MOST, this.it.numPages);
   }
-  page = (n: number): Promise<PDFPageProxy> => this.it.getPage(n);
+  /** It says that it has more pages than are shown. */
+  get isCut() {
+    return this.it.numPages > PAGES_MOST;
+  }
+  page = (n: number): Promise<PDFPageProxy> => this.while(this.it.getPage(n));
   /** The page that a link in the file leads to. */
   async pageOf(to: unknown): Promise<number | null> {
     try {
@@ -107,6 +153,7 @@ export class Pdf {
     }
   }
   close() {
+    this.rests();
     this.ends();
   }
 }
@@ -114,7 +161,7 @@ export class Pdf {
 /** Draw `page` at `scale`. The canvas is whole once the promise is done. */
 export function draws(page: PDFPageProxy, scale: number, dots = devicePixelRatio): { canvas: HTMLCanvasElement; done: Promise<void>; stop: () => void } {
   const plain = page.getViewport({ scale });
-  const by = Math.min(dots, Math.sqrt(CANVAS_MOST / (plain.width * plain.height)));
+  const by = Math.min(dots, Math.sqrt(CANVAS_MOST / (plain.width * plain.height)), SIDE_MOST / plain.width, SIDE_MOST / plain.height);
   const viewport = page.getViewport({ scale: scale * by });
   const canvas = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.floor(viewport.width)), height: Math.max(1, Math.floor(viewport.height)) });
   const task: RenderTask = page.render({ canvas, viewport, annotationMode: AnnotationMode.ENABLE });

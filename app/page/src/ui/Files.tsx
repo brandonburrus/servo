@@ -201,9 +201,9 @@ function File({ at, desk, host, opensFormatted, change }: {
   const shownPath = last.current?.path ?? path;
   const [folder, name] = split(path);
   const text = shown?.is === "text" ? shown : null;
-  const canFormat = form !== null || (isMarkdown(path) && !isElsewhere(path));
+  const canFormat = form !== null || (isMarkdown(shownPath) && !isElsewhere(shownPath));
   // Values stay hidden until somebody asks for them.
-  const isFormatted = canFormat && !(files.asSource.get(path) ?? (!opensFormatted && !(form?.is === "code" && form.kind === "secret")));
+  const isFormatted = canFormat && !(files.asSource.get(shownPath) ?? (!opensFormatted && !(form?.is === "code" && form.kind === "secret")));
   const isDoc = isFormatted && !!text?.edit.text && isMarkdown(shownPath);
   const hasView = isFormatted && form !== null;
   const show = host.isAway || isHeld(path) ? null : () => host.reveal(isElsewhere(path) ? path : `${files.root}/${path}`);
@@ -225,7 +225,7 @@ function File({ at, desk, host, opensFormatted, change }: {
         {canFormat && (
           <Segments label="Show the file as" className="pvw">
             {([["Formatted", "eye", isFormatted], ["Source", "code", !isFormatted]] as const).map(([name, icon, isOn]) => (
-              <button key={name} type="button" className={`sg ${isOn ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isOn} onClick={() => files.showAs(path, name === "Source")}>
+              <button key={name} type="button" className={`sg ${isOn ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isOn} onClick={() => files.showAs(shownPath, name === "Source")}>
                 <Ui of={icon} size={14} stroke={1.4} />
               </button>
             ))}
@@ -244,7 +244,7 @@ function File({ at, desk, host, opensFormatted, change }: {
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
       )}
-      {(!hasView || form.is === "code") && !compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
+      {(!hasView || form.is === "code" || form.is === "notebook") && !compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
       {compared ? (
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : hasView && words !== null ? (

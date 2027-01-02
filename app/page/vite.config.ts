@@ -16,7 +16,6 @@ const forPdfs = () => [
 ] as [address: string, file: string][];
 
 export default defineConfig({
-  worker: { format: "es" },
   plugins: [
     react(),
     {

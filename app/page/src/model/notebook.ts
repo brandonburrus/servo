@@ -16,7 +16,9 @@ export type Output =
   | { is: "words"; text: string }
   | { is: "left out"; what: string };
 
+/** So much of one text is shown, in letters. */
 const OUTPUT_MOST = 100_000;
+const OUTPUTS_MOST = 200;
 const SHOWN = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 
 const textOf = (it: unknown): string => (Array.isArray(it) ? it.filter((one) => typeof one === "string").join("") : typeof it === "string" ? it : "");
@@ -24,11 +26,25 @@ const own = (it: unknown): Record<string, unknown> => (it && typeof it === "obje
 const listOf = (it: unknown): unknown[] => (Array.isArray(it) ? it : []);
 /** What a program said, as it stood in a terminal at the end. */
 const plain = (text: string) => {
-  const it = text.replace(/\u001b\[[\d;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007/g, "").replace(/\r\n/g, "\n").replace(/^.*\r(?!$)/gm, "");
-  return it.length > OUTPUT_MOST ? `${it.slice(0, OUTPUT_MOST)}\n… ${(it.length - OUTPUT_MOST).toLocaleString("en-US")} more letters` : it;
+  const it = text.slice(0, OUTPUT_MOST * 2).replace(/\u001b\[[\d;?]{0,40}[A-Za-z]|\u001b\][^\u0007\u001b]{0,1000}\u0007/g, "").replace(/\r\n/g, "\n").replace(/^.*\r(?!$)/gm, "");
+  return it.length <= OUTPUT_MOST && text.length > OUTPUT_MOST * 2 ? it + MORE : cut(it);
 };
+const MORE = "\n… and more";
+const cut = (text: string) => (text.length > OUTPUT_MOST ? text.slice(0, OUTPUT_MOST) + MORE : text);
 /** HTML as a block of Markdown, which keeps only the tags that are known. A blank line would end it, and a space before a line make it code. */
-const inMarkdown = (html: string) => html.replace(/<(style|script)\b[^]*?<\/\1\s*>/gi, "").replace(/\s*\n\s*/g, "\n").trim();
+function inMarkdown(html: string): string {
+  let all = "";
+  const low = html.toLowerCase();
+  for (let at = 0; at < html.length;) {
+    const [style, script] = [low.indexOf("<style", at), low.indexOf("<script", at)];
+    const from = style < 0 ? script : script < 0 ? style : Math.min(style, script);
+    all += html.slice(at, from < 0 ? undefined : from);
+    const end = from < 0 ? -1 : low.indexOf(from === style ? "</style" : "</script", from);
+    if (end < 0) break;
+    at = low.indexOf(">", end) + 1 || html.length;
+  }
+  return all.split("\n").map((it) => it.trim()).filter((it) => it).join("\n");
+}
 
 function outputOf(it: Record<string, unknown>): Output | null {
   switch (it.output_type) {
@@ -41,8 +57,8 @@ function outputOf(it: Record<string, unknown>): Output | null {
       const html = textOf(data["text/html"]);
       // Only a table says more than the plain text does. Most other pages need scripts.
       if (/<table[\s>]/i.test(html) && html.length < OUTPUT_MOST) return { is: "words", text: inMarkdown(html) };
-      if (textOf(data["text/markdown"])) return { is: "words", text: textOf(data["text/markdown"]) };
-      if (textOf(data["text/latex"])) return { is: "words", text: textOf(data["text/latex"]) };
+      if (textOf(data["text/markdown"])) return { is: "words", text: cut(textOf(data["text/markdown"])) };
+      if (textOf(data["text/latex"])) return { is: "words", text: cut(textOf(data["text/latex"])) };
       if (textOf(data["text/plain"])) return { is: "text", text: plain(textOf(data["text/plain"])), isError: false };
       const what = Object.keys(data)[0];
       return what ? { is: "left out", what: /html/.test(what) ? "A page with scripts" : what } : null;
@@ -67,7 +83,7 @@ export function notebookOf(text: string): Notebook | null {
   const version = textOf(own(about.language_info).version).split(".").slice(0, 2).join(".");
   const cells = from.map((one): Cell => {
     const it = own(one);
-    const code = textOf(it.source ?? it.input);
+    const code = cut(textOf(it.source ?? it.input));
     if (it.cell_type !== "code") {
       const pictures = new Map<string, string>();
       for (const [name, kinds] of Object.entries(own(it.attachments))) {
@@ -79,11 +95,18 @@ export function notebookOf(text: string): Notebook | null {
     const n = it.execution_count ?? it.prompt_number;
     const out: Output[] = [];
     for (const one of listOf(it.outputs)) {
-      const next = outputOf(own(one));
+      if (out.length >= OUTPUTS_MOST) {
+        out.push({ is: "left out", what: "More that it printed" });
+        break;
+      }
       const last = out.at(-1);
+      const isFull = last?.is === "text" && last.text.length > OUTPUT_MOST;
+      // What comes after a text that is cut already would only be thrown away.
+      if (isFull && own(one).output_type === "stream" && (own(one).name === "stderr") === last.isError) continue;
+      const next = outputOf(own(one));
       if (!next) continue;
       // A program that says a lot does so in many pieces.
-      if (next.is === "text" && last?.is === "text" && next.isError === last.isError) last.text += next.text;
+      if (next.is === "text" && last?.is === "text" && next.isError === last.isError) last.text = cut(last.text + next.text);
       else out.push(next);
     }
     return { is: "code", code, n: typeof n === "number" ? n : null, out };
@@ -102,6 +125,17 @@ export const pictureIn = ({ data, type }: { data: string; type: string }): Blob 
 
 /** Whether a Python file is a notebook of marimo. */
 export const isMarimo = (path: string, text: string) => /\.py$/i.test(path) && /^import marimo\b/m.test(text) && /^app = marimo\.App\(/m.test(text);
+/** A cell ends with what it gives to the others. */
+function withoutReturn(body: string): string {
+  const at = `\n${body}`.lastIndexOf("\nreturn");
+  return at >= 0 && /^return\b(?:[^\n(]*|\s*\([^)]*\))\s*$/.test(body.slice(at)) ? body.slice(0, Math.max(0, at - 1)) : body;
+}
+/** The text of a cell that is only words. */
+function saidIn(code: string): string | null {
+  const [lead, sign] = /^mo\.md\(\s*(?:r|f|rf|fr)?("""|''')/.exec(code) ?? [];
+  const end = sign ? code.lastIndexOf(sign) : -1;
+  return lead && end >= lead.length && /^\s*(?:,[^()]*)?\)$/.test(code.slice(end + 3).trim()) ? code.slice(lead.length, end) : null;
+}
 /** Its cells: each is a function, and what stands in it is the code. */
 export function marimoOf(text: string): Notebook {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -119,10 +153,10 @@ export function marimoOf(text: string): Notebook {
     // A text of several lines can begin at the edge, and only what marimo writes ends a cell.
     while (to < lines.length && !/^(?:@app\.|if __name__|with app\.|app = )/.test(lines[to]!)) to += 1;
     const body = (isCell || isSetup ? lines.slice(at + 1, to).map((it) => it.replace(/^ {4}/, "")) : lines.slice(from, to)).join("\n").trim();
-    const code = (isCell ? body.replace(/(?:^|\n)return\b(?:[^\n(]*|\s*\([^)]*\))\s*$/, "") : body).trim();
+    const code = cut((isCell ? withoutReturn(body) : body).trim());
     at = to - 1;
-    const words = /^mo\.md\(\s*(?:r|f|rf|fr)?("""|''')([^]*?)\1\s*(?:,[^()]*)?\)(?:\s*)$/.exec(code);
-    if (words) cells.push({ is: "words", text: words[2]!.split("\n").map((it) => it.replace(/^ {4}/, "")).join("\n").trim(), pictures: new Map() });
+    const words = saidIn(code);
+    if (words !== null) cells.push({ is: "words", text: words.split("\n").map((it) => it.replace(/^ {4}/, "")).join("\n").trim(), pictures: new Map() });
     else if (code && code !== "pass") cells.push({ is: "code", code, n: null, out: [] });
   }
   return { cells, language: "python", speaks: "Python, marimo" };

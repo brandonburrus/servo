@@ -11,7 +11,7 @@ import { Icon, Ui } from "./icons";
 import { Beside, PickedBar } from "./PickedBar";
 import { useSpot } from "./spot";
 import { useRead } from "./useBytes";
-import { Foot } from "./Zoom";
+import { Foot } from "./ZoomBox";
 
 /** The height of a row, in points, as `views.css` has it. */
 const HIGH = 30;
@@ -116,7 +116,7 @@ function Grid({ head, rows, all, numbers, sort, sortBy, spot, attach, lacks }: {
 }
 
 const Filter = ({ typed, type }: { typed: string; type: (it: string) => void }) => (
-  <label className="vwq well"><Icon of="FILTER" /><input type="text" aria-label="Filter the rows" placeholder="Filter rows" value={typed} onChange={(event) => type(event.target.value)} onKeyDown={(event) => event.key === "Escape" && typed && (event.stopPropagation(), type(""))} /></label>
+  <label className="vwq well"><Icon of="FILTER" /><input data-filter type="text" aria-label="Filter the rows" placeholder="Filter rows" value={typed} onChange={(event) => type(event.target.value)} onKeyDown={(event) => event.key === "Escape" && typed && (event.stopPropagation(), type(""))} /></label>
 );
 const counted = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
 
@@ -150,9 +150,9 @@ export function SheetView({ text, size, path, spot, at }: { text: string; size: 
 const QUIET: Spot = { top: 0, left: 0, height: 0 };
 /** The tables of a database, which are only looked at. `hasLog` says that there is more in a file beside it. */
 export function DatabaseView({ bytes, hasLog, fails }: { bytes: Bytes; hasLog: boolean; fails: (why: string) => void }) {
-  const { it, problem } = useRead(bytes, async () => {
+  const { it, problem } = useRead(bytes, async (isOver) => {
     const own = await Database.open(bytes);
-    return { own, tables: await own.tables() };
+    return { own, tables: await own.tables(isOver) };
   });
   const [name, choose] = useState<string | null>(null);
   useEffect(() => {
@@ -170,8 +170,8 @@ export function DatabaseView({ bytes, hasLog, fails }: { bytes: Bytes; hasLog: b
   return <TableRows key={table.name} own={it.own} table={table} facts={facts} above={tabs} />;
 }
 function TableRows({ own, table, facts, above }: { own: Database; table: Kept; facts: string[]; above: ReactNode }) {
-  const { it, problem } = useRead(own, async () => {
-    const { rows, hasMore } = await own.rows(table);
+  const { it, problem } = useRead(own, async (isOver) => {
+    const { rows, hasMore } = await own.rows(table, undefined, isOver);
     return { hasMore, head: table.columns.map((one) => one.name), rows: rows.map((cells, n): Row => ({ n: n + 1, cells: cells.map((one) => one ?? "") })) };
   });
   const spot = useRef({ ...QUIET });

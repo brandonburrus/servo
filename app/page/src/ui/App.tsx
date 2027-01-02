@@ -408,6 +408,9 @@ function findText(place: Place) {
   const inPanel = place.conversation;
   if (isOver(".slot.panel") && document.querySelector(IN_PANEL)) used.panel = performance.now();
   else if (isOver("main") && at && !at.isBlank) used.talk = performance.now();
+  // A table has its own search, which leaves only the rows that have it.
+  const filter = document.querySelector<HTMLInputElement>(".slot.panel:not(.shut) .pane:not(.hid) [data-filter]");
+  if (filter && !document.querySelector(IN_PANEL) && (isOver(".slot.panel") || !at || at.isBlank || (!isOver("main") && Math.max(used.panel, inPanel?.files.shownAt ?? 0) > used.talk))) return void toSearch(filter);
   if (inPanel && isInFile(inPanel, !at || at.isBlank)) {
     // An editor has a selection of its own, and draws it itself.
     const text = document.querySelector<HTMLElement>(`${IN_PANEL}.cme`) ? inPanel.files.selected : getSelection()?.toString().trim() ?? "";

@@ -31,6 +31,12 @@ const TABLES_MOST = 2000;
 const PAGES_MOST = 20_000;
 const BLOCK = 256 * 1024;
 const BLOCKS_MOST = 64;
+/** So many columns are shown, and values of one row read. */
+const COLUMNS_MOST = 500;
+/** A walk ends after so many rows and milliseconds, since many rows can stand in one place of a small file. */
+const WALK = { rows: 100_000, time: 3000 };
+/** Lets the page draw and hear. */
+const breathes = () => new Promise<void>((done) => setTimeout(done));
 
 type Value = null | number | bigint | string | Uint8Array;
 const wrong = () => new Error("The database is damaged, or it is being written");
@@ -64,15 +70,27 @@ export class Database {
     return (await held).subarray(from, from + this.size);
   }
 
-  /** The cells of the tree at `root`, in their order, until `heard` says that it is enough. */
-  private async cells(root: number, heard: (row: number | bigint, values: Value[]) => boolean): Promise<void> {
+  /** The cells of the tree at `root`, in their order, until `heard` says that it is enough. False when a limit ended it before. */
+  private async cells(root: number, isOver: () => boolean, heard: (row: number | bigint, values: Value[]) => boolean): Promise<boolean> {
+    const ends = performance.now() + WALK.time;
+    let [rows, breath] = [0, performance.now()];
+    /** Whether one more row may be read. */
+    const goes = async () => {
+      rows += 1;
+      if (performance.now() - breath > 12) {
+        await breathes();
+        breath = performance.now();
+      }
+      return !isOver() && rows <= WALK.rows && performance.now() < ends;
+    };
+    let isCut = false;
     const seen = new Set<number>();
     /** The pages to go to, the next one last. A cell of an index stands between two of them. */
     const todo: (number | (() => Promise<boolean>))[] = [root];
     while (todo.length) {
       const next = todo.pop()!;
       if (typeof next === "function") {
-        if (!(await next())) return;
+        if (!(await next())) return !isCut;
         continue;
       }
       if (seen.has(next) || seen.size >= PAGES_MOST) throw wrong();
@@ -87,15 +105,17 @@ export class Database {
       const cells = Array.from({ length: count }, (_, n) => view.getUint16(head + (isInner ? 12 : 8) + n * 2));
       if (cells.some((at) => at + 4 > page.length)) throw wrong();
       if (isInner) {
-        const inside: typeof todo = cells.flatMap((at) => [view.getUint32(at), ...(kind === 2 ? [async () => heard(0, await this.record(page, at + 4, true).then((it) => it.values))] : [])]);
+        const inside: typeof todo = cells.flatMap((at) => [view.getUint32(at), ...(kind === 2 ? [async () => ((await goes()) ? heard(0, (await this.record(page, at + 4, true)).values) : ((isCut = true), false))] : [])]);
         todo.push(...[...inside, view.getUint32(head + 8)].reverse());
         continue;
       }
       for (const at of cells) {
+        if (!(await goes())) return false;
         const { row, values } = await this.record(page, at, kind === 10);
-        if (!heard(row, values)) return;
+        if (!heard(row, values)) return true;
       }
     }
+    return true;
   }
 
   private async record(page: Uint8Array, from: number, isIndex: boolean): Promise<{ row: number | bigint; values: Value[] }> {
@@ -139,7 +159,7 @@ export class Database {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     const [end, one] = varint(bytes, 0);
     const kinds: number[] = [];
-    for (let at = one; at < Number(end) && at < bytes.length;) {
+    for (let at = one; at < Number(end) && at < bytes.length && kinds.length < COLUMNS_MOST;) {
       const [kind, more] = varint(bytes, at);
       kinds.push(Number(kind));
       at += more;
@@ -170,20 +190,23 @@ export class Database {
   }
 
   /** The tables that somebody made, without those that SQLite keeps for itself. */
-  async tables(): Promise<Table[]> {
+  async tables(isOver: () => boolean = () => false): Promise<Table[]> {
     const all: Table[] = [];
-    await this.cells(1, (_, [kind, name, , root, sql]) => {
-      if (kind === "table" && typeof name === "string" && typeof root === "number" && root > 0 && typeof sql === "string" && !name.startsWith("sqlite_")) all.push({ name, root, ...columnsIn(sql) });
+    await this.cells(1, isOver, (_, [kind, name, , root, sql]) => {
+      if (kind === "table" && typeof name === "string" && typeof root === "number" && root > 0 && typeof sql === "string" && !name.startsWith("sqlite_")) {
+        const { columns, isIndexed } = columnsIn(sql);
+        all.push({ name, root, columns: columns.slice(0, COLUMNS_MOST), isIndexed });
+      }
       return all.length < TABLES_MOST;
     });
     return all;
   }
 
   /** The first rows of `table`. */
-  async rows(table: Table, most = ROWS_MOST): Promise<Rows> {
+  async rows(table: Table, most = ROWS_MOST, isOver: () => boolean = () => false): Promise<Rows> {
     const rows: (string | null)[][] = [];
     let hasMore = false;
-    await this.cells(table.root, (row, values) => {
+    const isWhole = await this.cells(table.root, isOver, (row, values) => {
       if (rows.length >= most) {
         hasMore = true;
         return false;
@@ -191,7 +214,7 @@ export class Database {
       rows.push(table.columns.map((it, n) => (it.isRow && (values[n] ?? null) === null ? String(row) : n >= values.length ? it.other : shown(values[n]!))));
       return true;
     });
-    return { rows, hasMore };
+    return { rows, hasMore: hasMore || !isWhole };
   }
 }
 

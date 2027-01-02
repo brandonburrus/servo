@@ -8,7 +8,7 @@ import { Coming, ComingTree } from "./Coming";
 import { FileIcon } from "./FileIcon";
 import { Ui } from "./icons";
 import { useRead } from "./useBytes";
-import { Foot } from "./Zoom";
+import { Foot } from "./ZoomBox";
 
 /** What is in an archive, without any of it being unpacked to a place where it could do something. */
 export function Archive({ bytes, fails }: { bytes: Bytes; fails: (why: string) => void }) {

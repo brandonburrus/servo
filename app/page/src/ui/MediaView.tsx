@@ -6,7 +6,7 @@ import { LONGEST, peaksOf } from "../model/peaks";
 import { Line, Ui, WIDE } from "./icons";
 import { Coming } from "./Coming";
 import { useUrl } from "./useBytes";
-import { Foot } from "./Zoom";
+import { Foot } from "./ZoomBox";
 
 const Play = ({ isOn, size = 16 }: { isOn: boolean; size?: number }) => (
   <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="currentColor">

@@ -1,7 +1,55 @@
+import type { Bytes } from "./bytes";
+
 /** More dots than these are not drawn: a small file can ask for more memory than there is. */
 export const DOTS_MOST = 120_000_000;
 /** So much from the beginning of a picture says how large it is. A camera puts its own notes before that. */
 export const HEAD = 256 * 1024;
+
+/** The same of a whole file: a camera can put a lot before the size, and some formats have it further in. */
+export async function sizeOf(file: Bytes): Promise<{ width: number; height: number } | null> {
+  const head = await file.read(0, HEAD);
+  const known = sizeIn(head);
+  if (known || head.length < 30) return known;
+  const view = (it: Uint8Array) => new DataView(it.buffer, it.byteOffset, it.length);
+  if (head[0] === 0xff && head[1] === 0xd8) {
+    // Each part says how long it is, and the size stands in one of the first.
+    for (let at = 2, parts = 0; parts < 2000 && at + 9 < file.size; parts += 1) {
+      const it = await file.read(at, at + 9);
+      if (it.length < 9 || it[0] !== 0xff) return null;
+      const kind = it[1]!;
+      if (kind === 0xff) at += 1;
+      else if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) return { width: view(it).getUint16(7), height: view(it).getUint16(5) };
+      else at += 2 + Math.max(2, view(it).getUint16(2));
+    }
+    return null;
+  }
+  const isLittle = head[0] === 0x49 && head[1] === 0x49 && head[2] === 42;
+  if (isLittle || (head[0] === 0x4d && head[1] === 0x4d && head[3] === 42)) {
+    const from = view(head).getUint32(4, isLittle);
+    const list = await file.read(from, from + 2 + 12 * 200);
+    if (list.length < 2) return null;
+    const said = new Map<number, number>();
+    for (let n = 0; n < view(list).getUint16(0, isLittle) && 2 + n * 12 + 12 <= list.length; n += 1) {
+      const at = 2 + n * 12;
+      said.set(view(list).getUint16(at, isLittle), view(list).getUint16(at + 2, isLittle) === 3 ? view(list).getUint16(at + 8, isLittle) : view(list).getUint32(at + 8, isLittle));
+    }
+    const [width, height] = [said.get(256), said.get(257)];
+    return width && height ? { width, height } : null;
+  }
+  // An icon has several pictures, and each is a whole PNG or a BMP without its first bytes.
+  if (head[0] === 0 && head[1] === 0 && head[2] === 1 && head[3] === 0) {
+    let best: { width: number; height: number } | null = null;
+    for (let n = 0; n < Math.min(64, view(head).getUint16(4, true)) && 22 + n * 16 <= head.length; n += 1) {
+      const from = view(head).getUint32(6 + n * 16 + 12, true);
+      const it = await file.read(from, from + 40);
+      if (it.length < 30) return null;
+      const one = sizeIn(it) ?? { width: Math.abs(view(it).getInt32(4, true)), height: Math.abs(view(it).getInt32(8, true)) / 2 };
+      if (!best || one.width * one.height > best.width * best.height) best = one;
+    }
+    return best;
+  }
+  return null;
+}
 
 /** How large a picture says it is, before any of it is drawn. Nothing where its format is not known here. */
 export function sizeIn(it: Uint8Array): { width: number; height: number } | null {

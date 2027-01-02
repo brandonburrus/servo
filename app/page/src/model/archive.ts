@@ -117,7 +117,8 @@ class Names {
     const size = octal(head.subarray(124, 136));
     const bytes = this.longSize ?? size;
     const skip = Math.ceil(bytes / 512) * 512;
-    if (!Number.isSafeInteger(skip)) throw new Error("A part of it is damaged");
+    // One that leads back would be read for ever.
+    if (!Number.isSafeInteger(skip) || skip < 0) throw new Error("A part of it is damaged");
     if (kind === "x" || kind === "L") return { skip, reads: kind };
     const prefix = head[257] === 0x75 ? until(head.subarray(345, 500)) : "";
     const path = this.long ?? `${prefix ? `${prefix}/` : ""}${until(head.subarray(0, 100))}`;
@@ -150,7 +151,8 @@ const until = (bytes: Uint8Array) => {
 /** A number of a tar, which is written in eights, or in bytes when it is large. */
 function octal(bytes: Uint8Array): number {
   if (bytes[0]! & 0x80) return bytes.subarray(1).reduce((all, it) => all * 256 + it, 0);
-  return parseInt(words.decode(bytes).replace(/[\0 ]+/g, " ").trim() || "0", 8);
+  const text = words.decode(bytes).replace(/[\0 ]+/g, " ").trim();
+  return /^[0-7]*$/.test(text) ? parseInt(text || "0", 8) : NaN;
 }
 
 // Gzip: it has to be unpacked to be looked into
@@ -219,6 +221,10 @@ async function ofGzip(it: Bytes, head: Uint8Array, isOver: () => boolean): Promi
         if (!step) break out;
         ({ skip, reads } = step);
         if (reads && !skip) reads = null;
+        if (names.isFull) {
+          isCut = true;
+          break out;
+        }
       }
       if (isOver() || names.isFull || count > UNPACKED_MOST || performance.now() > ends) {
         isCut = true;

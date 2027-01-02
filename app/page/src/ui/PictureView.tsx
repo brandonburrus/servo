@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Bytes, sized, whole } from "../model/bytes";
 import { formatOf, typeOf } from "../model/kinds";
-import { DOTS_MOST, HEAD, sizeIn } from "../model/picture-size";
+import { DOTS_MOST, sizeOf } from "../model/picture-size";
 import { drawingOf } from "../model/preview";
 import { ComingPicture } from "./Coming";
 import { Ui } from "./icons";
 import { Segments } from "./Segments";
 import { useRead } from "./useBytes";
-import { Foot, type Ground, Stage, ZoomButtons, useZoom } from "./Zoom";
+import { Foot, type Ground, Stage, ZoomButtons, useZoom } from "./ZoomBox";
 
 interface Seen { url: string; width: number; height: number; isClear: boolean; size: number | null; format: string }
 
@@ -29,8 +29,9 @@ function usePicture(bytes: Bytes, path: string): { it: Seen | null; problem: str
   const isDrawn = /\.svg$/i.test(path);
   const { it: source, problem } = useRead(bytes, async (isOver) => {
     if (!isDrawn) {
-      const said = sizeIn(await bytes.read(0, HEAD));
-      if (said && said.width * said.height > DOTS_MOST) throw new Error(`This picture has ${said.width.toLocaleString()} × ${said.height.toLocaleString()} dots, which is too large to show here.`);
+      const said = await sizeOf(bytes);
+      if (!said) throw new Error(UNSHOWN);
+      if (said.width * said.height > DOTS_MOST) throw new Error(`This picture has ${said.width.toLocaleString()} × ${said.height.toLocaleString()} dots, which is too large to show here.`);
       const all = await whole(bytes, isOver);
       return all && { blob: new Blob([all], { type: typeOf(path) || "image/png" }), size: null };
     }

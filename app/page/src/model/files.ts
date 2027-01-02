@@ -7,7 +7,7 @@ import { type Edit, Edits } from "./edits";
 import { type FileKind, codeOf, kindOfBytes, kindOfText } from "./kinds";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
-import { isOfKeys } from "./secrets";
+import { isSecret } from "./secrets";
 import { Problem, type Server } from "./server";
 import { soonOr } from "./soon";
 import { Store } from "./store";
@@ -301,8 +301,9 @@ export class Files extends Store {
     if (this.path !== path) this.turnTo(path);
     if (!lines) return;
     this.hit = { path, lines, isShown: false };
-    // Only the source has them, and values stay hidden.
-    if (!isOfKeys(codeOf(path) ?? "")) this.asSource.set(path, true);
+    // Only the source has them.
+    this.asSource.set(path, true);
+    if (this.contentPath === path) this.keepsHidden(path, this.content);
   }
 
   /** The tabs are there at once, and each file is read when it is shown. */
@@ -609,7 +610,14 @@ export class Files extends Store {
     if (mine === this.contentOf) this.put(path, next, null);
   }
 
+  /** Values stay hidden, also when a message or a search names a line beside them. */
+  private keepsHidden(path: string, it: Content | null) {
+    const text = it?.is === "text" ? it.edit.text : it?.is === "lines" ? it.text : undefined;
+    if (this.hit?.path === path && !this.hit.isShown && text !== undefined && isSecret(text, codeOf(path) ?? "")) this.asSource.delete(path);
+  }
+
   private put(path: string, next: Content, hash: string | null) {
+    this.keepsHidden(path, next);
     const { root, content: old } = this;
     this.content = next;
     this.contentPath = path;

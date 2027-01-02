@@ -76,3 +76,28 @@ test("a picture that a command changed shows before and after", { timeout: 60_00
     await says(app, "API_KEY=");
     expect(await app.page.run(() => document.body.innerText.includes("sk_test"))).toBe(false);
   }));
+
+test("a file that is written again shows as it is now, and a search finds in it", { timeout: 60_000 }, () =>
+  inApp({ files: { "a.pdf": sample("limits.pdf"), "b.ipynb": sample("latency.ipynb"), "c.csv": "key,plan\na,Free\nb,Team\n" } }, async (app) => {
+    app.shell.menu("files");
+    await app.click(".nd", "a.pdf");
+    await says(app, "of 4");
+    await shown(app, "a page is drawn", ".vwpg canvas");
+    writeFileSync(join(app.world.project, "a.pdf"), readFileSync(new URL("../test/files/one-page.pdf", import.meta.url)));
+    await says(app, "of 1");
+    await shown(app, "its page is drawn", ".vwpg canvas");
+    await app.click(".nd", "b.ipynb");
+    await says(app, "How slow are the");
+    await app.hover(".vwnb");
+    app.shell.menu("find");
+    await app.box(".findf input");
+    await app.page.type("groupby");
+    await says(app, "1 of 1");
+    await app.page.press("Escape");
+    await app.click(".nd", "c.csv");
+    await shown(app, "a row", ".vwb td", "Team");
+    await app.hover(".vwb td");
+    app.shell.menu("find");
+    await app.page.type("Free");
+    await app.gone(".vwb td", "Team");
+  }));

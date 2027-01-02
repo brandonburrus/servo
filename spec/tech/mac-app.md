@@ -911,7 +911,7 @@ with `1 of 3` when more wait. The row under the field, with the model and the mo
   changed has its mark in the tree and beside its lines. What changes on the disk is read again.
 - **`Find a file` stands at the bottom of the tree.** What it finds takes the place of the tree: at most 100 files, those whose name begins with the text first, then those that have it in their name, then in
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
-- **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
+- **`⌘F` finds text in the file**, also in a notebook and a formatted one, and filters a table, and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
   stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
 - **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the search of the sidebar, and the field of
   the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
@@ -958,7 +958,7 @@ A line under each has its facts at the left, and what can be done with it at the
 | SQLite | Its tables, the first 1,000 rows of each, and a filter. It is never written. It says so when SQLite keeps newer changes in a file beside it |
 | Font | A sentence that can be changed, in four sizes, and its letters |
 | ZIP, TAR, gzip, and formats made of them | The names and sizes of what is inside |
-| JSON, YAML, patches, logs, diagrams, HTML, files with keys | As [replies](#markdown) show them, with values of keys hidden until they are asked for. `Changes` hides them too |
+| JSON, YAML, patches, logs, diagrams, HTML, files with keys | As [replies](#markdown) show them, with values of keys hidden until they are asked for, also in a file whose name says nothing of keys. `Changes` hides them too, and a link or a search that leads into such a file does not show them |
 | Anything else | Its name, format, and size, with a button that shows it in Finder |
 
 - **In `Changes`**, two pictures stand side by side, under a slider, or fade into each other, and zoom as one. Tables are compared by value, and rows that stayed the same are counted. Any other file that is no text has `Before` and `After`. What was
@@ -966,9 +966,10 @@ A line under each has its facts at the left, and what can be done with it at the
 - **A file comes [in parts](rpc.md#about-files)**, so a PDF, a database, and an archive are read only where somebody looks. What plays comes whole, at most 256 MB for sound and 512 MB for video.
 - **An archive is only listed.** Nothing in it is opened or written anywhere, and no archive inside it is looked into. A ZIP is listed by its index, at most 16 MB of it, without unpacking. What is packed as a whole, such as `.tar.gz`, is unpacked as a
   stream that is thrown away, and stops at 20,000 files, 512 MB, or 5 seconds. Sizes that a file claims are shown and never used to take memory.
-- **Every other reader has limits too**, since any of these files can be made to do harm. A picture may have 120 million dots, and its size is read before it is drawn. A table has 200,000 rows and 500 columns. A reader that reaches a limit shows what it has and says
+- **Every other reader has limits too**, since any of these files can be made to do harm. A picture may have 120 million dots, and one whose size can't be read first isn't drawn. A table has 200,000 rows and 500 columns, a PDF 10,000 pages, and one output of a notebook 100,000 letters. A walk through a database ends after 3 seconds, and lets
+  the page draw meanwhile. A reader that reaches a limit shows what it has and says
   so, and one that can't go on shows the card for any other file with the reason.
-- **A PDF is read in a worker of its own that can reach no network**, runs no script of the file, has no forms made with XFA, and is ended when it says nothing for 30 seconds. A link opens as one in a reply does.
+- **A PDF is read in a worker of its own that can reach no network**, runs no script of the file, has no forms made with XFA, and is ended when it has not answered for 45 seconds. A link opens as one in a reply does.
 - **Nothing of a file becomes part of the page.** An SVG is drawn only as a picture, HTML only in the frame for [pages in replies](#markdown), and the HTML of a notebook is read for the text in its tables.
 
 ### Editing a file

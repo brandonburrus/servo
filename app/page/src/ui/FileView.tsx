@@ -16,6 +16,7 @@ import { Picture } from "./PictureView";
 import { PullsNear } from "./PullLinks";
 import { Code } from "./Rich";
 import { DatabaseView, SheetView } from "./TableView";
+import { isSecret } from "../model/secrets";
 import { useRead } from "./useBytes";
 
 const PdfView = lazy(() => import("./PdfView"));
@@ -79,8 +80,9 @@ export function formOf(path: string, text: string): Formed | null {
     return notebook && { is, notebook };
   }
   if (isMarimo(path, text)) return { is: "notebook", notebook: marimoOf(text) };
-  const language = codeOf(path);
-  if (!language) return null;
+  const language = codeOf(path) ?? "";
+  // A file whose name says nothing can have a key in it.
+  if (!language) return isSecret(text, "") ? { is: "code", kind: "secret", language } : null;
   if (isDrawn(language)) return { is: "code", kind: null, language };
   const kind = kindOf(text, language);
   return showsAs(kind) ? { is: "code", kind, language } : null;
@@ -95,7 +97,7 @@ export function TextView({ form, text, path, at, desk, spot, scrolled }: { form:
   switch (form.is) {
     case "table": return <SheetView text={text} size={size} path={path} spot={spot} at={at} />;
     case "svg": return <FileView is="svg" bytes={bytes!} path={path} at={at} spot={spot} />;
-    case "notebook": return <NotebookView it={form.notebook} size={size} spot={spot} />;
+    case "notebook": return <NotebookView it={form.notebook} size={size} scrolled={scrolled} />;
     case "code": return scrolled(
       <PullsNear.Provider value={near}><Entire.Provider value>
         {form.kind ? <Special kind={form.kind} code={text.replace(/\n$/, "")} language={form.language} title={null} isNamed /> : <Code code={text.replace(/\n$/, "")} language={form.language} />}

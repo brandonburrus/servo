@@ -5,8 +5,8 @@ import { FILES_MOST, listed, rowsIn } from "../src/model/archive";
 import { type Bytes, before, held, opened, sized, whole } from "../src/model/bytes";
 import { codeOf, kindOfBytes } from "../src/model/kinds";
 import { isMarimo, marimoOf, notebookOf } from "../src/model/notebook";
-import { sizeIn } from "../src/model/picture-size";
-import { withoutValues } from "../src/model/secrets";
+import { sizeIn, sizeOf } from "../src/model/picture-size";
+import { linesFrom, withoutValues } from "../src/model/secrets";
 import { changesIn, numbersIn, seen, sheetOf } from "../src/model/values";
 import { Database, columnsIn } from "../src/model/sqlite";
 
@@ -357,4 +357,93 @@ test("a change of a file with keys can show without their values, line by line",
   expect(hunk!.lines.map((it) => it.side)).toEqual(["both", "before", "after"]);
   expect(JSON.stringify(hunk)).not.toContain("sk_test");
   expect(hunk!.lines[1]!.text).toMatch(/^API_KEY=/);
+});
+
+describe("a file that is made to keep the app busy", () => {
+  const withSize = (size: string) => {
+    const head = tarred("a", "x");
+    head.write(size.padEnd(12, "\0"), 124);
+    head.write("        ", 148);
+    head.write(`${head.subarray(0, 512).reduce((a, b) => a + b, 0).toString(8).padStart(6, "0")}\0 `, 148);
+    return tar(head);
+  };
+  test("is a tar that leads back to its beginning", async () => {
+    const bad = withSize("-0001000");
+    await expect(listed(held(bad), () => false)).rejects.toThrow("damaged");
+    await expect(listed(held(gzipSync(bad)), () => false)).rejects.toThrow("damaged");
+  });
+  test("is a database with many rows in one place", async () => {
+    const page = Buffer.alloc(65_536);
+    page.write("SQLite format 3\0", 0, "latin1");
+    page.writeUInt16BE(1, 16);
+    const count = 16_000;
+    page[100] = 13;
+    page.writeUInt16BE(count, 103);
+    for (let n = 0; n < count; n += 1) page.writeUInt16BE(33_000, 108 + n * 2);
+    // One record of 30,000 bytes, which has nothing but empty values.
+    page.set([0x81, 0xea, 0x30, 1, 0x81, 0xea, 0x2f], 33_000);
+    const began = performance.now();
+    const beats: number[] = [];
+    const timer = setInterval(() => beats.push(performance.now()), 20);
+    await (await Database.open(held(page))).tables();
+    clearInterval(timer);
+    expect(performance.now() - began).toBeLessThan(5000);
+    // The page can draw and hear meanwhile.
+    if (performance.now() - began > 300) expect(beats.length).toBeGreaterThan(5);
+    const left = performance.now();
+    await (await Database.open(held(page))).tables(() => true);
+    expect(performance.now() - left).toBeLessThan(200);
+  });
+  test("is a notebook with signs that never end, or with a lot of output", () => {
+    const out = (text: string) => ({ output_type: "stream", name: "stdout", text });
+    const began = performance.now();
+    const it = notebookOf(JSON.stringify({ cells: [
+      { cell_type: "code", source: "", outputs: [out("\u001b]".repeat(1_000_000))] },
+      { cell_type: "code", source: "", outputs: Array.from({ length: 5000 }, () => out("y".repeat(1000))) },
+      { cell_type: "code", source: "", outputs: Array.from({ length: 5000 }, () => ({ output_type: "error", ename: "a", evalue: "b" })).flatMap((one) => [one, out("z")]) },
+      { cell_type: "code", source: "", outputs: [{ output_type: "display_data", data: { "text/html": `<table>${"<style ".repeat(10_000)}${" ".repeat(20_000)}` } }] },
+    ] }))!;
+    marimoOf(`import marimo\napp = marimo.App()\n@app.cell\ndef _():\n${"    return (\n".repeat(200_000)}`);
+    marimoOf(`import marimo\napp = marimo.App()\n@app.cell\ndef _():\n    mo.md("""${'""",'.repeat(200_000)}`);
+    expect(performance.now() - began).toBeLessThan(2500);
+    const [, long, many] = it.cells.map((one) => (one.is === "code" ? one.out : []));
+    expect(long).toHaveLength(1);
+    expect(long![0]!.is === "text" && long![0]!.text.length).toBeLessThan(101_000);
+    expect(many!.length).toBeLessThanOrEqual(201);
+  });
+});
+
+test("the size of a picture is found behind anything that a camera writes before it", async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), ...Array.from({ length: 5 }, () => Buffer.concat([Buffer.from([0xff, 0xe1, 0xff, 0xff]), Buffer.alloc(65_533)])), Buffer.from([0xff, 0xc0, 0, 17, 8, 0xff, 0xff, 0xff, 0xff]), Buffer.alloc(40)]);
+  expect(sizeIn(jpeg.subarray(0, 256 * 1024))).toBeNull();
+  expect(await sizeOf(held(jpeg))).toEqual({ width: 65_535, height: 65_535 });
+  const tiff = Buffer.alloc(80);
+  tiff.write("II*\0", 0, "latin1");
+  tiff.writeUInt32LE(8, 4);
+  tiff.writeUInt16LE(2, 8);
+  for (const [n, tag, size] of [[0, 256, 90_000], [1, 257, 80_000]] as const) {
+    tiff.writeUInt16LE(tag, 10 + n * 12);
+    tiff.writeUInt16LE(4, 12 + n * 12);
+    tiff.writeUInt32LE(size, 18 + n * 12);
+  }
+  expect(await sizeOf(held(tiff))).toEqual({ width: 90_000, height: 80_000 });
+  const png = readFileSync(new URL("../src/host/samples/dashboard.png", import.meta.url));
+  const icon = Buffer.alloc(22);
+  icon.writeUInt16LE(1, 2);
+  icon.writeUInt16LE(1, 4);
+  icon.writeUInt32LE(22, 18);
+  expect(await sizeOf(held(Buffer.concat([icon, png])))).toEqual({ width: 1280, height: 800 });
+  expect(await sizeOf(of("nothing that has a size, and long enough"))).toBeNull();
+});
+
+test("a changed password on a line of its own is hidden on both sides", () => {
+  const line = (side: "both" | "before" | "after", text: string) => ({ side, text });
+  const whole = { before: 1, after: 1, lines: [line("both", "machine x login me password"), line("before", "oldpass"), line("after", "NEWPASS"), line("both", "machine y login me")] };
+  const [hidden] = withoutValues([whole], "netrc");
+  expect(hidden!.lines.map((it) => it.text)).toEqual(["machine x login me password", "••••••••••", "••••••••••", "machine y login me"]);
+  // The word can be just outside of what is near a change.
+  const near = { before: 2, after: 2, lines: whole.lines.slice(1) };
+  expect(JSON.stringify(linesFrom(hidden!, [near]))).not.toMatch(/oldpass|NEWPASS/);
+  const alone = { before: 9, after: 9, lines: [line("both", "secret1"), line("before", "machine a"), line("after", "machine b")] };
+  expect(JSON.stringify(withoutValues([alone], "netrc"))).not.toContain("secret1");
 });

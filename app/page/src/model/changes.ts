@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Diff, type Picked, languageOf } from "./diff";
 import { type Bytes, before } from "./bytes";
 import { codeOf } from "./kinds";
-import { isOfKeys, withoutValues } from "./secrets";
+import { isSecret, linesFrom, withoutValues } from "./secrets";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
@@ -332,9 +332,13 @@ export function shownOf(it: Servo.FileDiff, file: { path: string; status: Servo.
     const language = languageOf(file.path);
     const hasAll = all?.kind === "hunks" && all.hunks.length === 1;
     const of = (hunks: Servo.Hunk[], near: Servo.Hunk[]) => (hasAll ? new Diff(hunks, language, near) : new Diff(near, language));
-    const code = codeOf(file.path);
     const every = hasAll ? all.hunks : [];
-    return { is: "lines", diff: of(every, it.hunks), ...(code && isOfKeys(code) ? { hidden: of(withoutValues(every, code), withoutValues(it.hunks, code)) } : {}) };
+    const code = codeOf(file.path) ?? "";
+    const diff = of(every, it.hunks);
+    // A key can also stand in a file whose name doesn't say so.
+    if (!isSecret((hasAll ? every : it.hunks).flatMap((hunk) => hunk.lines.map((line) => line.text)).join("\n"), code)) return { is: "lines", diff };
+    const hidden = withoutValues(every, code);
+    return { is: "lines", diff, hidden: of(hidden, hidden[0] ? linesFrom(hidden[0], it.hunks) : withoutValues(it.hunks, code)) };
   }
   return {
     is: "words", isBinary: it.kind === "binary",
