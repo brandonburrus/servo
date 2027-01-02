@@ -1,10 +1,9 @@
-import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Mention, Said } from "../model/mention";
 import type { How } from "../model/names";
 import { keyed } from "../model/system";
 import { Field, type FieldHandle } from "./Field";
-import { Lights } from "./Lights";
 import { Icon, Line, Ui } from "./icons";
 import type { Format } from "./page-format";
 
@@ -36,11 +35,16 @@ const LINES: { id: Format; name: string; key: string; type: string }[] = [
   { id: "text", name: "Text", key: "⌥⌘0", type: "" }, { id: "h1", name: "Title", key: "⌥⌘1", type: "#" },
   { id: "h2", name: "Heading", key: "⌥⌘2", type: "##" }, { id: "h3", name: "Small heading", key: "⌥⌘3", type: "###" },
 ];
+/** The layouts that are compared. */
+type Layout = "page" | "grown" | "sheet";
+const layoutNow = (): Layout => { const it = (window as { layout?: Layout }).layout; return it ?? "page"; };
+/** What has a button of its own where there is little room. The others are in the menu. */
+const FEW = new Set<Format>(["strong", "emphasized", "underlined", "code", "bullets", "tasks"]);
 const NARROW = "M14.500 1.500 9.500 6.500M9.500 2.500v4h4M1.500 14.500l5-5M2.500 9.500h4v4";
 
 interface PageProps {
   from: RefObject<HTMLElement | null>; field: RefObject<FieldHandle | null>; close: () => void; send: () => void; attach: () => void;
-  offered: ReactNode; attached: ReactNode; mic: ReactNode; title: string | null; isEmpty: boolean; way: string;
+  offered: ReactNode; attached: ReactNode; mic: ReactNode; isEmpty: boolean; way: string;
   text: string; named: (text: string) => Said[]; open: (it: Mention) => void; pasted: (data: DataTransfer) => boolean;
   list: string | undefined; moved: (caret: number) => void; pressed: (event: KeyboardEvent) => boolean;
   change: (text: string, caret: number, how: How | "undone") => void;
@@ -49,6 +53,15 @@ interface PageProps {
 /** The message on a page of its own, with every format as a button that says how it is typed. */
 export function PromptPage(props: PageProps) {
   const own = useRef<HTMLDivElement>(null);
+  const [layout] = useState(layoutNow);
+  const [place] = useState((): CSSProperties => {
+    const all = document.querySelector(".sv")!.getBoundingClientRect();
+    const field = props.from.current!.getBoundingClientRect();
+    if (layout === "sheet") return {};
+    if (layout === "grown") return { left: field.left - all.left, width: field.width, top: 56, bottom: all.bottom - field.bottom };
+    const side = document.querySelector(".side")?.getBoundingClientRect();
+    return { left: side && side.width > 60 && side.right > 60 ? side.right - all.left : 0, right: 0, top: 0, bottom: 0 };
+  });
   const [on, setOn] = useState<Format[]>([]);
   const [isPlain, setPlain] = useState(false);
   const [isOpen, setOpen] = useState(false);
@@ -76,70 +89,69 @@ export function PromptPage(props: PageProps) {
     wait.current = window.setTimeout(() => setTip({ it, x: at.offsetLeft + at.offsetWidth / 2 }), tip ? 0 : 320);
   };
   const leaves = () => { clearTimeout(wait.current); wait.current = window.setTimeout(() => setTip(null), 90); };
-  return createPortal(
-    <div
-      ref={own} className="ppage" role="dialog" aria-modal="true" aria-label="Message"
-      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (isOpen) setOpen(false); else leave(); } }}
-    >
-      <header className="pphead"><Lights margin={0} />
-        <div className="pptitle"><b>Message</b>{props.title && <span className="cut">{props.title}</span>}</div>
-        <div className="pptools" role="toolbar" aria-label="Formatting" onMouseDown={(event) => event.preventDefault()}>
-          <span className="ppstyle">
-            <button type="button" className={`ppst ${isOpen ? "on" : ""}`} aria-expanded={isOpen} aria-label={`Kind of line: ${style.name}`} onClick={() => setOpen(!isOpen)}><span>{style.name}</span><Ui of="chevron-down" size={12} color="var(--dim)" /></button>
-            {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
-            <div className={`glass pop ${isOpen ? "on" : ""}`} role="menu" inert={!isOpen}>
-              {LINES.map((it) => <button key={it.id} type="button" role="menuitemradio" aria-checked={it === style} className="opt" onClick={() => format(it.id)}><span className={`pl-${it.id}`}>{it.name}</span><code>{it.type}</code><kbd>{keyed(it.key)}</kbd></button>)}
-            </div>
-          </span>
-          {TOOLS.map((group, n) => (
-            <span key={n} className="ppg">
-              {group.map((it) => (
-                <button key={it.id} type="button" data-of={it.id} className={`ib ppb ${on.includes(it.id) ? "on" : ""}`} aria-label={it.name} aria-pressed={on.includes(it.id)} onClick={() => format(it.id)} onMouseEnter={points(it)} onMouseLeave={leaves} onFocus={points(it)} onBlur={leaves}><Line d={it.d} /></button>
-              ))}
-            </span>
-          ))}
-          {tip && (
-            <div className="pptip" role="tooltip" style={{ left: tip.x }}>
-              <div><b>{tip.it.name}</b>{tip.it.key && <kbd>{keyed(tip.it.key)}</kbd>}</div>
-              {tip.it.why && <p>{tip.it.why}</p>}
-              <div className="ppty"><span>Or type</span><code>{tip.it.type}</code></div>
-              {tip.it.shows && <div className="ppty"><span>To get</span><span className="ppsh">{tip.it.shows}</span></div>}
-            </div>
-          )}
+  const button = (it: Tool) => (
+    <button key={it.id} type="button" data-of={it.id} className={`ib ppb ${on.includes(it.id) ? "on" : ""}`} aria-label={it.name} aria-pressed={on.includes(it.id)} onClick={() => format(it.id)} onMouseEnter={points(it)} onMouseLeave={leaves} onFocus={points(it)} onBlur={leaves}><Line d={it.d} /></button>
+  );
+  const isGrown = layout === "grown";
+  const inRow = isGrown ? TOOLS.map((group) => group.filter((it) => FEW.has(it.id))).filter((it) => it.length) : TOOLS;
+  const inMenu = isGrown ? TOOLS.flat().filter((it) => !FEW.has(it.id)) : [];
+  const tools = (
+    <div className="pptools" role="toolbar" aria-label="Formatting" onMouseDown={(event) => event.preventDefault()}>
+      <span className="ppstyle">
+        <button type="button" className={`ppst ${isOpen ? "on" : ""}`} aria-expanded={isOpen} aria-label={isGrown ? "More formatting" : `Kind of line: ${style.name}`} onClick={() => { setTip(null); setOpen(!isOpen); }}>{isGrown ? <span className="ppaa">Aa</span> : <span>{style.name}</span>}<Ui of="chevron-down" size={12} color="var(--dim)" /></button>
+        {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
+        <div className={`glass pop ${isOpen ? "on" : ""}`} role="menu" inert={!isOpen}>
+          {LINES.map((it) => <button key={it.id} type="button" role="menuitemradio" aria-checked={it === style} className="opt" onClick={() => format(it.id)}><span className={`pl-${it.id}`}>{it.name}</span><code>{it.type}</code><kbd>{keyed(it.key)}</kbd></button>)}
+          {inMenu.length > 0 && <hr />}
+          {inMenu.map((it) => <button key={it.id} type="button" role="menuitem" className="opt ppo" onClick={() => format(it.id)}><Line d={it.d} size={15} color="var(--dim)" /><span>{it.name}</span><code>{it.type}</code><kbd>{it.key ? keyed(it.key) : ""}</kbd></button>)}
         </div>
-        <div className="ppright">
-          <button type="button" className={`ppmd ${isPlain ? "on" : ""}`} aria-pressed={isPlain} title="Show the text as it is sent" onClick={() => { setPlain(!isPlain); props.field.current?.focus(); }}><Line size={15} d="M2.670 3.700h10.660A1.330 1.330 0 0 1 14.670 5v6a1.330 1.330 0 0 1-1.340 1.300H2.670A1.330 1.330 0 0 1 1.330 11V5a1.330 1.330 0 0 1 1.340-1.300M4 10V6l1.700 2L7.400 6v4M11 6v4M9.400 8.500 11 10l1.600-1.500" /><span>Markdown</span></button>
-          <button type="button" className="ib" aria-label="Back to the conversation" title={keyed("Back to the conversation  Esc")} onClick={leave}><Line d={NARROW} /></button>
+      </span>
+      {inRow.map((group, n) => <span key={n} className="ppg">{group.map(button)}</span>)}
+      {tip && (
+        <div className="pptip" role="tooltip" style={{ left: tip.x }}>
+          <div><b>{tip.it.name}</b>{tip.it.key && <kbd>{keyed(tip.it.key)}</kbd>}</div>
+          {tip.it.why && <p>{tip.it.why}</p>}
+          <div className="ppty"><span>Or type</span><code>{tip.it.type}</code></div>
+          {tip.it.shows && <div className="ppty"><span>To get</span><span className="ppsh">{tip.it.shows}</span></div>}
         </div>
-      </header>
-      <div className={`ppbody fbox ${isPlain ? "plain" : ""}`} onMouseDown={(event) => { if ((event.target as Element).closest(".mdin,button")) return; event.preventDefault(); props.field.current?.focus(); }}>
-        <div className="ppcol">
-          <Field
-            handle={props.field} text={props.text} hint="Write your message" named={props.named} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
-            page={{ told: (it) => setOn((was) => (was.join() === it.on.join() ? was : it.on)), isPlain }}
-            press={(event) => {
-              if (props.pressed(event)) { event.stopPropagation(); return true; }
-              if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return false;
-              if (!props.isEmpty) void moves(false).finished.then(props.send);
-              return true;
-            }}
-          />
-        </div>
+      )}
+    </div>
+  );
+  const raw = <button type="button" className={`ib ppmd ${isPlain ? "on" : ""}`} aria-pressed={isPlain} aria-label="Show the text as it is sent" title="Show the text as it is sent" onClick={() => { setPlain(!isPlain); props.field.current?.focus(); }}><Line d="M2.670 3.700h10.660A1.330 1.330 0 0 1 14.670 5v6a1.330 1.330 0 0 1-1.340 1.300H2.670A1.330 1.330 0 0 1 1.330 11V5a1.330 1.330 0 0 1 1.340-1.300M4 10V6l1.700 2L7.400 6v4M11 6v4M9.400 8.500 11 10l1.600-1.500" /></button>;
+  const shut = <button type="button" className="ib ppshut" aria-label="Make it small again" title={keyed("Make it small again  Esc")} onClick={leave}><Line d={NARROW} size={15} /></button>;
+  const plus = <button type="button" className="ib rd" aria-label="Add a file or image" title="Add a file or image" onClick={props.attach}><Icon of="PLUS" /></button>;
+  const sends = (
+    <>{props.mic}<button type="button" className={`send ${props.isEmpty ? "quiet" : props.way}`} aria-label="Send" title={keyed("Send  ⌘↩")} aria-disabled={props.isEmpty} onClick={() => !props.isEmpty && void moves(false).finished.then(props.send)}><span className="i1"><Icon of="UP" /></span></button></>
+  );
+  const words = (
+    <div className="ppbody" onMouseDown={(event) => { if ((event.target as Element).closest(".mdin,button")) return; event.preventDefault(); props.field.current?.focus(); }}>
+      <div className="ppcol">
+        <Field
+          handle={props.field} text={props.text} hint="Write your message" named={props.named} open={props.open} pasted={props.pasted} list={props.list} moved={props.moved} change={props.change}
+          page={{ told: (it) => setOn((was) => (was.join() === it.on.join() ? was : it.on)), isPlain }}
+          press={(event) => {
+            if (props.pressed(event)) { event.stopPropagation(); return true; }
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return false;
+            if (!props.isEmpty) void moves(false).finished.then(props.send);
+            return true;
+          }}
+        />
       </div>
-      <footer className="ppfoot fbox">
-        <div className="ppcol">
-          {props.offered}
-          <div className="ppatt">{props.attached}</div>
-          <div className="pprow">
-            <button type="button" className="ib rd" aria-label="Add a file or image" title="Add a file or image" onClick={props.attach}><Icon of="PLUS" /></button>
-            <span className="ppgap" />
-            {props.mic}
-            <kbd>{keyed("⌘↩")}</kbd>
-            <button type="button" className={`send ${props.isEmpty ? "quiet" : props.way}`} aria-label="Send" title={keyed("Send  ⌘↩")} aria-disabled={props.isEmpty} onClick={() => !props.isEmpty && void moves(false).finished.then(props.send)}><span className="i1"><Icon of="UP" /></span></button>
-          </div>
-        </div>
-      </footer>
-    </div>,
+    </div>
+  );
+  return createPortal(
+    <>
+      {layout === "sheet" && <div className="ppdim" onMouseDown={leave} />}
+      <div
+        ref={own} className={`ppage fbox l-${layout} ${isGrown ? "glass field" : ""} ${isPlain ? "plain" : ""}`} role="dialog" aria-label="Message" style={place}
+        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (isOpen) setOpen(false); else leave(); } }}
+      >
+        {layout === "sheet" ? <div className="ppbar">{plus}{tools}{raw}<span className="ppgap" />{shut}{sends}</div> : shut}
+        {words}
+        <div className="ppunder">{props.offered}{props.attached}</div>
+        {layout !== "sheet" && <div className={`ppbar ${isGrown ? "" : "glass field"}`}>{plus}{tools}{raw}<span className="ppgap" />{sends}</div>}
+      </div>
+    </>,
     document.querySelector(".sv")!,
   );
 }

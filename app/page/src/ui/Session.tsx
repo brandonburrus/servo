@@ -547,7 +547,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
         <AttachedRow at={at} />
         {(isLong && !isBang) && <button type="button" className="ib rd widen" aria-label="Write in a full page" title={keyed("Write in a full page  ⇧⌘E")} onClick={() => setPage(true)}><Line d={WIDE} size={15} /></button>}
         {isPage && <PromptPage
-          from={box} field={field} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />} title={at.title ?? null}
+          from={box} field={field} close={closes} offered={<Offered finder={finder} />} attached={<AttachedRow at={at} />}
           attach={() => void at.chooseFiles()} send={() => { send(); closes(); }} isEmpty={isEmpty} way={way ?? ""}
           mic={<Microphone dictation={dictation} press={dictate} isEmpty={!draft} />}
           text={draft} named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
