@@ -412,6 +412,9 @@ impl SessionCanvases for Keeps {
     fn set_icon(&self, _: &SessionCtx, _: connection::SetCanvasIcon) -> Result<()> {
         Ok(())
     }
+    fn allow(&self, _: &SessionCtx, _: connection::AllowCanvasSite) -> Result<()> {
+        Ok(())
+    }
     fn keep_drawing(&self, _: &SessionCtx, _: connection::KeepDrawing) -> Result<()> {
         Ok(())
     }

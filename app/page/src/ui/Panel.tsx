@@ -239,7 +239,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : <Changes at={at} place={place} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
-        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} />
+        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} isWide={isWide} flipWide={flipWide} />
       </aside>
       {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");

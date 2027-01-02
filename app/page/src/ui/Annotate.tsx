@@ -1,9 +1,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Browser, Leaf } from "../model/browser/browser";
-import type { Box, Mark, Thing, Tool } from "../model/browser/marks";
-import type { Tab } from "../model/browser/tab";
+import type { Box, Mark, Markable, Thing, Tool } from "../model/browser/marks";
 import type { Conversation } from "../model/conversation";
-import { covered } from "../model/pictures";
+import { type Shot as Cut, covered } from "../model/pictures";
 import { Problem } from "../model/server";
 import { spelled } from "../model/seen";
 import type icons from "../design/ui.json";
@@ -23,9 +21,9 @@ const LOOKS = 250;
 const OLD = 2500;
 
 type Point = [x: number, y: number];
-/** The page as it was a moment ago. */
+/** The page as it was a moment ago. One that is seen by itself has no picture here. */
 interface Shot {
-  picture: ImageBitmap;
+  picture: ImageBitmap | null;
   scroll: Point;
   dots: { tag: string; box: Box }[];
 }
@@ -53,13 +51,16 @@ const grown = ({ x, y, width, height }: Box, by: number): Box => {
 const placeOf = ({ x, y, width, height }: Box, [left, top]: Point, room = 0): CSSProperties =>
   ({ left: x - left - room, top: y - top - room, width: width + 2 * room, height: height + 2 * room });
 
-/** The page's picture with what the owner marks on it. The page itself is out of sight meanwhile, and gets no clicks. */
-export function Marking({ at, browser, leaf, tool, isReady }: {
-  at: Conversation; browser: Browser; leaf: Leaf; tool: Tool;
+/**
+ * What the owner marks on a page. The page gets no clicks meanwhile. One of the browser would lie over this, so
+ * its picture is here and it is out of sight itself. A canvas is seen through this.
+ */
+export function Marking({ at, page: tab, tool, isReady = () => {} }: {
+  at: Conversation; page: Markable; tool: Tool;
   /** There is something to see here, so the page can go. */
-  isReady: () => void;
+  isReady?: () => void;
 }) {
-  const tab = leaf.tab!;
+  const { pageMarks } = at;
   const own = useRef<HTMLDivElement>(null);
   const [shot, setShot] = useState<Shot | null>(null);
   const [hover, setHover] = useState<Thing | null>(null);
@@ -79,9 +80,9 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
         const stamp = (await tab.stamp()) ?? "";
         if (isOn && (stamp !== last || Date.now() - lastAt > OLD)) {
           const scroll = (await tab.scrolled()) ?? [0, 0];
-          const [picture, dots] = await Promise.all([tab.picture().then(createImageBitmap).catch(() => null), tab.dots()]);
+          const [picture, dots] = await Promise.all([tab.picture?.().then(createImageBitmap).catch(() => null) ?? null, tab.dots()]);
           if (!isOn) return picture?.close();
-          if (picture) {
+          if (picture || !tab.picture) {
             setShot({ picture, scroll, dots: dots ?? [] });
             isReady();
           }
@@ -107,11 +108,11 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
     setAbout(null);
     setHover(null);
     setPen(null);
-  }, [tool, leaf.address]);
+  }, [tool, tab.address]);
 
   const scroll = shot?.scroll ?? [0, 0];
   // The page is not zoomed with the window. Everything in here is laid out in its sizes, and made smaller again.
-  const zoom = own.current ? zoomAt(own.current) : 1;
+  const zoom = tab.picture && own.current ? zoomAt(own.current) : 1;
   const pointOf = (event: React.MouseEvent): Point => {
     const { left, top } = own.current!.getBoundingClientRect();
     return [(event.clientX - left) * zoom, (event.clientY - top) * zoom];
@@ -162,17 +163,20 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
   const adds = async (it: About, note: string | null) => {
     closes();
     const { kind, name, box, thing, path } = it;
-    if (it.edits) return browser.marks.change(it.edits, note!);
-    const mark = { kind, name, what: thing?.what ?? name, note, address: leaf.address, box, ...(thing ? { thing } : {}), ...(path ? { path } : {}) };
+    if (it.edits) return pageMarks.change(it.edits, note!);
+    const mark = { kind, name, what: thing?.what ?? name, note, address: tab.address, box, ...(thing ? { thing } : {}), ...(path ? { path } : {}) };
     if (thing) {
-      const { tag } = browser.marks.add(mark);
+      const { tag } = pageMarks.add(mark);
       if (note === null) at.puts(`#${tag} `);
       return;
     }
     const cut = grown(box, kind === "draw" ? 24 : 0);
-    const [holds, picture] = await Promise.all([tab.within(cut), pictureOf(tab, cut, path).catch(() => null)]);
-    browser.marks.add({ ...mark, holds: holds ?? [], ...(picture ? { picture } : {}) });
-    if (!picture) at.say(new Problem(`${name} goes without a picture`, "The page kept changing while it was taken.", "warning"));
+    const [holds, within, picture] = await Promise.all([
+      tab.within(cut), tab.around?.(cut), tab.cutOut && pictureOf(await tab.cutOut(cut).catch(() => null), cut, path).catch(() => null),
+    ]);
+    pageMarks.add({ ...mark, holds: holds ?? [], ...(within ? { within } : {}), ...(picture ? { picture } : {}) });
+    // Servo can read what a canvas is made of, so that one needs none.
+    if (!picture && tab.cutOut) at.say(new Problem(`${name} goes without a picture`, "The page kept changing while it was taken.", "warning"));
   };
 
   const drag = pen && tool === "area" ? around([pen[0]!, pen.at(-1)!]) : about?.kind === "area" ? about.box : null;
@@ -196,7 +200,7 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
       onMouseUp={ends}
       onClick={(event) => tool === "element" && !about && void picks(pointOf(event))}
     >
-      {shot && <Picture of={shot.picture} style={tab.sized ? { width: tab.sized[0], height: tab.sized[1] } : {}} />}
+      {shot?.picture && <Picture of={shot.picture} style={tab.sized ? { width: tab.sized[0], height: tab.sized[1] } : {}} />}
       {shot?.dots.map(({ tag, box }) => {
         const n = mine.findIndex((it) => it.tag === tag);
         const it = mine[n];
@@ -220,7 +224,7 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
       {about?.kind === "element" && <div className="whov" style={placeOf(about.box, scroll, 3)} />}
       {about && (
         <Note
-          key={about.edits?.tag ?? pathOf([[about.box.x, about.box.y]])} about={about} isFull={browser.marks.isFull} style={boxPlace(about, scroll, own.current!, zoom)}
+          key={about.edits?.tag ?? pathOf([[about.box.x, about.box.y]])} about={about} isFull={pageMarks.isFull} style={boxPlace(about, scroll, own.current!, zoom)}
           add={(note) => void adds(about, note)} close={closes}
         />
       )}
@@ -289,18 +293,18 @@ function Note({ about, isFull, style, add, close }: {
 }
 
 /** What is marked with, in the row under the page. */
-export function Tools({ browser, tool }: { browser: Browser; tool: Tool }) {
+export function Tools({ tool, pick }: { tool: Tool; pick: (tool: Tool | null) => void }) {
   return (
     <>
       <Segments label="Annotate with">
         {TOOLS.map(([it, name, icon]) => (
-          <button key={it} type="button" className={`sg ${it === tool ? "on" : ""}`} aria-pressed={it === tool} title={name} onClick={() => browser.marksWith(it)}>
+          <button key={it} type="button" className={`sg ${it === tool ? "on" : ""}`} aria-pressed={it === tool} title={name} onClick={() => pick(it)}>
             <Ui of={icon} size={14} /><span className="nm">{name}</span>
           </button>
         ))}
       </Segments>
       <span className="wsaid whint cut" style={{ color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
-      <button type="button" className="ch sml" data-clear onClick={() => browser.marksWith(null)}>Done</button>
+      <button type="button" className="ch sml" data-clear onClick={() => pick(null)}>Done</button>
     </>
   );
 }
@@ -327,8 +331,8 @@ export function MarkList({ at, sent }: { at: Conversation; sent: () => void }) {
 export const countOf = (count: number) => `${count} ${count === 1 ? "annotation" : "annotations"}`;
 
 /** A picture of a part of the page with what was drawn on it, and without what only the owner may see. */
-async function pictureOf(tab: Tab, box: Box, path?: string): Promise<string> {
-  return covered(await tab.cutOut(box), "image/png", (ink) => {
+async function pictureOf(cut: Cut | null, box: Box, path?: string): Promise<string | null> {
+  return cut && covered(cut, "image/png", (ink) => {
     if (!path) return;
     ink.translate(-box.x, -box.y);
     Object.assign(ink, { strokeStyle: "#0c8478", lineWidth: 3, lineCap: "round", lineJoin: "round" });

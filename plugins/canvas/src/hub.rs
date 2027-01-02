@@ -8,9 +8,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_plugin_sdk::protocol::SessionId;
 use servo_agent_plugin_sdk::protocol::connection::{
-    CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind, CanvasPage,
-    CanvasSeen, Canvases, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas, ReadCanvas,
-    SetCanvasIcon,
+    AllowCanvasSite, CallCanvas, CanvasCalled, CanvasData, CanvasDrawn, CanvasFacts, CanvasKind,
+    CanvasPage, CanvasSeen, Canvases, DrawCanvas, KeepDrawing, KeepForCanvas, LookAtCanvas,
+    ReadCanvas, SetCanvasIcon,
 };
 use servo_agent_plugin_sdk::view::CanvasNote;
 use servo_agent_plugin_sdk::{
@@ -18,6 +18,7 @@ use servo_agent_plugin_sdk::{
 };
 
 use crate::gate::{Gate, Place};
+use crate::sites::{Sites, site_of};
 use crate::store::{Store, is_name};
 
 /// How long an app has to draw one.
@@ -32,6 +33,8 @@ pub(crate) struct Hub {
     link: CanvasLink,
     stores: Mutex<HashMap<SessionId, Arc<Mutex<Store>>>>,
     gates: Arc<Gates>,
+    /// What the config says of the sites of pages.
+    pub(crate) sites: Sites,
     /// Held while one is opened again because somebody wants to see it.
     reviving: tokio::sync::Mutex<()>,
 }
@@ -49,10 +52,11 @@ fn gone(name: &str) -> Error {
 }
 
 impl Hub {
-    pub(crate) fn new(link: CanvasLink, gates: Arc<Gates>) -> Self {
+    pub(crate) fn new(link: CanvasLink, gates: Arc<Gates>, sites: Sites) -> Self {
         Self {
             link,
             gates,
+            sites,
             ..Self::default()
         }
     }
@@ -128,6 +132,11 @@ impl Hub {
             CanvasNote::KIND,
             json!(CanvasNote::new(name, title, version)),
         );
+    }
+
+    /// Say in the log that the owner lets the page `name` load from `site`.
+    pub(crate) fn record_site(ctx: &SessionCtx, name: &str, site: &str) {
+        ctx.record("site", json!({"name": name, "site": site}));
     }
 
     /// Open `name` with `input`, when a plugin has it, or else again as it was.
@@ -245,6 +254,10 @@ impl SessionCanvases for Hub {
         let mut canvases: Vec<CanvasFacts> = kept
             .map(|it| {
                 let mut facts = it.facts();
+                // One that the config took back since is not waited for.
+                facts
+                    .sites
+                    .retain(|site| self.sites.says(site) != Some(false));
                 facts.about = of(&it.name).map(|spec| spec.about.clone());
                 facts
             })
@@ -281,6 +294,7 @@ impl SessionCanvases for Hub {
                 let store = locked(&store);
                 page.html = store.html(&asked.name, page.version)?;
                 page.styles = store.styles_of(&asked.name, page.version)?;
+                page.sites = self.sites.reached(&kept.sites);
             }
         }
         if page.address.is_none() {
@@ -321,6 +335,25 @@ impl SessionCanvases for Hub {
                 .ok_or_else(|| no_canvas(&asked.name))?;
             store.change(&asked.name, |it| it.own_icon = asked.icon)?;
         }
+        self.changed(ctx);
+        Ok(())
+    }
+
+    fn allow(&self, ctx: &SessionCtx, asked: AllowCanvasSite) -> Result<()> {
+        let none = || Error::Invalid(format!("{:?} is no site", asked.site));
+        let site = site_of(&asked.site).ok_or_else(none)?;
+        if self.sites.says(&site) == Some(false) {
+            return Err(Error::Invalid(format!("your settings do not allow {site}")));
+        }
+        let store = self.store(ctx)?;
+        {
+            let mut store = locked(&store);
+            let kept = store.get(&asked.name);
+            let kept = kept.filter(|it| it.kind == CanvasKind::Page);
+            kept.ok_or_else(|| no_canvas(&asked.name))?;
+            store.allow(&asked.name, std::slice::from_ref(&site))?;
+        }
+        Self::record_site(ctx, &asked.name, &site);
         self.changed(ctx);
         Ok(())
     }

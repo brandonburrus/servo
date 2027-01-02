@@ -2235,6 +2235,25 @@ mod sites {
     }
 
     #[tokio::test]
+    async fn the_sites_of_a_page_are_asked_about_each_time_and_in_every_mode() {
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+        let page = |site: &str| GrantRequest::page_site("Costs", site);
+        let allow = answered(&session, &log, to("a.example"), GrantDecision::Session).await;
+        assert_eq!(allow.decision, GrantDecision::Session);
+        // What the browser may open says nothing about a page that loads from there.
+        for decision in [GrantDecision::Once, GrantDecision::Deny] {
+            let said = answered(&session, &log, page("a.example"), decision).await;
+            assert_eq!(said.decision, decision);
+        }
+        let no = answered(&session, &log, page("b.example"), GrantDecision::Deny).await;
+        assert_eq!(
+            no.reason.as_deref(),
+            Some("the user did not allow b.example")
+        );
+    }
+
+    #[tokio::test]
     async fn a_site_is_asked_about_in_every_mode_until_the_owner_allows_it_for_longer() {
         let log = Log::default();
         let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
