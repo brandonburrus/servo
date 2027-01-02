@@ -57,7 +57,7 @@ runs:
         sudo chown -R "$USER" ~/packages
         echo "downloaded=true" >> "$GITHUB_OUTPUT"
     - name: Save the packages
-      if: steps.install.outputs.downloaded == 'true'
+      if: steps.install.outputs.downloaded == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/packages
