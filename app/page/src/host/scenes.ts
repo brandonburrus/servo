@@ -89,9 +89,9 @@ export class SceneHost implements Host {
     const canvas = this.canvases.answer(method, (params as { params?: { name?: string } }).params ?? {});
     if (canvas) return canvas;
     // The scenes have other providers than the window for the settings.
-    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
     if (own) return own;
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;

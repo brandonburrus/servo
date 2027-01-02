@@ -14,8 +14,8 @@ use servo_agent_core::{
 use servo_agent_plugin_mcp::{Resolved, resolve};
 use servo_agent_plugin_sdk::protocol::rpc::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
-    ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, RunDoctor,
-    SetSetting, Settings, UnsetSetting,
+    ListSettings, ListThemes, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage,
+    RunDoctor, SetSetting, Settings, ThemeFiles, UnsetSetting,
 };
 use servo_agent_plugin_sdk::{
     ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, PermissionMode, RpcError,
@@ -175,6 +175,14 @@ pub(super) async fn list(app: Arc<App>, asked: ListSettings) -> Result<Settings>
         let warnings = warnings
             .map(|error| Warning::new(app::fail_from(error.clone()).problem(), error.hint()));
         Ok(Settings::new(settings, warnings.collect()))
+    })
+    .await
+}
+
+pub(super) async fn themes(app: Arc<App>, _: ListThemes) -> Result<ThemeFiles> {
+    beside(move || {
+        let sources = app.sources(None, ProjectConfigPolicy::UserOnly)?;
+        Ok(servo_agent_core::theme_files(&sources))
     })
     .await
 }

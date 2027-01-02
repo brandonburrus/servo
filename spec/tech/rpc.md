@@ -364,6 +364,23 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
   `changed`, and so is a new one whose name exists there.
 - **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
 
+### About skills
+
+The skills of the owner and of a project, for a settings page.
+
+| Method | Params | Answer |
+|---|---|---|
+| `skills.list` | `cwd?` | Each skill that would be found there: `name`, `description`, `argument_hint`, who `starts` it (`both`, `owner`, `model`, or `nobody`), `path`, `scope`, and whether it is `editable` over this connection. `warnings` names the files that could not be read |
+| `skills.read` | `path` from the list, `cwd?` | The same as `skill`, with its `instructions` and a `hash` |
+| `skills.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` and new `hash` |
+| `skills.delete` | `path`, `hash`, `cwd?` | `{}` |
+
+The rules are [those for agents](#about-agents), for `~/.servo/skills/<name>/SKILL.md` and the `.servo/skills/` of a trusted project. Deleting one
+removes its `SKILL.md`, and the folder only when nothing else is in it.
+
+`themes.list` has the `folder` of the owner's [theme files](config.md#themes) and the `themes` that change an app's colors: the built-in ones with high contrast, and each
+file. Each has its `name`, whether it is `light`, its `path`, and the `page`, `roles`, `code`, and `app` colors that it sets, where a part's color is named like `sidebar.text`. A file that can't be used has an `error` in their place.
+
 ### About Agent Plugins and MCP servers
 
 For the settings of an app, over the functions that [`servo plugin`](agent-plugins.md) and [`servo mcp`](mcp.md) use. It

@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Conversation, Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { withHint } from "../model/keys";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
+import { freshens } from "../model/themes";
 import { QUESTION, SIDEBAR, roomFor, sideFor, sideMost } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
@@ -174,6 +176,9 @@ export function App({ desk, place, looks, shellAnswered }: {
         if (browser.tool) panelIs(true, "Browser");
       },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
+      model: () => place.toMenu("Model"), effort: () => place.toMenu("Effort"), branches: () => place.conversation?.repository && place.toBranches(),
+      automations: () => place.toPage({ is: "automations" }), workflows: () => place.toPage({ is: "workflows" }),
+      reflection: () => place.toPage({ is: "reflection" }), memory: () => place.toPage({ is: "memory" }), usage: () => place.toPage({ is: "usage" }),
       settings: () => desk.takeSettings(),
       find: () => findText(place, () => setFinding(true)), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
@@ -182,6 +187,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         desk.readPulls();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
+        void freshens(desk.server, looks);
       },
       quit: () => {
         const { working } = desk;
@@ -459,8 +465,8 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       {(at || hall || page) && (
         <>
           <span className="glass cap hist">
-            <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
-            <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
+            <button type="button" className="ib" aria-label="Back" title={withHint("Back", "back")} disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
+            <button type="button" className="ib" aria-label="Forward" title={withHint("Forward", "forward")} disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
           {page ? <PageTrail desk={desk} place={place} page={page} /> : hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>

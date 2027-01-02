@@ -9,11 +9,11 @@ import { effortName, sentence, told } from "./words";
 
 /** A page for one agent, server or Agent Plugin, of the owner or of the project at `root`. Without a name it is for a new one. */
 export interface Part {
-  is: "agent" | "server" | "server-edit" | "plugin" | "plugin-review";
+  is: "agent" | "skill" | "hook" | "server" | "server-edit" | "plugin" | "plugin-review";
   root: string | null;
   name: string;
 }
-const PARTS: readonly Part["is"][] = ["agent", "server", "server-edit", "plugin", "plugin-review"];
+const PARTS: readonly Part["is"][] = ["agent", "skill", "hook", "server", "server-edit", "plugin", "plugin-review"];
 
 export const partAt = (is: Part["is"], name: string, root: string | null = null) => [is, encodeURIComponent(root ?? ""), encodeURIComponent(name)].join("/");
 export function partIn(at: string): Part | null {
@@ -22,14 +22,14 @@ export function partIn(at: string): Part | null {
   return { is: is as Part["is"], root: decodeURIComponent(root!) || null, name: decodeURIComponent(name) };
 }
 /** The page that one of them belongs to. */
-export const homeOf = ({ is }: Part) => (is === "agent" ? "agents" : is.startsWith("server") ? "mcp" : "plugins");
+export const homeOf = ({ is }: Part) => (is === "agent" ? "agents" : is === "skill" ? "skills" : is === "hook" ? "hooks" : is.startsWith("server") ? "mcp" : "plugins");
 /** Where the way back leads. */
 export const backOf = (it: Part) =>
   it.is === "server-edit" && it.name ? partAt("server", it.name, it.root) : it.root !== null ? `workspace/${it.root}` : homeOf(it);
 
-const failed = (id: string, label: string, problem: { message: string; hint?: string | undefined } | null | undefined): Row[] =>
+export const failed = (id: string, label: string, problem: { message: string; hint?: string | undefined } | null | undefined): Row[] =>
   problem ? [{ id, label, bad: told(problem) }] : [];
-const warned = (all: Servo.Warning[]): Row[] =>
+export const warned = (all: Servo.Warning[]): Row[] =>
   all.map((it, n) => ({ id: `warning ${n}`, label: sentence(spelled(it.message)), help: sentence(spelled(it.hint)), icon: "triangle-alert", isWarning: true }));
 /** A menu for `names`, with what is set in between when it is none of them. */
 function among(names: Record<string, string>, at: string, set: (id: string) => void, called = (it: string) => it): Control {

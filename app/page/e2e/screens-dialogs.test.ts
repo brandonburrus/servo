@@ -6,7 +6,7 @@ import { click, isLevel, open, page, tab, until, showPanel } from "./screens";
 /** The settings, the dialogs, and what stands where something loads. */
 
 test("each page of the settings", async () => {
-  for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
+  for (const name of ["general", "look", "keys", "git", "skills", "hooks", "texts", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);
     await isLevel(name);
   }
@@ -34,7 +34,7 @@ test("what is the owner's own, in the settings", async () => {
   const api = encodeURIComponent(ROOTS.find((root) => root.endsWith("api"))!);
   for (const name of [
     "agents", "plugins", "mcp", "storage", "agent//", "agent//fixer", "server//github", "server//linear", "server-edit//", "server-edit//github", "server-edit//errors",
-    "plugin//release-helper", "plugin-review//", "plugin-review//pdf-tools", "plugin-review//team-style", `agent/${api}/test-writer`, `server/${api}/payments`,
+    "plugin//release-helper", "plugin-review//", "plugin-review//pdf-tools", "plugin-review//team-style", "skill//", "skill//release-notes", "hook//", "hook//0", `agent/${api}/test-writer`, `server/${api}/payments`,
   ]) {
     await open(`settings=${encodeURIComponent(name)}`);
     await isLevel(name);

@@ -1,10 +1,13 @@
 import type { Host } from "./host";
+import { followsKeys } from "./keys";
 import { Store } from "./store";
 
 /** What the owner chose for the app alone. A value that is not there is what it is by itself. */
 export interface Look {
   lights: "none" | "monotone" | "rainbow";
   theme: "system" | "light" | "dark";
+  /** The theme files in use, for a light and for a dark window, each with its colors, so that they are there before Servo is. */
+  themes?: { light?: ChosenTheme; dark?: ChosenTheme };
   /** The families of text and of code. */
   font?: string;
   mono?: string;
@@ -31,6 +34,8 @@ export interface Look {
   bar?: boolean;
   /** The shortcut that opens the quick window from any app, such as `Alt+Cmd+KeyS`. The shell checks and keeps it. */
   quick?: string;
+  /** The shortcuts that the owner changed, by what they do, such as `{"new": "Cmd+KeyT"}`. `null` is none. */
+  keys?: Record<string, string | null>;
   /** Set to `false` to have no browser beside sessions, for the owner and for Servo. */
   browser?: boolean;
   /** Set to `false` to have no tip in a new session. */
@@ -38,6 +43,8 @@ export interface Look {
   /** Whether the files that Git ignores are listed too. */
   ignored?: boolean;
 }
+/** A theme by its name, and what it changes. */
+export interface ChosenTheme { name: string; colors: Record<string, string> }
 export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined };
 
 /** The points that text, and code in the panel, have by themselves. */
@@ -58,17 +65,18 @@ export const faceOf = (family: string, kind: "text" | "code") =>
   `${SYSTEM[family] ?? JSON.stringify(family)},${kind === "text" ? "system-ui,sans-serif" : "ui-monospace,monospace"}`;
 
 /** What the root element of a window has. */
-export function rootOf(look: Look, isLight: boolean) {
+export function rootOf(look: Pick<Look, "lights" | "font" | "mono" | "size" | "codeSize" | "zoom" | "themes">, isLight: boolean) {
+  const colors = look.themes?.[isLight ? "light" : "dark"]?.colors;
   return {
     className: [
-      "sv", "k-twins", isLight ? "light" : "",
+      "sv", "k-twins", isLight ? "light" : "", colors ? "themed" : "",
       look.lights === "none" ? "lt-none" : look.lights === "rainbow" ? "lt-rain" : "",
     ].filter(Boolean).join(" "),
     style: {
       "--ui": faceOf(look.font ?? OWN_FONT.text, "text"),
       "--code": faceOf(look.mono ?? OWN_FONT.code, "code"),
       "--tz": look.size ?? 1, "--cz": look.codeSize ?? 1,
-      "--zoom": look.zoom ?? 1,
+      "--zoom": look.zoom ?? 1, ...colors,
     },
   };
 }
@@ -95,6 +103,7 @@ export class Looks extends Store {
 
   constructor(private readonly host: Host) {
     super();
+    followsKeys(() => this.now);
   }
 
   /** A browser has a zoom of its own. */

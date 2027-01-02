@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type * as Servo from "servo-protocol";
 import { type AgentDraft, NEW_AGENT, type Writes, draftOf as agentDraft } from "../model/own-agents";
 import type { Finding } from "../model/own-packages";
@@ -9,12 +9,13 @@ import { short, spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import type { Settings } from "../model/settings";
 import { effortName, sentence, told } from "../model/words";
-import { Bar, Coming } from "./Coming";
 import { Wrong } from "./ProviderForm";
+import { Ends, Gone, NAME, Removing, SPELLED, Waiting, useDoing } from "./Forms";
 import { Groups } from "./SettingRows";
+import { Hook, Skill } from "./WorkDetails";
 
 /** What each page here is given. */
-interface Shown {
+export interface Shown {
   settings: Settings;
   part: Part;
   go: (page: string) => void;
@@ -24,6 +25,8 @@ interface Shown {
 export function Details(shown: Shown) {
   switch (shown.part.is) {
     case "agent": return <Agent {...shown} />;
+    case "skill": return <Skill {...shown} />;
+    case "hook": return <Hook {...shown} />;
     case "server": return <Server {...shown} />;
     case "server-edit": return <ServerForm {...shown} />;
     case "plugin": return <Plugin {...shown} />;
@@ -33,69 +36,9 @@ export function Details(shown: Shown) {
 
 /** What is over such a page. */
 export function titleOf({ is, name }: Part): string {
+  if (is === "hook") return name ? "Hook" : "New hook";
   if (name) return spelled(name);
-  return is === "agent" ? "New agent" : is === "server-edit" ? "New MCP server" : "Add a plugin";
-}
-
-const Waiting = ({ label }: { label: string }) => (
-  <Coming label={label} className="skel">
-    {[[150, 110], [180, 130]].map((rows, n) => (
-      <div key={n} className="card2">
-        {rows.map((width) => <div key={width} className="srow"><Bar w={width} /><span style={{ marginLeft: "auto" }}><Bar w={96} /></span></div>)}
-      </div>
-    ))}
-  </Coming>
-);
-const Gone = ({ what }: { what: string }) => <p className="none">This {what} is not there any more.</p>;
-
-/** The button that ends a form, with what happens then beside it. */
-const Ends = ({ note, children }: { note: string; children: ReactNode }) => (
-  <div style={{ display: "flex", alignItems: "center", gap: 10, paddingLeft: 14 }}>
-    <span className="p2" style={{ flex: 1, minWidth: 0, marginRight: 6, overflowWrap: "anywhere" }}>{note}</span>{children}
-  </div>
-);
-
-/** The line that removes something, once it was asked again. */
-export function Removing({ label, help, asks, says, name = "Remove", yes = name, also, run }: {
-  label: string; help?: string | undefined; asks: string; says: string; name?: string; yes?: string; also?: { name: string; run: () => void } | undefined; run: () => void;
-}) {
-  const [isAsking, setAsking] = useState(false);
-  const bad = { color: "var(--bad)" };
-  return (
-    <div className="card2">
-      <div className="srow">
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span className="lb">{isAsking ? asks : label}</span>
-          {(isAsking ? says : help) && <span className="hp">{isAsking ? says : help}</span>}
-        </span>
-        {isAsking ? (
-          <>
-            <button type="button" className="ch lt" autoFocus onClick={() => setAsking(false)}>Cancel</button>
-            {also && <button type="button" className="ch lt" style={bad} onClick={also.run}>{also.name}</button>}
-            <button type="button" className="ch lt" style={bad} onClick={run}>{yes}</button>
-          </>
-        ) : <button type="button" className="ch lt" onClick={() => setAsking(true)}>{name}…</button>}
-      </div>
-    </div>
-  );
-}
-
-/** Runs one thing at a time, and keeps why it did not work. */
-function useDoing() {
-  const [isBusy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const does = async (run: () => Promise<void>) => {
-    if (isBusy) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      await run();
-    } catch (error) {
-      setProblem(Problem.of(error));
-    }
-    setBusy(false);
-  };
-  return { isBusy, problem, does };
+  return is === "agent" ? "New agent" : is === "skill" ? "New skill" : is === "server-edit" ? "New MCP server" : "Add a plugin";
 }
 
 const choices = (names: Record<string, string>): Choice[] => Object.entries(names).map(([id, name]) => ({ id, name }));
@@ -193,8 +136,6 @@ function Agent({ settings, part, go }: Shown) {
     </>
   );
 }
-const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-const SPELLED = "Small letters, digits and single dashes, with a letter first";
 
 // MCP servers
 

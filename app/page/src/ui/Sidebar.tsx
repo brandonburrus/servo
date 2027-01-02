@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef,
 import guides from "../design/guides.json";
 import { type Desk, PROJECTS } from "../model/desk";
 import { type Call, callOf } from "../model/calls";
+import { withHint } from "../model/keys";
 import type { Details } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
@@ -240,7 +241,7 @@ export function Sidebar({ desk, place, hide, search }: {
           <Icon of="COMPOSE" />
         </button>
       </div>
-      <button type="button" className="nfind" aria-label="Search" title="Search everything  ⌘K" onClick={search}><Icon of="FINDS" />Search</button>
+      <button type="button" className="nfind" aria-label="Search" title={withHint("Search everything", "search")} onClick={search}><Icon of="FINDS" />Search</button>
       <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
         <div
           ref={list} className="scroll" onKeyDown={move}
@@ -271,7 +272,7 @@ export function Sidebar({ desk, place, hide, search }: {
                 </button>
               ) : it.icon && <span className="sic"><Ui of={it.icon} size={14} stroke={1.6} /></span>}
               {it.opens ? (
-                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}{!it.folds && <Icon of="CHEV" />}</button>
+                <button type="button" className="hgo" title={withHint("See all sessions", "sessions")} onClick={() => place.openAll()}>{it.name}{!it.folds && <Icon of="CHEV" />}</button>
               ) : it.name}
             </h3>
           ))}

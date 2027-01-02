@@ -1,7 +1,11 @@
 //! The windows and how they look. What the owner chose for the app alone is kept here for every window,
 //! so that there is one of it: the shell uses `theme`, and the page all of it.
 
-use crate::{canvases, commands::keep, menu::Marks};
+use crate::{
+    canvases,
+    commands::keep,
+    menu::{self, Marks},
+};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSToolbar, NSWindow, NSWindowAnimationBehavior, NSWindowStyleMask,
@@ -167,6 +171,7 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
     if old.theme != new.theme {
         new.color(app);
     }
+    menu::follow(app, &old, &new);
     app.state::<Marks>().set(&new);
     crate::quick::follow(app, &new);
     // Another change may have come meanwhile, so the last one to get here keeps and shows what is chosen now.

@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
+import { hint } from "./keys";
 import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
 import { effortName, sentence } from "./words";
 
@@ -11,13 +12,14 @@ interface Known {
   name: string;
   icon: string;
   note: string;
-  keys?: string;
+  /** What of the menus does the same, whose shortcut stands beside it. */
+  action?: string;
 }
 
 /** The commands in the app's own words, with the icon of their guide in the docs. */
 const KNOWN: [group: string, commands: Known[]][] = [
   ["This session", [
-    { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
+    { name: "new", icon: "plus", note: "Start a new session", action: "new" },
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
     { name: "handoff", icon: "handoff", note: "Go on in a new session with a message you can edit" },
@@ -46,7 +48,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "jobs", icon: "monitor-cog", note: "Look through background jobs" },
     { name: "agents", icon: "bot", note: "Watch the agents at work" },
     { name: "workflows", icon: "workflow", note: "Look through workflows, or start one" },
-    { name: "inspect", icon: "list-tree", note: "Look through every step", keys: "⌥⌘I" },
+    { name: "inspect", icon: "list-tree", note: "Look through every step", action: "inspector" },
   ]],
   ["Set up", [
     { name: "memory", icon: "brain", note: "See what Servo remembers" },
@@ -115,7 +117,7 @@ export function commandOffers(commands: Servo.SlashState[] | null, run: (name: s
     all.filter((it) => !has || has.has(it.name)).map((it) =>
       offer(
         it.name, group,
-        { drawing: drawing(it.icon), note: it.note, ...(it.keys ? { tags: [{ text: it.keys }] } : {}) },
+        { drawing: drawing(it.icon), note: it.note, ...(it.action && hint(it.action) ? { tags: [{ text: hint(it.action) }] } : {}) },
         NEEDS.has(it.name),
       ),
     ),

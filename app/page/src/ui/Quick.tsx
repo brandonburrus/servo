@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Host } from "../model/host";
+import { hint } from "../model/keys";
 import { type Looks, rootOf } from "../model/look";
 import { type Known, type Offer, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS } from "../model/quick";
 import { drawnKey } from "../model/shortcut";
@@ -294,7 +295,7 @@ function BarMenu({ known, panel, host, shortcut, close }: {
     >
       {known.needs.length > 0 && <><h2>Needs you</h2>{known.needs.map(row)}<hr /></>}
       {known.works.length > 0 && <><h2>Working</h2>{known.works.map(row)}<hr /></>}
-      {item("New session", "plus", "⌘N", then(() => panel.tell({ is: "new" })))}
+      {item("New session", "plus", hint("new"), then(() => panel.tell({ is: "new" })))}
       {item("Quick window", "app-window", shortcut ? drawnKey(shortcut) : "Set a shortcut…", () => panel.open())}
       {item("Open Servo", "external-link", "", then(() => panel.tell({ is: "open" })))}
       {item("Settings…", "settings", "⌘,", then(() => host.openSettings()))}

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Conversation, type Part, type Tab, canvasOf, canvasTab, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
+import { withHint } from "../model/keys";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost } from "../model/room";
 import { spelled } from "../model/seen";
@@ -224,7 +225,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
                   <Line d={isWide ? NARROW : WIDE} size={15} />
                 </button>
-                <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
+                <button type="button" className="ib" aria-label="Hide the side panel" title={withHint("Hide the side panel", "panel")} aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
             {tab === null ? <EmptyPanel at={at} host={host} isOpen={isOpen} leavesWide={() => isWide && flipWide()} />

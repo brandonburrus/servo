@@ -1,15 +1,17 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Looks, rootOf } from "../model/look";
+import { type Look, type Looks, rootOf } from "../model/look";
 import { BROWSER_OF, PAGES, type PageId, browserOf, found, pagesOf } from "../model/pages";
 import { backOf, homeOf, limitOf, partIn } from "../model/own-pages";
 import type { Settings } from "../model/settings";
+import { freshened } from "../model/themes";
 import { spelled } from "../model/seen";
 import { nameOf } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { Bar, Coming } from "./Coming";
 import { useLight } from "./light";
 import { ClearBrowser } from "./ClearBrowser";
-import { Details, Removing, titleOf as titleOfPart } from "./Details";
+import { Details, titleOf as titleOfPart } from "./Details";
+import { Removing } from "./Forms";
 import { GitHubPage } from "./GitHub";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
@@ -88,6 +90,10 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   }, [isBrowser, roots.join("\n")]);
   const [clears, setClears] = useState(false);
 
+  useEffect(() => {
+    const themes = settings.themes.all && freshened(looks.now.themes, settings.themes.all);
+    if (themes) looks.set({ themes });
+  }, [settings.themes.all]);
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
   const hasTheme = isSearch && THEME_WORDS.includes(text.trim().toLowerCase());
@@ -174,7 +180,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             )}
             {isWaiting ? <Skeleton isFirst /> : isSearch ? (
               <>
-                {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                {hasTheme && <Themes at={look.theme} themes={look.themes} set={(theme) => looks.set({ theme })} />}
                 <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
               </>
             )
@@ -187,7 +193,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             : page.id === "github" ? <GitHubPage settings={settings} />
             : settings.isRead || page.id === "look" ? (
               <>
-                {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                {page.id === "look" && <Themes at={look.theme} themes={look.themes} set={(theme) => looks.set({ theme })} />}
                 {page.id === "storage" && <Space stored={settings.stored} limit={limitOf(settings)} />}
                 <Groups key={page.id} groups={page.groups} go={go} />
                 {page.foot && <p className="p2" style={{ margin: "-8px 14px 0" }}>{page.foot}</p>}
@@ -238,8 +244,8 @@ const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as c
 const TINY_ROWS = [["--need", "62%"], ["--accent", "48%"], ["--blue", "70%"], ["--kn", "40%"]] as const;
 
 /** The app's window, small, in its own colors. */
-const Tiny = ({ isLight }: { isLight: boolean }) => (
-  <span className={`sv tiny ${isLight ? "light" : ""}`}>
+const Tiny = ({ isLight, themes }: { isLight: boolean; themes: Look["themes"] }) => (
+  <span className={`sv tiny ${isLight ? "light" : ""} ${themes?.[isLight ? "light" : "dark"] ? "themed" : ""}`} style={themes?.[isLight ? "light" : "dark"]?.colors as CSSProperties}>
     <span className="tside">
       <span className="tl3"><i /><i /><i /></span>
       {TINY_ROWS.map(([color, width], n) => (
@@ -255,15 +261,15 @@ const Tiny = ({ isLight }: { isLight: boolean }) => (
 
 /** The themes are pictures and no row, so the search asks for them by these. */
 const THEME_WORDS = `appearance theme ${THEMES.map(([, name]) => name).join(" ")} mode`.toLowerCase();
-const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
+const Themes = ({ at, themes, set }: { at: string; themes: Look["themes"]; set: (theme: Theme) => void }) => (
   <section>
     <h3>Theme</h3>
     <div className="card2 themes" role="group" aria-label="Theme">
       {THEMES.map(([id, name]) => (
         <button key={id} type="button" className={`theme ${id === at ? "on" : ""}`} aria-pressed={id === at} onClick={() => set(id)}>
           <span className="shot1" aria-hidden>
-            <Tiny isLight={id !== "dark"} />
-            {id === "system" && <span className="half2"><Tiny isLight={false} /></span>}
+            <Tiny isLight={id !== "dark"} themes={themes} />
+            {id === "system" && <span className="half2"><Tiny isLight={false} themes={themes} /></span>}
           </span>
           <span className="tname">{name}</span>
         </button>

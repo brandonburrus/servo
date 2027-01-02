@@ -266,7 +266,7 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
 
   test("the search finds settings on every page", () =>
     inWorld(async (_, __, pages) => {
-      expect(found(pages(), " TOKENS ").map((it) => it.name)).toEqual(["Budgets: stop a session at", "Agents: stop an agent at"]);
+      expect(found(pages(), " TOKENS ").map((it) => it.name)).toEqual(["Budgets: stop a session at", "Agents: stop an agent at", "Instructions: cut a long file after"]);
       expect(found(pages(), "rainbows")).toEqual([]);
       expect(found(pages(), "font").flatMap((it) => it.rows.map((row) => row.id))).toContain("mono");
     }));

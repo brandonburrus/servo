@@ -157,7 +157,11 @@ test("each page of the settings shows something at once, however slow Servo is",
     const pages = '[aria-label="Settings pages"] button';
     const names = await settings.page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.trim()), pages);
     expect(names.length).toBeGreaterThan(10);
-    for (const name of names.slice(1)) await times.click(".sets", pages, name);
+    for (const name of names.slice(1)) {
+      // The list is longer than the window, and the owner scrolls it.
+      await settings.page.run((css, name) => [...document.querySelectorAll<HTMLElement>(css)].find((it) => it.innerText.trim() === name)!.scrollIntoView({ block: "nearest" }), pages, name);
+      await times.click(".sets", pages, name);
+    }
     times.holds();
   }));
 

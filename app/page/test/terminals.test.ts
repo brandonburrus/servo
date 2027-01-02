@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { type Heard, Marks, type Shells, Terminals, isOfApp, shortened, typedBy } from "../src/model/terminals";
+import { type Heard, Marks, type Shells, Terminals, shortened, typedBy } from "../src/model/terminals";
+import { isOfApp } from "../src/model/keys";
 
 /** Shells that only write down what they are told. */
 function shells() {
