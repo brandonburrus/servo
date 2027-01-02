@@ -174,6 +174,13 @@ export class Desk extends Store implements Listener {
     if (is === this.hasBrowser) return;
     this.hasBrowser = is;
     for (const it of this.conversations.values()) it.hasBrowser(is);
+    this.lends();
+  }
+  /** Have sessions that the app does not have open know whether it opens them for a command of their browser. */
+  private lends() {
+    if (this.server.state.is !== "ready" || !this.views) return;
+    // An older Servo knows no such call, and only open sessions have a browser.
+    this.server.call("browser.lend", { on: this.hasBrowser }, () => {});
   }
   get browsers(): Browser[] {
     return [...this.conversations.values()].flatMap((it) => it.browser ?? []);
@@ -298,6 +305,7 @@ export class Desk extends Store implements Listener {
   isReady() {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     this.notices.takeOver();
+    this.lends();
     // The owner chose these before. Servo only knows those that a session worked in.
     // Their pull requests are asked for once each is known.
     for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
@@ -477,8 +485,11 @@ export class Desk extends Store implements Listener {
       this.rows.set(id, { ...row, updated_at, running: null, ended: isSeen ? null : event });
     }
     const chats = change.removed.filter((id) => this.rows.get(id)?.chat);
+    const wanting = change.changed.filter((it) => it.running.wants_browser).map((it) => it.id);
+    const opens = () => wanting.forEach((id) => this.conversation(id)?.opensForBrowser());
     if (isAllKnown) this.regroupSoon();
-    else void this.list().then(() => this.looksAgain(chats));
+    else void this.list().then(() => { this.looksAgain(chats); opens(); });
+    opens();
     this.readsAfter(before);
     // A run that began, ended, or asks changes what its automation says.
     if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();

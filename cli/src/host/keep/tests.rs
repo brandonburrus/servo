@@ -180,6 +180,7 @@ fn record() -> HostRecord {
         automation: false,
         no_messages: false,
         waits_for: Vec::new(),
+        wants_browser: false,
         news: None,
     }
 }
@@ -237,6 +238,7 @@ fn beside(session: &Arc<Still>) -> Beside {
         closing: Box::new(move || second.told(|told| told.closing)),
         ended: Arc::new(move |ended| fourth.set(|told| told.kept.push(ended))),
         needs: Box::new(move || third.told(|told| told.need)),
+        browser: BrowserLink::default(),
     }
 }
 

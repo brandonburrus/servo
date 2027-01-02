@@ -2192,6 +2192,10 @@
           },
           "type": "array"
         },
+        "is_unused": {
+          "description": "Whether the project has no session, archived ones included, so that nobody needs it.",
+          "type": "boolean"
+        },
         "profile": {
           "description": "The profile of its pages, as `browser.proxy` names it.",
           "type": "string"
@@ -11482,6 +11486,18 @@
       ],
       "type": "object"
     },
+    "LendBrowser": {
+      "description": "Say whether this app has a browser for the sessions that it does not have open. While any app\ndoes, a session that had one before keeps its command, and\n[`wants_browser`](super::Now::wants_browser) when it needs to be opened for it.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "LineCounts": {
       "description": "How many lines a file gained and lost.",
       "properties": {
@@ -13455,6 +13471,10 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "wants_browser": {
+          "description": "Whether a command of it waits for an app with a browser to open it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -18538,6 +18558,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "without": {
+          "description": "Sessions that are about to be deleted, which count as gone in\n[`is_unused`](BrowserProject::is_unused).",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -22300,7 +22327,15 @@
           "type": "string"
         },
         "id": {
-          "$ref": "#/$defs/SessionId"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose folder it goes to. Without one it is the owner's own, and goes to their\ndownloads."
         },
         "name": {
           "description": "What the site calls it.",
@@ -22308,7 +22343,6 @@
         }
       },
       "required": [
-        "id",
         "file",
         "name"
       ],
@@ -24653,6 +24687,15 @@
       "from": "app",
       "params": {
         "$ref": "#/$defs/KeepBrowserTabs"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "browser.lend": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LendBrowser"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

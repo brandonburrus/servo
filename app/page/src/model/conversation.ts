@@ -883,6 +883,7 @@ export class Conversation extends Store {
   open(answers?: Servo.Answers): Promise<string> {
     this.isQuiet = false;
     this.warn(this.unsaid.splice(0));
+    this.isAttended();
     if (this.handle && this.hasView) return Promise.resolve(this.handle);
     this.opening ??= (this.inside ? this.openIn(this.inside.of) : this.reallyOpen(answers)).finally(() => {
       this.opening = null;
@@ -911,6 +912,30 @@ export class Conversation extends Store {
       }, SOON);
   }
 
+  /** Nobody asked for it but a command that waits for its browser, so Servo does not count the owner as there. */
+  private isPreview = false;
+  /** Open it for a command of it that waits for the browser. */
+  opensForBrowser() {
+    if (this.inside || !this.browser || !this.session) return;
+    if (this.handle && this.stage.is === "open") return this.browser.offer(this.handle);
+    // What opens it already offers the browser then.
+    if (this.opening || this.stage.is !== "stored") return;
+    const isPreview = this.viewers === 0;
+    this.isPreview = isPreview;
+    this.opening = this.reallyOpen().finally(() => {
+      this.opening = null;
+    });
+    this.isQuiet = true;
+    // The command then says that nobody opened it.
+    this.opening.catch(() => {});
+  }
+  /** The owner does something with it, or looks at it. */
+  private isAttended() {
+    if (!this.isPreview) return;
+    this.isPreview = false;
+    this.presents();
+  }
+
   /** Follow an agent, over the connection of its session. */
   private async openIn(of: Conversation): Promise<string> {
     const handle = await of.open();
@@ -925,10 +950,11 @@ export class Conversation extends Store {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
     this.hasListed = false;
+    const asPreview = this.isPreview;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
+        ...(answers ? { answers } : {}), ...(asPreview ? { as: "preview" } : {}), ...(this.browser ? { browser: true } : {}), ...(this.desk.host.frame ? { canvases: true } : {}),
         // Whenever it is needed again, so that its process can end while nobody looks.
         reopens: true,
         // A tab that closed and a connection that broke look the same from there.
@@ -969,6 +995,10 @@ export class Conversation extends Store {
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      // The owner may have come to it meanwhile.
+      if (asPreview && this.viewers) this.isPreview = false;
+      if (asPreview) this.inView = false;
+      if (asPreview && !this.isPreview) this.presents();
       for (const it of this.within.values()) if (it.viewers) it.look();
       this.desk.tellsWhoIsSeen();
       this.browser?.offer(handle);
@@ -979,6 +1009,7 @@ export class Conversation extends Store {
     } catch (error) {
       if (this.stage.is !== "needs") {
         this.handle = null;
+        this.isPreview = false;
         this.stands({ is: this.session ? "stored" : "new" });
       }
       throw error;
@@ -1150,6 +1181,7 @@ export class Conversation extends Store {
     this.hasView = false;
     for (const it of this.within.values()) it.wasLost();
     this.inView = true;
+    this.isPreview = false;
     this.activity = null;
     this.asks = [];
     this.waitsLater = [];
@@ -1166,12 +1198,19 @@ export class Conversation extends Store {
   private inView = true;
   private saysView: Promise<unknown> = Promise.resolve();
   isInView(is: boolean) {
-    const { handle } = this;
-    if (!handle || this.stage.is !== "open" || is === this.inView) return;
+    if (!this.handle || this.stage.is !== "open") return;
+    if (this.viewers) this.isAttended();
+    if (is === this.inView) return;
     this.inView = is;
+    this.presents();
+  }
+  /** Tell Servo how the owner has it. */
+  private presents() {
+    const { handle } = this;
+    if (!handle || this.stage.is !== "open") return;
     // One after the other, since Servo answers calls at the same time.
     this.saysView = this.saysView.then(async () => {
-      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: "surface", in_view: is });
+      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: this.isPreview ? "preview" : "surface", in_view: this.inView });
     }).catch(() => {});
   }
 
