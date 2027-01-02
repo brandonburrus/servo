@@ -10,8 +10,6 @@ export interface Steps {
   /** The question in view, or their number for the summary. */
   at: number;
   replies: (Reply | null)[];
-  /** The message that was in the field before them. */
-  aside?: string;
 }
 
 export const begun = (questions: Question[]): Steps => ({ at: 0, replies: questions.map(() => null) });
@@ -35,8 +33,13 @@ export const chosenIn = (reply: Reply | null): string[] => (reply && "answered_c
 export const wordsIn = (reply: Reply | null): string | null =>
   !reply ? null : "answered" in reply ? reply.answered : (reply.answered_choices.context ?? null);
 
-/** The reply to `question` with the owner's own words. */
-export const inWords = (question: Question, text: string): Reply =>
+/** The reply to `question` with the owner's own words, and with what they had chosen in `last`. Without either it is none. */
+export const inWords = (question: Question, text: string, last: Reply | null = null): Reply | null => {
+  const choices = last && "answered_choices" in last ? last.answered_choices.choices : [];
+  if (choices.length) return { answered_choices: { choices, context: text || null } };
+  return text ? plainly(question, text) : null;
+};
+const plainly = (question: Question, text: string): Reply =>
   question.choices.length ? { answered_choices: { choices: [], context: text } } : { answered: text };
 
 /** The text of a preview, and the language to color it in, when all of it is one block of code. The same as `preview_of` of the SDK. */

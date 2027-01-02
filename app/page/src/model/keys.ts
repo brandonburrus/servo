@@ -21,12 +21,14 @@ export const ACTIONS: { name: string; actions: Action[] }[] = [
       { id: "folder", name: "Open folder", usual: "Cmd+KeyO" }, { id: "search", name: "Search everything", usual: "Cmd+KeyK" },
       { id: "sessions", name: "All sessions", usual: "Shift+Cmd+KeyA" }, { id: "back", name: "Back", usual: "Cmd+BracketLeft" },
       { id: "forward", name: "Forward", usual: "Cmd+BracketRight" },
+      { id: "next-session", name: "Next session", usual: "Alt+Cmd+ArrowDown" }, { id: "previous-session", name: "Previous session", usual: "Alt+Cmd+ArrowUp" },
+      { id: "rename", name: "Rename" }, { id: "archive", name: "Archive" }, { id: "export", name: "Export" }, { id: "delete", name: "Delete" },
     ],
   },
   {
     name: "Conversation", actions: [
       { id: "stop", name: "Stop", usual: "Cmd+Period" }, { id: "card", name: "Go to the question", usual: "Cmd+KeyJ" },
-      { id: "end", name: "Go to the end", usual: "Alt+Cmd+ArrowDown" }, { id: "find", name: "Find", usual: "Cmd+KeyF" },
+      { id: "end", name: "Go to the end", usual: "Ctrl+Cmd+ArrowDown" }, { id: "find", name: "Find", usual: "Cmd+KeyF" },
       { id: "find-next", name: "Find next", usual: "Cmd+KeyG" }, { id: "find-previous", name: "Find previous", usual: "Shift+Cmd+KeyG" },
       { id: "model", name: "Choose the model" }, { id: "effort", name: "Choose the effort" },
       { id: "dictate", name: "Dictate", usual: "Ctrl+KeyT", isOfPage: true },
@@ -35,6 +37,7 @@ export const ACTIONS: { name: string; actions: Action[] }[] = [
   {
     name: "Panels", actions: [
       { id: "sidebar", name: "Show or hide the sidebar", usual: "Ctrl+Cmd+KeyS" }, { id: "panel", name: "Show or hide the side panel", usual: "Alt+Cmd+KeyB" },
+      { id: "next-tab", name: "Next tab", usual: "Ctrl+Tab" }, { id: "previous-tab", name: "Previous tab", usual: "Ctrl+Shift+Tab" },
       { id: "changes", name: "Changes", usual: "Cmd+Digit1" }, { id: "files", name: "Files", usual: "Cmd+Digit2" },
       { id: "terminal", name: "Terminal", usual: "Ctrl+Backquote" }, { id: "pulls", name: "Pull requests", usual: "Cmd+Digit5" },
       { id: "branches", name: "Branches" }, { id: "inspector", name: "Inspector", usual: "Alt+Cmd+KeyI" },
@@ -54,7 +57,7 @@ const BY_ID = new Map(ALL.map((it) => [it.id, it]));
 /** What the menus have that stays as every app has it. */
 const FIXED: Record<string, string> = {
   "Cmd+KeyA": "Select All", "Cmd+KeyC": "Copy", "Cmd+KeyV": "Paste", "Cmd+KeyX": "Cut", "Cmd+KeyZ": "Undo", "Shift+Cmd+KeyZ": "Redo",
-  "Cmd+KeyQ": "Quit Servo", "Cmd+KeyW": "Close Window", "Cmd+KeyM": "Minimize", "Cmd+KeyH": "Hide Servo", "Alt+Cmd+KeyH": "Hide Others", "Cmd+Comma": "Settings",
+  "Cmd+KeyQ": "Quit Servo", "Cmd+KeyW": "Close Tab", "Shift+Cmd+KeyW": "Close Window", "Cmd+KeyM": "Minimize", "Cmd+KeyH": "Hide Servo", "Alt+Cmd+KeyH": "Hide Others", "Cmd+Comma": "Settings",
   "Cmd+Digit0": "Actual Size", "Cmd+Equal": "Zoom In", "Shift+Cmd+Equal": "Zoom In", "Cmd+Minus": "Zoom Out", "Ctrl+Cmd+KeyF": "Full Screen",
   "Cmd+Enter": "sending the other way",
 };

@@ -54,6 +54,8 @@ export interface Host {
   /** The owner drags the file at `path` out of the window, so the shell goes on with that. A browser can't. */
   drag?(path: string): void;
   openLink(url: string): void;
+  /** Close the window that the page is in. A browser does that itself. */
+  closeWindow?(): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */
   edit(path: string): void;

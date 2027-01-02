@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Ask, type Question, type Rule, covers, isLong, lead, lookName, partsOf } from "../model/ask";
+import { type Ask, type Question, type Rule, covers, isLong, lead, lookName, partsOf, takesReason } from "../model/ask";
 import { colored, inked } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { SIZES, commandsOf, linesOf } from "../model/flow-drawing";
@@ -19,25 +19,30 @@ const once = (act: () => void) => (event: React.MouseEvent) => {
   if (event.detail <= 1) act();
 };
 
-const Shell = ({ name, title, hint, why, count, skip, later, over, children }: {
+const Shell = ({ name, title, hint, why, count, write, skip, later, over, children }: {
   name: string; title: ReactNode; hint?: string | undefined; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
+  /** Gives the place back to the message field, with the card as one line over it. */
+  write?: (() => void) | undefined;
   /** Closes a question that goes on waiting. */
   later?: (() => void) | undefined;
   /** What stands above the title, when it is several questions. */
   over?: ReactNode;
 }) => (
   <section
-    className="glass ask" aria-label={name}
+    className="glass ask" aria-label={name} tabIndex={-1}
     style={{ margin: "0 0 8px", boxSizing: "border-box", borderRadius: 24, padding: "16px 16px 14px", display: "flex", flexDirection: "column", gap: 12 }}
   >
-    <div style={{ display: "flex", flexDirection: "column", gap: 2, position: "relative" }}>
-      <span style={{ position: "absolute", right: 0, top: -3, display: "flex", alignItems: "center", color: "var(--dim)", fontSize: 12 }}>
-        {(count ?? 1) > 1 && <span style={{ padding: "0 8px", lineHeight: "28px" }}>1 of {count}</span>}
-        {later && <button type="button" className="tx" title="Close it, and answer later" onClick={once(later)}>Later</button>}
-        {skip && <button type="button" className="tx" title="Tell the model that you don't answer" onClick={once(skip)}>{over ? "Skip all" : "Skip"}</button>}
-      </span>
-      {over}
-      {title && <h2 style={{ margin: 0, paddingRight: over ? 0 : later ? 104 : 52, fontSize: 15, lineHeight: "21px", fontWeight: 600 }}>{title}</h2>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <div className="qtop">
+        {over ?? (title && <h2>{title}</h2>)}
+        <span>
+          {(count ?? 1) > 1 && <span style={{ padding: "0 8px", lineHeight: "28px" }}>1 of {count}</span>}
+          {write && <button type="button" className="tx" title="Write a message first, and answer after it" onClick={once(write)}>Write a message</button>}
+          {later && <button type="button" className="tx" title="Close it, and answer later" onClick={once(later)}>Later</button>}
+          {skip && <button type="button" className="tx" title="Tell the model that you don't answer  ⎋" onClick={once(skip)}>{over ? "Skip all" : "Skip"}</button>}
+        </span>
+      </div>
+      {over && title && <h2>{title}</h2>}
       {hint && <p className="qhint">{hint}</p>}
       {why.length > 0 && (
         <span style={{ fontSize: 13, lineHeight: "19px", color: "var(--dim)", overflowWrap: "anywhere" }}>
@@ -103,7 +108,32 @@ interface Edit {
   objection: string | null;
 }
 
-export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask; count: number; focus: number }) {
+/** The line of a card for what the owner says in their own words. Return sends it. */
+function Own({ at, ask, hint, send }: { at: Conversation; ask: Ask; hint: string; send?: () => void }) {
+  return (
+    <textarea
+      className="qcom" rows={1} spellCheck aria-label={hint} placeholder={hint} value={at.ownFor(ask)} onChange={(event) => at.writesOwn(ask, event.target.value)}
+      onKeyDown={(event) => {
+        // A return that ends what an input method writes is not one to send with.
+        if (!send || event.key !== "Enter" || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        if (!event.repeat && at.ownFor(ask).trim()) send();
+      }}
+    />
+  );
+}
+
+/** What Escape does to `ask`: the answer that changes nothing. */
+export function leaves(at: Conversation, ask: Ask) {
+  const { question, bar, sheet } = ask;
+  if (ask.isLater) at.closesLater(ask);
+  else if (!question) at.refuses(ask);
+  else if (bar) at.choose(question, [bar.no]);
+  else if (sheet) at.choose(question, question.choices.slice(-1));
+  else at.decline(question);
+}
+
+export function AskCard({ at, ask, count, focus, write }: { at: Conversation; ask: Ask; count: number; focus: number; write: () => void }) {
   const { question } = ask;
   const shown = at.questionIn(ask);
   const steps = ask.steps ? at.stepsOf(ask) : null;
@@ -137,16 +167,16 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   const [isBack, setBack] = useState(false);
   const showsFirst = isBack && !!first;
   const { bar } = ask;
-  const [comment, setComment] = useState("");
   const { tells } = ask;
-  const words = shown?.words ?? null;
-  const parts = words === null ? null : isLong(words) ? partsOf(words) : { asks: words, before: "" };
+  const asked = shown?.words ?? null;
+  const parts = asked === null ? null : isLong(asked) ? partsOf(asked) : { asks: asked, before: "" };
   const title = parts ? parts.asks && <Line text={parts.asks} />
     : steps ? (ask.steps![steps.at]?.text ?? "Check your answers")
     : tells?.before === ask.title ? null : ask.title;
   const pick = (choice: string) => once(() => at.choose(question!, [choice]));
   const areGood = edits.every((it) => it.isChecked && !it.objection);
   const [no, ...others] = ask.choices;
+  const words = at.ownFor(ask).trim();
   const button = (choice: Ask["choices"][number], isLast: boolean) => {
     // Only these two keep a rule.
     const lasts = ask.rules.length > 0 && (choice.kind === "always" || choice.kind === "session");
@@ -155,7 +185,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
       <button
         key={choice.name} type="button" className={`ch ${isLast ? "go" : ""}`} disabled={lasts && !areGood}
         title={detail ? `${choice.name}: ${detail}` : choice.name}
-        onClick={once(() => at.answer(ask, choice, lasts ? edits.map((it) => it.glob) : undefined))}
+        onClick={once(() => (choice.kind === "no" ? at.refuses(ask) : at.answer(ask, choice, lasts ? edits.map((it) => it.glob) : undefined)))}
       >
         {choice.name}
       </button>
@@ -165,6 +195,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
     <div ref={own}>
       <Shell
         name="Servo is asking" title={title} hint={tells?.after} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        write={ask.isLater ? undefined : write}
         later={ask.isLater ? () => at.closesLater(ask) : undefined}
         over={steps && (
           <div className="qts" role="group" aria-label="Questions">
@@ -224,24 +255,27 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             {steps && !shown ? <Summary at={at} ask={ask} steps={steps} /> : shown && (
               <Answers
                 key={steps?.at} question={shown} picked={picked} setPicked={setPicked} inView={inView} look={setInView}
-                given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices, comment)}
+                given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices)}
               />
             )}
-            {shown?.takesComment && (
-              <textarea className="well qcom" rows={1} aria-label="Comment" placeholder="Add a comment that goes with your choice" value={comment} onChange={(event) => setComment(event.target.value)} />
-            )}
+            {shown?.takesWords ? <Own at={at} ask={ask} hint={shown.choices.length ? "Or answer in your own words" : "Answer"} send={() => {
+              // With some of the choices, the words go along with them.
+              if (shown.takesSeveral && picked.length) at.choose(shown, shown.choices.filter((it) => picked.includes(it)));
+              else at.replyWith(ask);
+            }} />
+            : shown?.takesComment && <Own at={at} ask={ask} hint="Add a comment that goes with your choice" />}
             {(steps || shown?.takesSeveral || hasPreviews) && (
               <div className="askb">
                 <span style={{ flex: 1, color: "var(--dim)", fontSize: 13 }}>{steps && !shown && !given ? "Nothing is answered yet." : ""}</span>
                 {steps && steps.at > 0 && <button type="button" className="ch" onClick={() => at.goes(ask, steps.at - 1)}>Back</button>}
                 {steps && shown && (
                   <button type="button" className="ch" onClick={() => at.goes(ask, steps.at + 1)}>
-                    {steps.replies[steps.at] || (shown.takesWords && at.wordsFor(ask)) ? "Next" : "Leave out"}
+                    {steps.replies[steps.at] || (shown.takesWords && words) ? "Next" : "Leave out"}
                   </button>
                 )}
                 {shown?.takesSeveral ? (
                   <button
-                    type="button" className="ch go" disabled={!picked.length && !shown.allowsBlank}
+                    type="button" className="ch go" disabled={!picked.length && !shown.allowsBlank && !(shown.takesWords && words)}
                     // In the order that the model named them.
                     onClick={once(() => at.choose(shown, shown.choices.filter((it) => picked.includes(it))))}
                   >
@@ -259,11 +293,14 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             )}
           </>
         ) : (
-          <div className="askb">
-            {no && button(no, false)}
-            <span style={{ flex: 1 }} />
-            {others.map((it, n) => button(it, n === others.length - 1))}
-          </div>
+          <>
+            {takesReason(ask) && <Own at={at} ask={ask} hint="No, and tell it what to do instead" send={() => at.refuses(ask)} />}
+            <div className="askb">
+              {no && button(no, false)}
+              <span style={{ flex: 1 }} />
+              {others.map((it, n) => button(it, n === others.length - 1))}
+            </div>
+          </>
         )}
       </Shell>
     </div>
@@ -373,6 +410,15 @@ export const LaterCard = ({ at, all }: { at: Conversation; all: Ask[] }) => (
   </section>
 );
 
+/** A card that the owner made one line, so that they can write a message. */
+export const FoldedCard = ({ title, code, open }: { title: string; code?: string | undefined; open: () => void }) => (
+  <section className="glass ask qlater" aria-label="Servo is asking">
+    <strong>{title}</strong>
+    {code && <code>{code}</code>}
+    <button type="button" className="ch" onClick={once(open)}>Answer</button>
+  </section>
+);
+
 function RuleRow({ at, rule, edit, change }: { at: Conversation; rule: Rule; edit: Edit; change: (edit: Edit) => void }) {
   const latest = useRef(change);
   latest.current = change;
@@ -405,19 +451,30 @@ function RuleRow({ at, rule, edit, change }: { at: Conversation; rule: Rule; edi
   );
 }
 
+/** What the card of `need` asks. */
+export function needTitle(need: Servo.Need): string {
+  switch (need.kind) {
+    case "trust": return `Do you trust ${spelled(short(need.root))}?`;
+    case "provider": return "No model is set up yet";
+    case "stop_old": return `This session runs with Servo ${spelled(need.version)}`;
+    case "locked": return "Another Servo has this session open";
+    default: return "Servo needs something that this app doesn't know";
+  }
+}
+
 export function NeedCard({ at, need }: { at: Conversation; need: Servo.Need }) {
   const cancel = <button type="button" className="ch" onClick={once(() => at.dismissNeed())}>Cancel</button>;
   const go = (name: string, act: () => void) => <button type="button" className="ch go" onClick={once(act)}>{name}</button>;
   const again = <>{cancel}<span style={{ flex: 1 }} />{go("Try again", () => at.again())}</>;
-  const card = (title: string, why: string, buttons: ReactNode, more?: ReactNode) => (
-    <Shell name="Servo is asking" title={title} why={[why]}>{more}<div className="askb">{buttons}</div></Shell>
+  const card = (why: string, buttons: ReactNode, more?: ReactNode) => (
+    <Shell name="Servo is asking" title={needTitle(need)} why={[why]}>{more}<div className="askb">{buttons}</div></Shell>
   );
   switch (need.kind) {
     case "trust": {
       const answer = (accept: boolean) => () => at.again({ trust: { accept, digest: need.digest } });
       const things = [...need.files, ...need.keys].map(spelled).join("\n");
       return card(
-        `Do you trust ${spelled(short(need.root))}?`, "It has files that change what Servo does and can run commands.",
+        "It has files that change what Servo does and can run commands.",
         <>
           <button type="button" className="ch" onClick={once(answer(false))}>Don't trust</button>
           <span style={{ flex: 1 }} />{cancel}{go("Trust this folder", answer(true))}
@@ -427,20 +484,18 @@ export function NeedCard({ at, need }: { at: Conversation; need: Servo.Need }) {
     }
     case "provider":
       return card(
-        "No model is set up yet", "Choose who runs your models, and which one you start with.",
+        "Choose who runs your models, and which one you start with.",
         <>{cancel}<span style={{ flex: 1 }} />{go("Set up a model…", () => at.setUp())}</>,
       );
     case "stop_old":
       return card(
-        `This session runs with Servo ${spelled(need.version)}`,
         "It has to stop before this version can open it. What it is doing ends.",
         <>{cancel}<span style={{ flex: 1 }} />{go("Stop it and open", () => at.again({ stop_old: true }))}</>,
       );
     case "locked":
       return card(
-        "Another Servo has this session open",
         `Close it there first.${need.pid ? ` It is the process ${need.pid}.` : ""}`, again,
       );
-    default: return card("Servo needs something that this app doesn't know", "Update the app.", again);
+    default: return card("Update the app.", again);
   }
 }

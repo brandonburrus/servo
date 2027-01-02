@@ -17,7 +17,7 @@ export function draws(host: Host & { shellAnswered?: boolean }, looks: Looks, ro
   web?.shares(host as WebHost, desk);
   web?.settles(host as WebHost, looks);
   root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
-  if (host.panel) new Quick(desk, place, host.panel).start();
+  if (host.panel) new Quick(desk, place, host.panel, looks).start();
   if (host.panel) new Keeper(desk, host.panel).start();
   void desk.start();
 }

@@ -37,7 +37,7 @@ test("its text stays text, and its names are its own", () => {
     { ...at, name: "text", inside: ["<img> & #46a3e3"] },
   ] };
   expect(svgOf({ root, width: 1, height: 2 }, "d1-")).toBe(
-    '<svg width="1" height="2" role="img"><marker id="d1-end"></marker><path marker-end="url(#d1-end)" d="&quot;>&lt;script>" style="stroke:var(--s0)&quot;"></path><text>&lt;img> &amp; #46a3e3</text></svg>',
+    '<svg width="1" height="2" role="img" style="--w:1px"><marker id="d1-end"></marker><path marker-end="url(#d1-end)" d="&quot;>&lt;script>" style="stroke:var(--s0)&quot;"></path><text>&lt;img> &amp; #46a3e3</text></svg>',
   );
 });
 

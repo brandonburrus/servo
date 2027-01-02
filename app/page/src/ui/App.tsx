@@ -40,7 +40,7 @@ import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights } from "./Lights";
 import { WindowButtons } from "./WindowButtons";
-import { Sidebar } from "./Sidebar";
+import { Sidebar, stepSession } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
@@ -161,6 +161,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         void desk.readHanded();
       },
       back: () => place.move(-1), forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      "next-session": () => stepSession(place, 1), "previous-session": () => stepSession(place, -1),
+      rename: () => place.renames(), archive: () => place.archives(), export: () => place.exports(), delete: () => place.deletes(),
+      "next-tab": () => stepTab(1, () => panelIs(true)), "previous-tab": () => stepTab(-1, () => panelIs(true)),
+      "close-tab": () => closeTab() || desk.host.closeWindow?.(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
@@ -340,6 +344,32 @@ for (const kind of ["pointerdown", "keydown"] as const)
     if (event.target.closest(".slot.panel")) used.panel = performance.now();
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
+
+/** Whether the owner works in the side panel. A web page there has the keyboard for itself, and the page of the app has none then. */
+function isInPanel(): boolean {
+  const panel = document.querySelector(".slot.panel:not(.shut)");
+  const on = document.activeElement;
+  if (!panel || document.querySelector("dialog[open]")) return false;
+  if (on && on !== document.body) return panel.contains(on);
+  return used.panel > used.talk || (!document.hasFocus() && !!panel.querySelector(".web"));
+}
+const visible = (css: string) => [...document.querySelectorAll<HTMLElement>(`.slot.panel:not(.shut) ${css}`)].filter((it) => it.getClientRects().length);
+/** Close the tab that the owner works in: a file, a terminal or a web page, and then the tab of the panel around it. It says whether there was one. */
+function closeTab(): boolean {
+  const close = isInPanel() && (visible(".tabrow .tmt.on .tbx")[0] ?? visible(".ptop .cvx")[0]);
+  if (!close) return false;
+  close.click();
+  used.panel = performance.now();
+  return true;
+}
+/** Show the tab that is `by` further: among the files, terminals or web pages that the owner works in, or else the tabs of the panel. */
+function stepTab(by: 1 | -1, open: () => void) {
+  if (!document.querySelector(".slot.panel:not(.shut)")) return open();
+  const inner = isInPanel() ? visible(".tabrow .tmt") : [];
+  const all = inner.length > 1 ? inner : visible(".ptop .tabs>.sg");
+  const next = all[(all.findIndex((it) => it.matches(".on")) + by + all.length) % all.length];
+  (next?.querySelector<HTMLElement>(".tbn") ?? next)?.click();
+}
 
 /** Where the pointer is, while it is over the window. */
 let pointer: { x: number; y: number } | null = null;
