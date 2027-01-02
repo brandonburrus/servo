@@ -1,5 +1,6 @@
 //! The frame that a canvas is shown in. What it holds was written by a model or a plugin, so it reaches nothing, or
-//! nothing but the server of its plugin. The view of an MCP server reaches nothing but the sites that the owner allowed.
+//! nothing but the server of its plugin. A page of the model, and the view of an MCP server, can also reach the sites that
+//! the owner allowed.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -38,7 +39,12 @@ pub fn frame(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri();
     let port = uri.query().and_then(|it| it.strip_prefix("port="));
     let (body, policy) = match (uri.path(), port.map(str::parse::<u16>)) {
-        ("/", _) => (FRAME, POLICY.to_owned()),
+        // That of a page that may load from sites names them, as the address of a view does.
+        ("/", _) => match uri.query().map(view_policy) {
+            Some(Some(policy)) => (FRAME, policy),
+            Some(None) => ("", POLICY.to_owned()),
+            None => (FRAME, POLICY.to_owned()),
+        },
         ("/live.html", Some(Ok(port))) => (LIVE, LIVE_POLICY.replace("PORT", &port.to_string())),
         ("/view.html", _) => match view_policy(uri.query().unwrap_or_default()) {
             Some(policy) => (VIEW, policy),
@@ -94,7 +100,7 @@ fn is_site(text: &str) -> bool {
     })
 }
 
-/// The sites that the owner allowed for a view, by host and port. They are only added to, like the ports below: what a
+/// The sites that the owner allowed for a page or a view, by host and port. They are only added to, like the ports below: what a
 /// view reaches is in its policy, and this is for what no policy closes.
 static SITES: Mutex<BTreeSet<(String, u16)>> = Mutex::new(BTreeSet::new());
 
@@ -334,6 +340,13 @@ mod tests {
             (404, POLICY.trim().to_owned())
         );
         assert_eq!(ask("/"), (200, POLICY.trim().to_owned()));
+        assert_eq!(
+            ask("/?connect=*&resources="),
+            (404, POLICY.trim().to_owned())
+        );
+        let (status, policy) = ask("/?connect=https://a.example&resources=https://a.example");
+        assert_eq!(status, 200);
+        assert!(policy.contains("script-src 'unsafe-inline' blob: https://a.example;"));
     }
 
     #[test]

@@ -202,11 +202,11 @@ One lets the model go there. The other lets a page send there what it holds, wit
 
 - **A page of the session's own server** reaches that server and the sites that it may load from.
   Everything else is blocked and listed under the page, with `Allow`, as for [a page the model
-  made](canvases.md#sites-planned). The model wrote that page or could have, so it is no better than one.
+  made](canvases.md#sites). The model wrote that page or could have, so it is no better than one.
   **A yes is for one server of the session**, its host and port, and not for its other servers. Pages
   of one server can read each other, so a yes for only one of them would hold nothing back.
-  It holds until the app quits. A site that the model may open is not on that list by itself. `canvas.sites` will settle
-  it in config, once there are [pages](canvases.md#sites-planned).
+  It holds until the app quits. A site that the model may open is not on that list by itself. No setting
+  settles it ahead: `canvas.sites` is for [canvases](canvases.md#sites) alone.
 - **When such a page goes to another site by itself**, without a click or a key in the 2 seconds
   before, it stays where it is, whoever has the tab, also for a site that may be opened, and the bottom line says so. A new
   tab that a page wants without a click is not opened either. The address could carry

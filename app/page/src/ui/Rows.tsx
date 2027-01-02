@@ -9,7 +9,7 @@ import { beganBy, leadOf } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
-import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
+import { isOfPage, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
@@ -528,7 +528,7 @@ export const RowView = memo(
       case "question":
       case "outside": {
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
-        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (isOfPage(block.from) && readBeside(block.message)))) return null;
         if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (row.isNow || (isLive && !(block.kind === "command" && block.ran === "job"))) return <Live row={row} at={at} />;
         return isRemark(block) ? <StepRow row={row} at={at} text="From GitHub, with your message" isQuiet /> : <StepRow row={row} at={at} />;

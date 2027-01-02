@@ -327,6 +327,16 @@ export interface AgentsState {
 }
 
 /**
+ * The owner lets a page load from `site`, for as long as the session exists. The page can send
+ * there whatever it holds.
+ */
+export interface AllowCanvasSite {
+  name: string;
+  /** A whole host name, such as `cdn.jsdelivr.net`. */
+  site: string;
+}
+
+/**
  * The owner says whether a view may reach its sites. A yes holds for all views of that server,
  * until one wants another site. A no holds for the session.
  */
@@ -1636,6 +1646,8 @@ export interface CanvasDrawn {
   errors?: string[];
   /** Whether the session is in view, so that the owner can see it. */
   is_shown?: boolean;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** One canvas of the session, or one that a plugin can open. */
@@ -1653,6 +1665,8 @@ export interface CanvasFacts {
   is_open: boolean;
   kind?: CanvasKind;
   name: string;
+  /** The sites that the owner lets this page load from, by host. A plugin's has none. */
+  sites?: string[];
   title: string;
   /** How often its page was replaced, from 1. 0 for one that was never open. */
   version: number;
@@ -1693,6 +1707,11 @@ export interface CanvasPage {
   /** What the page kept for the next time. */
   saved?: JsonValue;
   /**
+   * The sites that it may load from: those that the owner let it, and those of the config. Each
+   * is a host, or `*.` and a name for all below it, and is reached with `https` alone.
+   */
+  sites?: string[];
+  /**
    * The canvas's own copy of Servo's styles, which go before those of the page. A page that
    * wants none, and that of a plugin, has none.
    */
@@ -1706,6 +1725,8 @@ export interface CanvasSeen {
   log?: string[];
   /** The text of the page, when it is there. */
   text?: string | null;
+  /** The sites that it wanted to load from and may not. */
+  wants?: string[];
 }
 
 /** The canvases of the session. It is also sent whenever one of them is not what it was. */
@@ -5617,6 +5638,15 @@ export interface GrantRequestUpload {
   site: string;
 }
 
+/** A page that the model made may load from this site, and send there what it holds. */
+export interface GrantRequestPageSite {
+  type: "page_site";
+  /** The title of the page. */
+  page: string;
+  /** The host, which is reached with `https`. */
+  site: string;
+}
+
 /** A page of this site may put this file into the folder of the session. */
 export interface GrantRequestDownload {
   type: "download";
@@ -5634,6 +5664,7 @@ export type GrantRequest =
   | GrantRequestSite
   | GrantRequestScript
   | GrantRequestUpload
+  | GrantRequestPageSite
   | GrantRequestDownload;
 
 /** What confines the session's commands, and who approves an exception. */
@@ -14276,6 +14307,7 @@ export interface SessionCalls {
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
   "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
+  "canvas.allow": { params: AllowCanvasSite; reply: EmptyResult };
   "canvas.call": { params: CallCanvas; reply: CanvasCalled };
   "canvas.close": { params: CloseCanvas; reply: EmptyResult };
   "canvas.get": { params: ReadCanvas; reply: CanvasPage };

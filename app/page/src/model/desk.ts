@@ -5,7 +5,7 @@ import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
-import type { KeptTabs } from "./files";
+import type { KeptPanel, KeptTabs } from "./files";
 import { Flows } from "./flows";
 import { Memories } from "./memories";
 import { Reflection } from "./reflection";
@@ -85,7 +85,7 @@ export class Desk extends Store implements Listener {
   /** What the owner typed into files of a project and did not save. */
   readonly edits = new Edits(() => this.server, () => this.keep("edits"));
   /** The open files of each session, the one that was changed last at the end. */
-  private tabs: Record<string, KeptTabs> = {};
+  private tabs: Record<string, KeptPanel> = {};
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
   private regrouping: ReturnType<typeof setTimeout> | null = null;
   private listing = 0;
@@ -154,7 +154,8 @@ export class Desk extends Store implements Listener {
     ]);
     this.drafts = drafts;
     this.edits.load(edits);
-    this.tabs = tabs;
+    // Once there were only the files, by themselves.
+    this.tabs = Object.fromEntries(Object.entries(tabs as Record<string, KeptPanel | KeptTabs>).map(([id, it]) => [id, "root" in it ? { files: it } : it]));
     this.own = own;
     this.showsTerminal = look.terminal ?? false;
     this.withBrowser(look.browser !== false);
@@ -259,10 +260,14 @@ export class Desk extends Store implements Listener {
   }
   private writing = new Map<StoreFile, Promise<void>>();
 
-  tabsOf = (session: string): KeptTabs | null => this.tabs[session] ?? null;
+  tabsOf = (session: string): KeptPanel => this.tabs[session] ?? {};
 
-  keepTabs(session: string, tabs: KeptTabs | null) {
-    if (JSON.stringify(this.tabsOf(session)) === JSON.stringify(tabs)) return;
+  /** Keep what `change` says, and the rest as it is. Null forgets all of it. */
+  keepTabs(session: string, change: { [Part in keyof KeptPanel]: KeptPanel[Part] | null } | null) {
+    const was = this.tabsOf(session);
+    const all = Object.entries({ ...was, ...change }).filter(([, it]) => it);
+    const tabs = change && all.length ? (Object.fromEntries(all) as KeptPanel) : null;
+    if (JSON.stringify(was) === JSON.stringify(tabs ?? {})) return;
     const { [session]: _, ...others } = this.tabs;
     this.tabs = Object.fromEntries([...Object.entries(others), ...(tabs ? [[session, tabs] as const] : [])].slice(-TABS_OF));
     this.keep("tabs");
@@ -325,7 +330,7 @@ export class Desk extends Store implements Listener {
   readWidgets() {
     this.server.call("widgets.list", {}, (it) => {
       this.hasWidgets = !(it instanceof Problem) && it.unavailable == null && it.widgets.some((one) => one.state === "on");
-      for (const one of this.recent) one.opensForWidgets();
+      for (const one of this.recent) one.opensForBeside();
     });
   }
 

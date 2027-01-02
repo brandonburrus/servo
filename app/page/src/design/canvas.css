@@ -5,7 +5,7 @@
 .cv .soon{position:absolute;inset:0}.cvc{display:flex;flex-direction:column;gap:14px;padding:26px 24px}
 .sv .cvx{align-self:center;position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin:0 6px 0 -24px;padding:0;border-radius:9px;color:var(--dim)}.sv .cvx:hover{background:var(--fill2);color:var(--ink)}
 .sv .sg.hasx,.sv .ptop[data-fit="2"] .tabs .sg.hasx{padding-right:28px!important}
-.cve{flex:none;border-top:1px solid var(--hair);background:var(--pane)}.cvb{display:flex;align-items:center;height:44px;padding:0 10px 0 12px;font-size:13px}.cvb .tx{display:flex;align-items:center;gap:7px}
+.cve{flex:none;border-top:1px solid var(--hair);background:var(--pane)}.sv .cvb{border:0}.sv .cvb .tx{display:flex;align-items:center;gap:7px;height:30px;border-radius:15px}
 .cvn{max-height:min(320px,40vh);overflow:auto;padding:6px;border-bottom:1px solid var(--hair)}
 .cvd{display:flex;flex:none;transition:transform calc(var(--t)*160ms) var(--out)}.cvd.up{transform:rotate(180deg)}.cvd.shut{transform:rotate(-90deg)}
 .sv .cvr{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 8px!important;border-radius:10px;font-size:13px;line-height:19px;text-align:left}.cvr>.cut,.cvw{flex:1;min-width:0}.cvw{overflow-wrap:anywhere}.cvr .num{flex:none;font-size:12px;color:var(--dim)}
@@ -15,3 +15,7 @@
 .cvi{display:flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;border-radius:10px;color:var(--c13,var(--accent));background:color-mix(in srgb,currentColor 16%,transparent)}
 .cvt{display:flex;border-radius:4px;box-shadow:0 0 0 3px transparent}.cvt:hover{background:var(--fill2);box-shadow:0 0 0 3px var(--fill2)}
 .cvp{position:absolute;top:0;left:0;z-index:5;box-sizing:border-box;width:min(460px,calc(100% - 16px));padding:0 14px 12px;border-radius:16px}.cvp .icp{display:flex;height:min(402px,60vh)}.cvp>.ch{display:block;margin-left:auto}
+.cve{container:cve web/inline-size}@container cve (max-width:620px){.cvb:has(.tx+.tx) .cvlong{display:none}}@container cve (max-width:520px){.cvb .cvlong{display:none}}
+.cv.list>:is(iframe,.wmk){width:calc(100% - 298px)}.cv>.wcl{position:absolute;top:0;bottom:0;right:0;box-sizing:border-box;padding:8px}
+.cvs{position:relative;padding:14px 14px 6px;border-bottom:1px solid var(--hair);font-size:13px;line-height:19px}.cvs h3{margin:0;font-size:14px;line-height:20px;font-weight:600}.cvs p{margin:1px 0 6px;color:var(--dim)}.cvs>.ib{position:absolute;top:10px;right:10px}.cvs>.scroll{max-height:min(252px,40vh);overflow:auto}
+.cvo{display:flex;align-items:center;gap:10px;min-height:42px}.cvo+.cvo{border-top:1px solid var(--hair)}.cvo svg{flex:none}.cvo b{font-weight:500;flex:0 1 auto}.cvo .cut{min-width:0}.cvo>span.cut{flex:1;color:var(--dim)}

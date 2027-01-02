@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
+import { reached } from "../host/view-at";
 import { Browser } from "./browser/browser";
-import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
+import { type Mark, Marks, joined, isOfPage, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { isSilent } from "./attention";
 import { Branches } from "./branches";
@@ -298,6 +299,17 @@ export class Conversation extends Store {
     says: (text) => this.slash.sayOf("widgets", text),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
   });
+  /** What the owner marked on pages of the browser and on canvases. */
+  readonly pageMarks = new Marks(() => {
+    this.browser?.hasMarked();
+    this.canvases.pins();
+    this.changed();
+  });
+  /** What on the page beside the conversation can be called something with `typed` in it. */
+  async onPage(typed: string): Promise<Mark[]> {
+    const canvas = this.isPanelOpen ? canvasOf(this.panelTab) : null;
+    return canvas !== null ? this.canvases.named(canvas, typed) : ((await this.browser?.named(typed)) ?? []);
+  }
   /** The pages that the model shows, and those of plugins. An agent has none. */
   readonly canvases: Canvases = new Canvases({
     ask: this.inSession.ask,
@@ -308,7 +320,10 @@ export class Conversation extends Store {
     shows: (name, isFirst) => isFirst && this.panel === null && !this.isPanelOpen && this.showPanel(true, canvasTab(name)),
     goes: (name) => this.showPanel(true, canvasTab(name)),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
+    marks: this.pageMarks,
+    draft: () => this.draft,
     reaches: async (address) => this.desk.host.reaches?.(address),
+    reachesSites: async (sites) => this.desk.host.reachesSites?.(reached(sites)),
   });
   /** The views of MCP servers. What an agent of it was shown has only a line. */
   readonly mcpViews: McpViews = new McpViews({
@@ -366,10 +381,11 @@ export class Conversation extends Store {
     super();
     this.draft = "";
     this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking, {
-      read: () => (this.session ? desk.tabsOf(this.session) : null),
+      read: () => (this.session && desk.tabsOf(this.session).files) || null,
       // One that has not begun is gone with the app.
-      write: (it) => this.session && desk.keepTabs(this.session, it),
+      write: (it) => this.session && desk.keepTabs(this.session, { files: it }),
     });
+    this.canvases.subscribe(() => this.keepsCanvases());
     this.merging = new Merging(this, {
       asks: this.inSession, server: () => this.server, settingsChanged: () => desk.takeSettings(),
       fails: (error) => this.stage.is !== "needs" && this.fail(Problem.of(error)),
@@ -514,8 +530,9 @@ export class Conversation extends Store {
   }
   private wrote(text: string) {
     this.draft = text;
-    this.browser?.marks.look(text);
+    this.pageMarks.look(text);
     this.browser?.pins();
+    this.canvases.pins();
     this.keepDraft();
     this.changed();
     // A name that is still being typed is not asked for.
@@ -585,6 +602,7 @@ export class Conversation extends Store {
       return;
     }
     if (this.stage.is !== "stored" || !session) return;
+    this.recallsCanvases(session);
     this.comes(true);
     if (this.desk.isRunning(session)) return void this.open().catch(() => {}).finally(() => this.comes(false));
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -594,6 +612,19 @@ export class Conversation extends Store {
         this.fail(it);
       } else this.show(it.blocks, !!it.older, it.waiting, it.plan);
     });
+  }
+
+  /** The canvases that were open come back with their tabs at once, and the panel as it was when the app last ran. */
+  private recallsCanvases(session: string) {
+    const kept = this.desk.host.frame ? this.desk.tabsOf(session).canvases : null;
+    if (!kept || this.inside || !this.canvases.recalls(kept.open)) return;
+    if (this.panel === null && kept.front !== null && this.canvases.of(kept.front)) this.showPanel(true, canvasTab(kept.front));
+  }
+  private keepsCanvases() {
+    if (!this.session || this.inside || !this.canvases.isListed) return;
+    const open = this.canvases.open.map(({ name, title, kind, icon }) => ({ name, title, kind: kind ?? "page", icon: icon ?? null }));
+    const front = this.isPanelOpen ? canvasOf(this.panelTab) : null;
+    this.desk.keepTabs(this.session, { canvases: open.length ? { open, front } : null });
   }
 
   private comes(is: boolean) {
@@ -611,7 +642,7 @@ export class Conversation extends Store {
     this.isLoaded = true;
     this.isComing = false;
     this.read();
-    this.opensForWidgets();
+    this.opensForBeside();
   }
 
   /** Find out what waits, and whether the newest turn failed. */
@@ -883,23 +914,20 @@ export class Conversation extends Store {
     return this.opening;
   }
 
-  /** It is being opened, or was, only for what widgets show. Nobody asked for it, so nothing is said of it. */
+  /** It is being opened, or was, only for what is beside it. Nobody asked for it, so nothing is said of it. */
   private isQuiet = false;
   /** What there was to say of that, until something is done with the session. */
   private unsaid: Servo.Warning[] = [];
   private opensSoon: ReturnType<typeof setTimeout> | undefined;
-  /** A widget runs in the host of a session, so one that is looked at for a moment is opened for them. */
-  opensForWidgets() {
+  /** Widgets and canvases need the host of a session, so one that is looked at for a moment is opened for them. */
+  opensForBeside() {
     clearTimeout(this.opensSoon);
-    if (!this.desk.hasWidgets) {
-      if (this.stage.is !== "open" && this.widgets.all.length) this.widgets.shows([]);
-      return;
-    }
-    const waits = () => this.viewers > 0 && !this.inside && !!this.session && this.stage.is === "stored" && this.desk.hasWidgets;
+    if (!this.desk.hasWidgets && this.stage.is !== "open" && this.widgets.all.length) this.widgets.shows([]);
+    const waits = () => this.viewers > 0 && !this.inside && !!this.session && this.stage.is === "stored" && (this.desk.hasWidgets || this.canvases.areAwaited);
     if (waits())
       this.opensSoon = setTimeout(() => {
         if (!waits() || !this.isLoaded || this.server.state.is !== "ready") return;
-        this.open().catch(() => {});
+        this.open().catch(() => this.canvases.areAwaited && this.canvases.ends());
         this.isQuiet = true;
       }, SOON);
   }
@@ -1333,7 +1361,7 @@ export class Conversation extends Store {
         this.refresh();
         this.seeksWork();
         this.closeIfIdle();
-        this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
+        this.pageMarks.ended(state.activity.last_turn?.reason === "completed");
       }
       this.merging.looks();
     }
@@ -1439,6 +1467,7 @@ export class Conversation extends Store {
     this.tab = tab ?? this.tab;
     if (is && tab && isPart(tab)) this.chosenTabs.set(tab, true);
     if (is && tab === "Terminal") this.terminals?.opened();
+    this.keepsCanvases();
     if (is && this.owesLook && this.looksForChanges === null && this.panelTab !== "Files" && this.panelTab !== "Changes") this.looksAtChanges();
     this.changed();
   }
@@ -1654,24 +1683,21 @@ export class Conversation extends Store {
   }
   /** What the owner marked on a page for the message. */
   get marks(): Mark[] {
-    return this.browser?.marks.of(this.draft) ?? [];
-  }
-  /** What is marked changed, which the field shows too. */
-  hasMarked() {
-    this.changed();
+    return this.pageMarks.of(this.draft);
   }
   /** What the page calls what the message at `order` names so. */
   markedAs(tag: string, order?: number): string | undefined {
-    const known = this.browser?.marks.names.get(tag);
+    const known = this.pageMarks.names.get(tag);
     if (known || order === undefined) return known;
-    let beside: string | undefined;
-    // The first one after the message is its own.
+    let beside: string[] = [];
+    // What stands right after the message is its own.
     this.transcript.lastBlock((it, at) => {
       if (at <= order) return null;
-      if (it.kind === "outside" && it.from === FROM) beside = it.message;
+      if (it.kind !== "outside") beside = [];
+      else if (isOfPage(it.from)) beside.push(it.message);
       return undefined;
     });
-    return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
+    return beside.flatMap((it) => readBeside(it) ?? []).find((it) => it.tag === tag)?.name;
   }
   /** Whether the block at `order` went with a message of the owner's, which is right before it and others of its kind. */
   isBeside(order: number): boolean {
@@ -1699,7 +1725,7 @@ export class Conversation extends Store {
   unmark(it: Mark) {
     const without = Marks.without(this.draft, it);
     if (without !== this.draft) this.write(without);
-    this.browser?.marks.drop(it);
+    this.pageMarks.drop(it);
   }
   /** Show what a message names in `Files`: the file, its lines, or the folder. */
   opens({ path, lines, isFolder, name, held }: Mention) {
@@ -1715,7 +1741,7 @@ export class Conversation extends Store {
   }
   /** What the draft names, to draw it. */
   namedIn = (text: string): Said[] => {
-    const marks = this.browser?.marks.named(text) ?? [];
+    const marks = this.pageMarks.named(text);
     const names = this.attachments.named(text);
     if (!marks.length) return names;
     return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
@@ -2071,10 +2097,11 @@ export class Conversation extends Store {
       this.ofCommand = own;
       return this.run(command.slice(1), text.slice(command.length));
     }
-    const marks = this.browser?.marks.take(text) ?? [];
+    const marks = this.pageMarks.take(text);
     this.browser?.marksWith(null);
+    this.canvases.marksWith(null);
     // What Servo did there before is not about these.
-    if (marks.length) for (const { tab } of this.browser!.leaves) if (tab) tab.did = "";
+    if (marks.length) for (const { tab } of this.browser?.leaves ?? []) if (tab) tab.did = "";
     this.post(joined(text, marks), way, own, undefined, marks);
   }
   private isSent(text: string) {
@@ -2246,7 +2273,7 @@ export class Conversation extends Store {
   private letterBack({ id, line, text, own, attached, marks, views }: Letter) {
     // Nobody typed it, so it does not go into the field. Its button is there again.
     if (this.requests.has(id)) return this.forgets(id);
-    this.browser?.marks.back(marks);
+    this.pageMarks.back(marks);
     this.mcpViews.back(views);
     this.comesBack(line || (marks.length ? split(text).text : text), own ?? attached);
   }
@@ -2320,13 +2347,13 @@ export class Conversation extends Store {
       if (!mine) {
         const own = this.noneYet();
         const { text, notes } = split(it.text);
-        const isHere = this.browser?.marks.took(it.beside ?? [], notes);
+        const isHere = this.pageMarks.took(it.beside ?? [], notes);
         return this.comesBack(own.took(isHere ? { ...it, text } : it), own);
       }
       // The files are here, and they are given to Servo again when it is sent.
       for (const { attachment_id } of it.attachments ?? [])
         if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
-      this.browser?.marks.back(mine.marks);
+      this.pageMarks.back(mine.marks);
       if (mine.line) return this.comesBack(mine.line, mine.own ?? mine.attached);
       this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
@@ -2576,7 +2603,7 @@ const around = (at: Conversation, shows: (isUrgent: boolean) => void) => ({
   get root() { return at.root; },
   get handle() { return at.handle; },
   get draft() { return at.draft; },
-  marked: () => at.hasMarked(),
+  marks: at.pageMarks,
 });
 
 /** What costs something, or fills the context. */

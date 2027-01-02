@@ -162,12 +162,17 @@ test("each page of the settings shows something at once, however slow Servo is",
   }));
 
 test("each click on a canvas shows something at once, however slow Servo is", { timeout: 60_000 }, () =>
-  inApp({ files: { "costs.html": "<title>Costs</title><h1>Costs</h1>" }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
+  inApp({ files: { "costs.html": '<title>Costs</title><h1>Costs</h1><img src="https://pictures.servo-test.invalid/a.png">' }, replies: [{ run: ["canvas show costs.html"] }, { text: "Here it is." }] }, async (app) => {
     await app.send("Show the costs");
     await app.says("Here it is.");
     await app.box(".cv.on iframe");
     app.shell.slow = SLOW;
     const times = new Times(app);
+    await times.click("aside", ".cvb .wcm");
+    await times.click("aside", '.cvb .sg[title="Draw"]');
+    await times.click("aside", ".cvb button", "Done");
+    await times.click("aside", ".cvb .tx", "1 site");
+    await times.click("aside", ".cvo button", "Allow");
     await times.click("aside", 'aside button[aria-label="Close Costs"]');
     await times.click("aside", 'aside button[aria-label="Open a tab"]');
     await times.click("aside .segs", 'aside .pop [role="menuitem"]', "Costs");
