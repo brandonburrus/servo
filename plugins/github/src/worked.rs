@@ -3,6 +3,10 @@
 //! The branch of a folder says nothing of who worked there: several sessions share a checkout,
 //! and some only read. Git keeps a log of each branch, which says when it moved and how, so a
 //! commit or a push that came while a command of the session ran is the session's.
+//!
+//! A pull request can be opened without git here, such as with a tool of an MCP server. So when
+//! a command prints the address of one, GitHub is asked whether it was opened while the command
+//! ran.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -13,12 +17,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use servo_agent_plugin_sdk::helpers::files;
 use servo_agent_plugin_sdk::helpers::git::{Checkout, is_branch};
 use servo_agent_plugin_sdk::{
-    CallId, FaultPolicy, Registry, Result, SessionCtx, ToolAfterAnswer, ToolAfterHook,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnStartAnswer,
-    TurnStartHook, TurnStartInput,
+    CallId, FaultPolicy, GitHubReader, Registry, Result, SessionCtx, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 /// The file in the plugin's folder of the session.
@@ -31,6 +36,10 @@ const MOST_BYTES: u64 = 1024 * 1024;
 const TAIL: u64 = 64 * 1024;
 /// At most so long after the end of a command its hooks run.
 const LATE: Duration = Duration::from_secs(1);
+/// How far GitHub's clock and the one here can be apart.
+const CLOCKS: Duration = Duration::from_secs(10);
+/// A command that names more pull requests than this lists them, and opened none.
+const LISTED: usize = 3;
 /// How many words of a command are looked at.
 const WORDS: usize = 300;
 
@@ -50,8 +59,12 @@ struct Kept {
     branches: Vec<String>,
 }
 
-pub(crate) fn register(registry: &mut Registry) {
-    let worked = Arc::new(Worked::default());
+/// `reader` says what GitHub has, where the project may ask it.
+pub(crate) fn register(registry: &mut Registry, reader: Option<Arc<dyn GitHubReader>>) {
+    let worked = Arc::new(Worked {
+        reader,
+        ..Worked::default()
+    });
     let own = Arc::new(Own(Arc::clone(&worked)));
     registry.hook_turn_start(own.clone());
     registry.hook_tool_before(own.clone());
@@ -63,6 +76,9 @@ pub(crate) fn register(registry: &mut Registry) {
     });
 }
 
+/// When a command ran: from, until.
+type Span = (SystemTime, SystemTime);
+
 /// What is known while the session is open.
 #[derive(Default)]
 struct Worked {
@@ -70,6 +86,11 @@ struct Worked {
     dir: Mutex<Option<PathBuf>>,
     /// The commands that run, each with when it was about to start.
     commands: Mutex<HashMap<CallId, (String, SystemTime)>>,
+    reader: Option<Arc<dyn GitHubReader>>,
+    /// The pull requests that GitHub answered about.
+    known: Mutex<BTreeSet<u64>>,
+    /// Those that it did not answer about, each with when the commands ran that named it.
+    unanswered: Mutex<HashMap<u64, Vec<Span>>>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,7 +107,7 @@ impl Worked {
         lock(&self.commands).insert(call.call_id, (command, SystemTime::now()));
     }
 
-    fn after(&self, input: &ToolAfterInput, cwd: &Path) {
+    fn after(self: &Arc<Self>, input: &ToolAfterInput, cwd: &Path) {
         let output = &input.output;
         let command = lock(&self.commands).remove(&output.call_id);
         let Some((command, asked)) = command else {
@@ -96,18 +117,76 @@ impl Worked {
         let took = Duration::from_millis(output.duration_ms) + LATE;
         let ran = SystemTime::now().checked_sub(took);
         let since = ran.map_or(asked, |ran| ran.max(asked));
+        if self.reader.is_some() && output.text.contains("/pull/") {
+            let (worked, text) = (Arc::clone(self), output.text.clone());
+            let until = SystemTime::now();
+            // The command's answer doesn't wait for GitHub.
+            tokio::spawn(async move { worked.opened(&text, (since, until)).await });
+        }
         let Ok(since) = since.duration_since(UNIX_EPOCH) else {
             return;
         };
         let succeeded = output.exit_code == Some(0);
         let found = branches(cwd, &command, since.as_secs(), succeeded);
+        self.keep(&found);
+    }
+
+    fn keep(&self, found: &BTreeSet<String>) {
         // The folder is known once the session has one.
         let dir = lock(&self.dir);
         if let Some(dir) = dir.as_deref().filter(|_| !found.is_empty()) {
             // A session whose work can't be written down shows no pull request.
-            let _ = keep(dir, &found);
+            let _ = keep(dir, found);
         }
     }
+
+    /// Keep the branches of the pull requests that `text` names and that were opened while the
+    /// command that printed it ran.
+    async fn opened(&self, text: &str, ran: Span) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+        let Some(repository) = reader.repository().await else {
+            return;
+        };
+        let named = repository.pulls_in(text);
+        if named.len() > LISTED {
+            return;
+        }
+        let mut found = BTreeSet::new();
+        for number in named {
+            if lock(&self.known).contains(&number) {
+                continue;
+            }
+            let pull = reader.get(&format!("pulls/{number}")).await;
+            let mut unanswered = lock(&self.unanswered);
+            let Ok(pull) = pull else {
+                // The next command that names it has it asked for again.
+                unanswered.entry(number).or_default().push(ran);
+                continue;
+            };
+            let mut spans = unanswered.remove(&number).unwrap_or_default();
+            drop(unanswered);
+            spans.push(ran);
+            lock(&self.known).insert(number);
+            found.extend(branch_opened(&pull, &repository.to_string(), &spans));
+        }
+        self.keep(&found);
+    }
+}
+
+/// The branch of `pull`, as GitHub has it, when it is one of `repository` and the pull request
+/// was opened in one of `spans`.
+fn branch_opened(pull: &Value, repository: &str, spans: &[Span]) -> Option<String> {
+    let at: jiff::Timestamp = pull["created_at"].as_str()?.parse().ok()?;
+    let at = UNIX_EPOCH + Duration::from_secs(at.as_second().try_into().ok()?);
+    let in_time = spans
+        .iter()
+        .any(|(since, until)| at + CLOCKS >= *since && at <= *until + CLOCKS);
+    let home = pull["head"]["repo"]["full_name"].as_str()?;
+    let branch = pull["head"]["ref"].as_str()?;
+    (in_time && home.eq_ignore_ascii_case(repository) && is_branch(branch))
+        .then(|| branch.to_owned())
 }
 
 /// Add `found` to what the plugin has in `dir`.

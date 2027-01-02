@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::json;
+use servo_agent_plugin_sdk::view::PullNote;
 use servo_agent_plugin_sdk::{OwnTurn, TurnId, TurnReason};
 
 use crate::ID;
@@ -114,17 +115,9 @@ impl Track {
         else {
             return;
         };
-        // All but the number.
-        let address = repository.pull_url(0).to_lowercase();
-        let address = address.trim_end_matches('0');
-        for after in text.to_lowercase().split(address).skip(1) {
-            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-            if let Ok(number) = after[..digits].parse()
-                && opening.named.len() < NAMED
-            {
-                opening.named.insert(number);
-            }
-        }
+        let room = NAMED.saturating_sub(opening.named.len());
+        let named = repository.pulls_in(text);
+        opening.named.extend(named.into_iter().take(room));
     }
 
     /// Follow what the model opened in its own way when it was asked for a pull request, once no
@@ -170,7 +163,8 @@ impl Track {
 
     /// Say that there is a new one, which the owner can have followed.
     pub(crate) fn offer(&self, number: u64) {
-        self.note(&format!("Opened #{number}. /auto-merge {number} tracks it"));
+        let note = json!(PullNote::new(number));
+        self.ctx.record(PullNote::KIND, note);
     }
 
     /// Follow `number`, which Servo did not open. Gives `false` when there is something about it
@@ -470,15 +464,15 @@ impl Track {
             state.kept.numbers.insert(number);
             state.opening = None;
         });
-        let mut says = format!(
-            "Opened #{number} {}{}",
-            pull::line(&self.ctx.redact(title), 200),
-            if draft { " as a draft" } else { "" }
-        );
         if asks {
-            says.push_str(&format!(". /auto-merge {number} tracks it"));
+            self.offer(number);
+        } else {
+            self.note(&format!(
+                "Opened #{number} {}{}",
+                pull::line(&self.ctx.redact(title), 200),
+                if draft { " as a draft" } else { "" }
+            ));
         }
-        self.note(&says);
         let Some(settings) = settings else {
             // It is shown now, and nothing more is done about it.
             let _ = self.look().await;
@@ -495,7 +489,8 @@ impl Track {
             });
         } else {
             self.note(&format!(
-                "GitHub didn't answer for #{number}. /auto-merge {number} tracks it"
+                "GitHub didn't answer for #{number}, so Auto-Merge is not on. /auto-merge {number} \
+                 turns it on"
             ));
         }
         Ok(format!("Opened #{number}. Servo looks after it from here"))

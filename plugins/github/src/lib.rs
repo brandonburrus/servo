@@ -90,7 +90,6 @@ impl Plugin for GitHub {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
-        worked::register(registry);
         let host = config.host();
         let account = Account::new(host.secrets(), host.servo_home());
         let slash = |folder: &Path, reader| {
@@ -105,6 +104,7 @@ impl Plugin for GitHub {
         let options = || SlashCommandOptions::new().topic(HelpTopic::Setup);
         // A clone's own files say which repository the owner's login is used on.
         let Some(cwd) = host.cwd().filter(|_| host.project_trusted()) else {
+            worked::register(registry, None);
             if let Some(folder) = host.cwd().or(host.servo_home()) {
                 registry.slash_command_with(slash(folder, None), options());
             }
@@ -115,6 +115,7 @@ impl Plugin for GitHub {
         let reader = Reader::new(Arc::clone(&finder), github.clone(), cwd);
         let reader = Arc::new(reader);
         registry.slash_command_with(slash(cwd, Some(Arc::clone(&reader))), options());
+        worked::register(registry, Some(reader.clone()));
         registry.service::<dyn GitHubReader>(reader);
         registry.name_source(Arc::new(References::new(
             finder,

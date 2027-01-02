@@ -257,6 +257,9 @@ looks at the logs that git keeps of each branch, for a move that came while the 
 - **A commit counts**, and so do an amended or picked one, a merge with a commit of its own, and a rebase. A branch that was only made, or that a pull or a fast-forward moved, does not.
 - **A push counts**, as the log of the remote's branch says it.
 - **`gh pr create` counts** when it succeeds, for the branch it names with `--head`, or else the one it ran on. `gh` refuses to open a second one.
+- **A pull request counts, whatever opened it**, such as a tool of an MCP server, `curl`, or `gh` in a script. When a command prints the address of one in this repository, the plugin asks GitHub
+  about it, and its branch is the session's if it was opened while that command ran, give or take 10 seconds. The branch needs no trace in git here. A command that prints more than 3 lists them, and counts for none. The command does not
+  wait for the answer, and only a trusted project asks.
 - **Only some branches are looked at**: the one the command's folder is on, and those the command names, itself or by the folder of a worktree. So what another session
   does meanwhile in another worktree is not taken for its own. Two that commit in one checkout in the same second can't be told apart.
 

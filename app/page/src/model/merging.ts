@@ -165,10 +165,14 @@ export class Merging extends Store {
     this.asks = null;
     this.changed();
     try {
-      if (isOn) {
-        const { asks = [] } = await this.around.asks.ask("auto_merge.start", { number, settings: this.optionsOf(number), agreed });
+      // A session that is only looked at has not said how it stands, and it can be on already.
+      if (isOn && !this.at.merge) await this.at.readMerge();
+      if (isOn && !this.isOn(number)) {
+        // Servo knows what is usual when the app doesn't.
+        const settings = this.at.merge || this.chosen.has(number) ? { settings: this.optionsOf(number) } : {};
+        const { asks = [] } = await this.around.asks.ask("auto_merge.start", { number, ...settings, agreed });
         if (asks.length) this.asks = { number, all: asks };
-      } else await this.around.asks.ask("auto_merge.stop", { number });
+      } else if (!isOn) await this.around.asks.ask("auto_merge.stop", { number });
       await this.at.readMerge();
     } catch (error) {
       this.around.fails(error);
