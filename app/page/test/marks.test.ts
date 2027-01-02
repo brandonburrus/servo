@@ -1,7 +1,7 @@
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type Mark, Marks, type Thing, joined, loadFor, readBeside, split, tagFor } from "../src/model/browser/marks";
+import { type Mark, Marks, type Thing, canvasAddress, joined, loadFor, readBeside, split, tagFor } from "../src/model/browser/marks";
 import { Tab } from "../src/model/browser/tab";
 import { CHROMIUM, Chromium } from "./chromium";
 
@@ -79,6 +79,24 @@ const PAGE = `<title>Billing</title><style>body{margin:0} #tall{height:3000px}</
   <iframe style="position:absolute;left:20px;top:200px;width:200px;height:100px;border:0" srcdoc="<input type=password value=x>"></iframe>
   <iframe style="position:absolute;left:300px;top:200px;width:200px;height:100px;border:0" srcdoc="<p>Fine"></iframe>
   <div id=tall></div><div id=s></div><script>s.attachShadow({ mode: 'open' }).innerHTML = '<div><button>Deep</button></div>'</script>`;
+
+it("names a canvas in place of an address, apart from what the browser has", () => {
+  const marks = new Marks(() => {});
+  marks.add(mark("Save", "Green"));
+  marks.add({ ...mark("Chart", "Compare with last week"), address: canvasAddress("slow-requests") });
+  const taken = marks.take("");
+  const { beside } = loadFor(taken);
+  expect(beside.map((it) => it.from)).toEqual(["browser", "canvas"]);
+  expect(JSON.parse(beside[1]!.text)).toMatchObject({ n: 2, tag: "#chart", canvas: "slow-requests" });
+  expect(beside[1]!.text).not.toContain('"page"');
+  expect(marks.sentOn("slow-requests").map((it) => it.tag)).toEqual(["chart"]);
+  expect(marks.sentOn(null).map((it) => it.tag)).toEqual(["save"]);
+  const other = new Marks(() => {});
+  expect(other.took(beside.reverse(), split(joined("", taken)).notes)).toBe(true);
+  expect(other.of("").map(({ tag, note, address }) => [tag, note, address])).toEqual([
+    ["save", "Green", "http://localhost:5173/billing"], ["chart", "Compare with last week", "canvas:slow-requests"],
+  ]);
+});
 
 describe.skipIf(!CHROMIUM)("a page that is marked", () => {
   let chromium: Chromium;

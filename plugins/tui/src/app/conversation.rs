@@ -855,6 +855,10 @@ impl Conversation {
                         Self::safe(address);
                         Self::safe(name);
                     }
+                    GrantRequest::PageSite { page, site, .. } => {
+                        Self::safe(page);
+                        Self::safe(site);
+                    }
                     GrantRequest::Upload { site, files, .. } => {
                         Self::safe(site);
                         files.iter_mut().for_each(Self::safe);

@@ -12,6 +12,7 @@ import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 import { Page, Wrong, once } from "./OwnPages";
 import { Rich } from "./Rich";
+import { isCommand } from "../model/system";
 
 const BY: Record<string, string> = { owner: "you", model: "Servo", reflection: "Reflection" };
 /** `Saved by you on Dec 19, in “Rate limiter”`. */
@@ -124,7 +125,7 @@ function Edit({ it, all }: { it: Servo.OwnMemory; all: Model }) {
   const save = () => {
     if (canSave) void all.save(it, about.trim(), details.trim()).then((is) => is && close());
   };
-  const keys = (event: React.KeyboardEvent) => event.key === "Enter" && event.metaKey && save();
+  const keys = (event: React.KeyboardEvent) => event.key === "Enter" && isCommand(event) && save();
   return (
     <Dialog title="Edit memory" width={560} close={close}>
       <div className="fl-form">

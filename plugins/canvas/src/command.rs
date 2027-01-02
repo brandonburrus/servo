@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -10,15 +10,16 @@ use servo_agent_plugin_sdk::helpers::flags::{self, Part};
 use servo_agent_plugin_sdk::helpers::words::line;
 use servo_agent_plugin_sdk::protocol::connection::{CanvasKind, CanvasSeen};
 use servo_agent_plugin_sdk::{
-    Audience, CanvasSpec, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation,
-    Result, SessionCanvases as _, SessionCtx, WorkOrigin,
+    Audience, CanvasSpec, Command, CommandEffect, CommandIo, CommandSpec, Error, GrantDecision,
+    GrantRequest, Invocation, Result, SessionCanvases as _, SessionCtx, WorkOrigin,
 };
 use tokio::io::AsyncWriteExt as _;
 
 use crate::bundle::{PAGE_MOST, bundle, named, title_of, too_large};
 use crate::hub::{Hub, locked, no_canvas};
 use crate::pages::canvas as pages;
-use crate::store::{is_name, name_of};
+use crate::sites::{SITES_MOST, site_of};
+use crate::store::{Store, is_name, name_of};
 use crate::styles::styles;
 
 const NAME: &str = "canvas";
@@ -74,6 +75,8 @@ struct Show {
     name: Option<String>,
     title: Option<String>,
     icon: Option<String>,
+    /// The sites that it is to load from, each once.
+    sites: Vec<String>,
     is_plain: bool,
 }
 
@@ -90,6 +93,23 @@ impl Show {
                 show.is_plain = true;
                 continue;
             }
+            let value = |rest: &mut std::slice::Iter<'_, String>| {
+                let value = glued.or_else(|| rest.next().cloned());
+                value.ok_or_else(|| Misuse(format!("{flag} takes a value")))
+            };
+            if flag == "--site" {
+                let text = value(&mut rest)?;
+                let Some(site) = site_of(&text) else {
+                    return misuse(format!(
+                        "{text:?} is no site: name a host such as cdn.jsdelivr.net, which is \
+                         reached with https"
+                    ));
+                };
+                if !show.sites.contains(&site) {
+                    show.sites.push(site);
+                }
+                continue;
+            }
             let to = match flag {
                 "--name" => &mut show.name,
                 "--title" => &mut show.title,
@@ -101,11 +121,13 @@ impl Show {
                 }
                 _ => return misuse(format!("{it} is one file too many")),
             };
-            let value = glued.or_else(|| rest.next().cloned());
-            *to = Some(value.ok_or_else(|| Misuse(format!("{flag} takes a value")))?);
+            *to = Some(value(&mut rest)?);
         }
         if show.file.is_empty() {
             return misuse("name the HTML file to show");
+        }
+        if show.sites.len() > SITES_MOST {
+            return misuse(format!("a page loads from at most {SITES_MOST} sites"));
         }
         if let Some(name) = show.name.as_deref().filter(|name| !is_name(name)) {
             return misuse(format!(
@@ -160,6 +182,19 @@ fn errors(ctx: &SessionCtx, errors: &[String]) -> String {
     told
 }
 
+/// The sites that the page wanted and may not have, as the app says them.
+fn wants(sites: &[String]) -> String {
+    let sites: Vec<String> = sites.iter().filter_map(|it| site_of(it)).collect();
+    match sites.len() {
+        0 => String::new(),
+        _ => format!(
+            "The page may not load from {}. The user can allow that below the page, or `canvas \
+             show` with --site asks them.\n",
+            sites[..sites.len().min(SITES_MOST)].join(", ")
+        ),
+    }
+}
+
 fn left_out(bytes: usize) -> String {
     match bytes {
         0 => String::new(),
@@ -168,6 +203,48 @@ fn left_out(bytes: usize) -> String {
 }
 
 impl CanvasCommand {
+    /// Ask the user about each of `sites` that nothing settles yet, for the page `name`. Answers
+    /// those that they let it have, and a line on each.
+    async fn ask(
+        &self,
+        invocation: &Invocation,
+        store: &Mutex<Store>,
+        (name, title): (&str, &str),
+        sites: Vec<String>,
+    ) -> Result<(Vec<String>, String)> {
+        let (mut allowed, mut told) = (Vec::new(), String::new());
+        let had = locked(store).get(name).map(|it| it.sites.clone());
+        let had = had.unwrap_or_default();
+        for site in sites {
+            let refused = match self.0.sites.says(&site) {
+                Some(true) => None,
+                Some(false) => Some(format!("the user's settings do not allow {site}")),
+                None if had.contains(&site) || allowed.contains(&site) => None,
+                None if had.len() + allowed.len() >= SITES_MOST => {
+                    Some(format!("a page loads from at most {SITES_MOST} sites"))
+                }
+                None => {
+                    let session = invocation.session.as_ref().expect("it was there");
+                    let wants = GrantRequest::page_site(title, &site);
+                    let call = invocation.call_id.as_ref();
+                    let said = session.ask_browser(wants, call, &invocation.cancel).await?;
+                    match said.decision {
+                        GrantDecision::Deny => Some(said.reason.unwrap_or_default()),
+                        _ => {
+                            allowed.push(site.clone());
+                            None
+                        }
+                    }
+                }
+            };
+            let _ = match refused {
+                None => writeln!(told, "It may load from {site}."),
+                Some(why) => writeln!(told, "It may not load from {site}: {why}."),
+            };
+        }
+        Ok((allowed, told))
+    }
+
     async fn show(&self, ctx: &SessionCtx, invocation: &Invocation, io: &mut CommandIo) -> Done {
         let show = Show::read(&invocation.argv[1..])?;
         let path = Path::new(&show.file);
@@ -211,21 +288,32 @@ impl CanvasCommand {
         let title = ctx.redact(if title.is_empty() { &name } else { &title });
         let styles = (!show.is_plain).then(styles);
         let store = self.0.store(ctx)?;
+        let (allowed, sites) = self
+            .ask(invocation, &store, (&name, &title), show.sites)
+            .await?;
         let version = {
             let mut store = locked(&store);
             let version = store.add(&name, &title, &page, styles)?;
             if show.icon.is_some() {
                 store.change(&name, |it| it.icon = show.icon)?;
             }
+            store.allow(&name, &allowed)?;
             version
         };
         Hub::record(ctx, &name, &title, version);
+        for site in &allowed {
+            Hub::record_site(ctx, &name, site);
+        }
         self.0.changed(ctx);
         Ok(match self.0.draw(&name, version).await {
-            Some(drawn) => format!("Shown as \"{name}\".\n{}", errors(ctx, &drawn.errors)),
+            Some(drawn) => format!(
+                "Shown as \"{name}\".\n{sites}{}{}",
+                wants(&drawn.wants),
+                errors(ctx, &drawn.errors)
+            ),
             None => format!(
                 "Saved as \"{name}\". The user does not have this session in view, so they have \
-                 not seen it yet.\n"
+                 not seen it yet.\n{sites}"
             ),
         })
     }
@@ -269,6 +357,7 @@ impl CanvasCommand {
             Some(CanvasSeen {
                 text,
                 errors: failed,
+                wants: wanted,
                 log,
                 ..
             }) => {
@@ -280,6 +369,7 @@ impl CanvasCommand {
                     &text[..cut]
                 );
                 told.push_str(&left_out(text.len() - cut));
+                told.push_str(&wants(&wanted));
                 told.push_str(&errors(ctx, &failed));
                 for it in &log {
                     let _ = writeln!(told, "Its console: {}", line(&ctx.redact(it), ERROR_MOST));
@@ -346,7 +436,11 @@ impl CanvasCommand {
         };
         let version = self.0.opened(ctx, name, given).await?;
         Ok(match self.0.draw(name, version).await {
-            Some(drawn) => format!("Opened {name}.\n{}", errors(ctx, &drawn.errors)),
+            Some(drawn) => format!(
+                "Opened {name}.\n{}{}",
+                wants(&drawn.wants),
+                errors(ctx, &drawn.errors)
+            ),
             None => format!("Opened {name}. The user does not have this session in view.\n"),
         })
     }

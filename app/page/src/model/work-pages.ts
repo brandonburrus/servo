@@ -5,6 +5,7 @@ import { type Choice, type Control, type Group, type Row, type RowsOf, modelName
 import { short, spelled } from "./seen";
 import type { Settings } from "./settings";
 import { MODES, told } from "./words";
+import { SHOW_FILE } from "./system";
 
 // Git
 
@@ -60,7 +61,7 @@ export function skillRows(it: Settings, root: string | null): Row[] {
       help: [spelled(one.description).replace(/\.$/, ""), !one.editable && `From ${spelled(short(one.path.replace(/\/[^/]+\/SKILL\.md$/, "")))}`].filter(Boolean).join(". "),
       text: one.starts && one.starts !== "both" ? (ONLY as Record<string, string>)[one.starts] : undefined,
       ...(one.editable ? { act: { name: "Edit", go: partAt("skill", one.name, root) } }
-        : it.host.isAway ? {} : { act: { name: "Show in Finder", run: () => it.host.reveal(one.path) } }),
+        : it.host.isAway ? {} : { act: { name: SHOW_FILE, run: () => it.host.reveal(one.path) } }),
     })),
     ...failed("skills", "Skills", skills.problem(root)), ...warned(skills.warnings(root)),
     {

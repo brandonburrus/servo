@@ -1121,7 +1121,7 @@ have nothing for a single one.
 - **A shortcut has one owner.** One that something else in the app has can be moved, which the page asks first, and that one then has none. What every app has, such as `⌘C` and `⌘W`, is refused with its name, and so is a key that
   text is written with.
 - **The menus, the hints, and the tips show what the owner chose**, and one with `⌃` leaves a terminal that has the keyboard. Only what differs from the app's own is kept, with the app's preferences.
-- **A browser has no such page**, since it keeps most shortcuts for itself.
+- **Only the Mac app has this page.** A browser keeps most shortcuts for itself, and the Linux app has those of its page as they are.
 
 ### Themes
 

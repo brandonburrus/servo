@@ -8,6 +8,7 @@ import { lightOff, lightUp, rangesIn } from "./found";
 import { Icon } from "./icons";
 import { useCopy } from "./Parts";
 import { Told } from "./Told";
+import { isCommand } from "../model/system";
 
 const LINE = 20;
 const Piece = memo(({ text, at }: { text: string; at: number }) => (
@@ -113,7 +114,7 @@ export function FullOutputDialog({ title, facts, from, skipped, close }: {
       <div
         className="paper scroll oall" ref={box} data-first tabIndex={0} role="group" aria-label="The whole output"
         onKeyDown={(event) => {
-          if (event.key !== "f" || !event.metaKey) return;
+          if (event.key !== "f" || !isCommand(event)) return;
           event.preventDefault();
           setCalls((n) => n + 1);
         }}

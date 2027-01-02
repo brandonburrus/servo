@@ -1,17 +1,7 @@
 //! The windows and how they look. What the owner chose for the app alone is kept here for every window,
 //! so that there is one of it: the shell uses `theme`, and the page all of it.
 
-use crate::{
-    canvases,
-    commands::keep,
-    menu::{self, Marks},
-};
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{
-    NSApplication, NSToolbar, NSWindow, NSWindowAnimationBehavior, NSWindowStyleMask,
-    NSWindowToolbarStyle,
-};
-use objc2_foundation::NSString;
+use crate::{canvases, commands::keep, system};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -23,15 +13,11 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, Webview, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window,
+    AppHandle, Emitter, Manager, Theme, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window,
     http::{HeaderValue, Request, Response},
     utils::config::BackgroundThrottlingPolicy,
 };
-
-/// Where the canvas has the first window button: 32 from the left edge of the window to its middle, and 30
-/// from the top. Tauri measures from elsewhere, and a toolbar moves that by 24 (measured on macOS 26.6).
-const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 56.0 };
 
 /// How far the windows can be zoomed. The page has the steps between.
 const ZOOM: (f64, f64) = (0.75, 2.0);
@@ -43,8 +29,8 @@ const DRAWS: Duration = Duration::from_secs(5);
 /// The names of the windows.
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
-const TITLE: &str = "Servo";
-const SETTINGS_TITLE: &str = "Settings";
+pub const TITLE: &str = "Servo";
+pub const SETTINGS_TITLE: &str = "Settings";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -115,46 +101,6 @@ impl Look {
     }
 }
 
-/// Give the windows the rounder corner that macOS 26 has for one with a toolbar, 26 instead of 16, so that
-/// it has one center with those of the sidebar in it. The toolbar is empty, and gone in full screen, where
-/// macOS would draw it over the page.
-pub fn corners(app: &AppHandle) -> tauri::Result<()> {
-    let page = app.clone();
-    app.run_on_main_thread(move || {
-        let Some(main) = MainThreadMarker::new() else {
-            return;
-        };
-        for window in NSApplication::sharedApplication(main).windows() {
-            let label = match window.title().to_string().as_str() {
-                TITLE => MAIN,
-                SETTINGS_TITLE => SETTINGS,
-                // The dialogs of macOS stay as they are.
-                _ => continue,
-            };
-            let shows = !window.styleMask().contains(NSWindowStyleMask::FullScreen);
-            match window.toolbar() {
-                Some(bar) if bar.isVisible() == shows => continue,
-                Some(bar) => {
-                    bar.setVisible(shows);
-                    // The window's buttons go too, and the page closes their gap.
-                    let _ = page.emit_to(label, "full", !shows);
-                }
-                None => {
-                    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
-                    window.setToolbar(Some(&NSToolbar::new(main)));
-                }
-            }
-            // AppKit moved the window's buttons, and Tauri puts them back as it draws.
-            if let Some(view) = window.contentView() {
-                view.setNeedsDisplay(true);
-                view.subviews()
-                    .iter()
-                    .for_each(|it| it.setNeedsDisplay(true));
-            }
-        }
-    })
-}
-
 /// Change what the owner chose, keep it, and show it in every window.
 pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String> {
     let (old, new) = {
@@ -171,9 +117,7 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
     if old.theme != new.theme {
         new.color(app);
     }
-    menu::follow(app, &old, &new);
-    app.state::<Marks>().set(&new);
-    crate::quick::follow(app, &new);
+    system::follow(app, &old, &new);
     // Another change may have come meanwhile, so the last one to get here keeps and shows what is chosen now.
     let state = app.state::<Mutex<Look>>();
     let look = state.lock().map_err(|error| error.to_string())?;
@@ -198,15 +142,13 @@ pub fn guard(_: Request<Vec<u8>>, response: &mut Response<Cow<'static, [u8]>>) {
 }
 
 pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default());
+    let window = system::dressed(window)
         .title(TITLE)
         .inner_size(1080.0, 760.0)
         .min_inner_size(380.0, 320.0)
-        .title_bar_style(TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(BUTTONS)
         .visible(false)
-        // Notifications and the menu bar come from this page, also while its window is closed. macOS would
+        // Notifications and the menu bar come from this page, also while its window is closed. The system would
         // stop its timers some minutes after that.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
@@ -219,25 +161,12 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// The `NSWindow` of the window called `label`, on the main thread.
-pub fn native(label: &str) -> Option<Retained<NSWindow>> {
-    let title = title(label);
-    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
-    windows.iter().find(|it| it.title().to_string() == title)
-}
-
-fn title(label: &str) -> &'static str {
-    if label == MAIN { TITLE } else { SETTINGS_TITLE }
-}
-
-/// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
-const FAINT: f64 = 0.01;
-
 /// Whether the main window was on the screen since the app started.
 static IS_OPEN: AtomicBool = AtomicBool::new(false);
 static STAYS_SHUT: AtomicBool = AtomicBool::new(false);
 
 /// Leave the main window hidden until somebody asks for it, when it was not on the screen yet.
+#[cfg(target_os = "macos")]
 pub fn stay_shut() {
     if !IS_OPEN.load(Ordering::Relaxed) {
         STAYS_SHUT.store(true, Ordering::Relaxed);
@@ -245,34 +174,13 @@ pub fn stay_shut() {
 }
 
 /// Put the main window on the screen for the first time, once its page has something to show or takes too long
-/// for that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
+/// for that.
 pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
     // Another app started this one only for the quick window.
     if STAYS_SHUT.load(Ordering::Relaxed) || IS_OPEN.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
-    let it = window.clone();
-    window.run_on_main_thread(move || {
-        if let Some(window) = native(MAIN) {
-            window.setAlphaValue(FAINT);
-            // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
-            // back the size it was made with.
-            if !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed() {
-                window.zoom(None);
-            }
-        }
-        let _ = it.show();
-        let _ = it.set_focus();
-    })
-}
-
-/// Have the main window seen, once its page is painted.
-pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
-    window.run_on_main_thread(|| {
-        if let Some(window) = native(MAIN) {
-            window.setAlphaValue(1.0);
-        }
-    })
+    system::appears(window)
 }
 
 /// A page that fails to draw must not leave its window hidden.
@@ -281,30 +189,8 @@ fn open_anyway(window: &WebviewWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(DRAWS);
         let _ = open(&window);
-        let _ = reveal(&window);
+        let _ = system::reveal(&window);
     });
-}
-
-/// Have macOS keep where the owner put the main window, for the next start. As large as the screen lets it
-/// be is what it is by itself, so nothing is kept of that.
-pub fn remember(app: &AppHandle) -> tauri::Result<()> {
-    app.run_on_main_thread(|| {
-        let Some(main) = MainThreadMarker::new() else {
-            return;
-        };
-        let Some(window) = native(MAIN) else {
-            return;
-        };
-        if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-            return;
-        }
-        let name = NSString::from_str(MAIN);
-        if window.isZoomed() {
-            NSWindow::removeFrameUsingName(&name, main);
-        } else {
-            window.saveFrameUsingName(&name);
-        }
-    })
 }
 
 /// Bring the main window to the front, also when it was closed.
@@ -312,7 +198,7 @@ pub fn front(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
         if STAYS_SHUT.swap(false, Ordering::Relaxed) {
             let _ = open(&window);
-            let _ = reveal(&window);
+            let _ = system::reveal(&window);
         }
         let _ = window.unminimize();
         let _ = window.show();
@@ -358,16 +244,14 @@ fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         app,
         SETTINGS,
         WebviewUrl::App("index.html?settings=".into()),
-    )
+    );
+    let window = system::dressed(window)
     .title(SETTINGS_TITLE)
     .inner_size(940.0, 780.0)
     .min_inner_size(780.0, 480.0)
     .maximizable(false)
     .minimizable(false)
     .center()
-    .title_bar_style(TitleBarStyle::Overlay)
-    .hidden_title(true)
-    .traffic_light_position(BUTTONS)
     .visible(false)
     // Else its page would bring the app to the front, over the one that the owner went to in the meantime.
     .focused(false)
@@ -376,11 +260,7 @@ fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_navigation(|url| url.scheme() == "tauri")
     .on_web_resource_request(guard)
     .build()?;
-    // macOS would have it grow for a fifth of a second.
-    if let Some(window) = native(SETTINGS) {
-        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
-    }
-    corners(app)?;
+    system::settings_made(app)?;
     let look = app
         .state::<Mutex<Look>>()
         .lock()

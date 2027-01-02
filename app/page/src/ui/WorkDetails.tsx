@@ -11,6 +11,7 @@ import type { Shown } from "./Details";
 import { Ends, Gone, NAME, Removing, SPELLED, Waiting, useDoing } from "./Forms";
 import { Wrong } from "./ProviderForm";
 import { Groups } from "./SettingRows";
+import { SHOW_FILE } from "../model/system";
 
 /** One skill, or a new one. */
 export function Skill({ settings, part, go }: Shown) {
@@ -68,7 +69,7 @@ export function Skill({ settings, part, go }: Shown) {
         <div className="card2">
           <div className="srow">
             <span style={{ flex: 1 }}><span className="lb">{files === 1 ? "1 more file" : `${files} more files`} in its folder</span><span className="hp">The instructions can name them</span></span>
-            <button type="button" className="ch lt" onClick={() => settings.host.reveal(old!.skill.path)}>Show in Finder</button>
+            <button type="button" className="ch lt" onClick={() => settings.host.reveal(old!.skill.path)}>{SHOW_FILE}</button>
           </div>
         </div>
       )}

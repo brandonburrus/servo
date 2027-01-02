@@ -461,6 +461,11 @@ async fn the_frame_of_a_view_reaches_the_sites_in_its_address_alone() {
     ] {
         assert!(open.contains(it), "{it} in {open}");
     }
+    // The frame of a page of the model has the same once it names sites, and is closed without.
+    let page = "/frame.html?connect=https://a.example&resources=https://a.example";
+    let page = running.get(page, &host).await;
+    let scripts = "script-src 'unsafe-inline' blob: https://a.example;";
+    assert!(page.contains(scripts), "{page}");
     let closed = running.get("/view.html?connect=&resources=", &host).await;
     assert!(closed.contains("connect-src 'none';"), "{closed}");
     for odd in [

@@ -1,5 +1,6 @@
 import type { Conversation } from "./conversation";
 import { hint } from "./keys";
+import { keyed } from "./system";
 
 interface Tip {
   /** In it `{Esc}` is a key, or what is typed. */
@@ -54,5 +55,5 @@ export function tipOf(at: Conversation): { text: string; isKey: boolean }[] {
   }
   const ways = at.usualWay === "queue" ? [WAYS.queue, WAYS.steer] : [WAYS.steer, WAYS.queue];
   const says = tip.says.replace("{key}", `{${hint(tip.action ?? "")}}`).replace("{usual}", ways[0]!).replace("{other}", ways[1]!);
-  return says.split(/[{}]/).map((text, n) => ({ text, isKey: n % 2 === 1 })).filter((it) => it.text);
+  return says.split(/[{}]/).map((text, n) => (n % 2 ? { text: keyed(text), isKey: true } : { text, isKey: false })).filter((it) => it.text);
 }

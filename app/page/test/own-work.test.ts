@@ -14,7 +14,7 @@ import { NodeHost, SERVO, World, until } from "./world";
 
 describe("the shortcuts", () => {
   test("are those of the menus in the shell", () => {
-    const menu = readFileSync(new URL("../../shell/src/menu.rs", import.meta.url), "utf8");
+    const menu = readFileSync(new URL("../../shell/src/mac/menu.rs", import.meta.url), "utf8");
     const list = menu.slice(menu.indexOf("const ACTIONS"), menu.indexOf("];", menu.indexOf("const ACTIONS:") + 60));
     const there = [...list.matchAll(/\(\s*"([\w-]+)",\s*"[^"]+",\s*(?:Some\("([^"]+)"\)|None),?\s*\)/g)].map(([, id, usual]) => [id, usual]);
     expect(there).toEqual(ACTIONS.flatMap((it) => it.actions).filter((it) => !it.isOfPage).map((it) => [it.id, it.usual]).sort((one, other) => there.findIndex(([id]) => id === one[0]) - there.findIndex(([id]) => id === other[0])));
@@ -42,11 +42,11 @@ describe("the shortcuts", () => {
   test("show in hints as the owner has them, and ones with ⌃ leave the terminal", () => {
     const press = (code: string) => ({ code, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false });
     expect([hint("new"), withHint("Stop", "stop")]).toEqual(["⌘N", "Stop  ⌘."]);
-    expect([isOfApp(press("Backquote")), isOfApp(press("KeyU"))]).toEqual([true, false]);
+    expect([isOfApp(press("Backquote"), true), isOfApp(press("KeyU"), true)]).toEqual([true, false]);
     // The page hears this one itself, and a shell has its own use for it.
-    expect([isKeyOf("dictate", press("KeyT")), isOfApp(press("KeyT"))]).toEqual([true, false]);
+    expect([isKeyOf("dictate", press("KeyT")), isOfApp(press("KeyT"), true)]).toEqual([true, false]);
     followsKeys(() => ({ keys: { dictate: null, usage: "Ctrl+KeyU", terminal: null, stop: null } }));
-    expect([isOfApp(press("Backquote")), isOfApp(press("KeyU"))]).toEqual([false, true]);
+    expect([isOfApp(press("Backquote"), true), isOfApp(press("KeyU"), true)]).toEqual([false, true]);
     expect(isKeyOf("dictate", press("KeyT"))).toBe(false);
     expect([hint("usage"), withHint("Stop", "stop")]).toEqual(["⌃U", "Stop"]);
     followsKeys(() => ({}));

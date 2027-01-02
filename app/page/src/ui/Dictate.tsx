@@ -5,6 +5,7 @@ import type { Dictation, Hearer, Level } from "../model/dictation";
 import type { Host } from "../model/host";
 import { isKeyOf, withHint } from "../model/keys";
 import { useStore } from "../model/store";
+import { HERE, isMac } from "../model/system";
 import * as Words from "../model/words";
 import { Dialog, Fact } from "./Dialog";
 import type { FieldHandle } from "./Field";
@@ -186,7 +187,7 @@ export function DictationDialog({ dictation, host }: { dictation: Dictation; hos
   const all = asks.is === "files" ? megabytes(asks.files.reduce((sum, it) => sum + it.bytes, 0)) : 0;
   return (
     <Dialog title="Dictation" width={500} className="dict" close={close}>
-      <p>What you say becomes text in the message field. Speech is recognized on this Mac, and audio is never stored or sent.</p>
+      <p>What you say becomes text in the message field. Speech is recognized on {HERE}, and audio is never stored or sent.</p>
       {asks.is === "files" && (
         <div className="card2">{asks.files.map((it) => <FileLine key={it.url} file={it} host={host} />)}</div>
       )}
@@ -198,10 +199,10 @@ export function DictationDialog({ dictation, host }: { dictation: Dictation; hos
           <p className="num">{far?.total ? `${Math.floor(far.bytes / 1e6)} of ${megabytes(far.total)} MB` : "Starting the download"}</p>
         </div>
       )}
-      <p className="dnote">
+      {isMac && <p className="dnote">
         <Ui of="shield-check" size={15} />
         <span>macOS gives the microphone to Servo, and so to all that runs in it. Commands in the sandbox can’t record. A command outside of it, a hook, or an MCP server may be able to.</span>
-      </p>
+      </p>}
       {asks.is === "files" && asks.problem && <Told isError text={asks.problem.message} hint={asks.problem.hint} />}
       <footer className="acts1">
         {asks.is === "files" ? (

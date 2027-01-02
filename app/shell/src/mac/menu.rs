@@ -1,9 +1,7 @@
 //! The menus of the app. Most items only tell the page their name, which does the work.
 
-use crate::{
-    look::{self, Look, MAIN, SETTINGS},
-    quick::{self, QUICK},
-};
+use super::quick::{self, QUICK};
+use crate::look::{self, Look, MAIN, SETTINGS};
 use serde_json::Map;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{

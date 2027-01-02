@@ -6,6 +6,7 @@ import { short, spelled } from "../model/seen";
 import { IconPicker } from "./IconPicker";
 import { Groups } from "./SettingRows";
 import { COLORS, SpaceIcon, isSpaceIcon } from "./icons";
+import { SHOW_FILE } from "../model/system";
 
 /** What a workspace is called and how it looks, in the settings. */
 export function Workspace({ settings, root, go }: { settings: Settings; root: string; go: (page: string) => void }) {
@@ -75,7 +76,7 @@ export function Workspace({ settings, root, go }: { settings: Settings; root: st
       <div className="card2">
         <div className="srow">
           <span style={{ flex: 1, minWidth: 0 }}><span className="lb">Folder</span><span className="hp" style={{ overflowWrap: "anywhere" }}>{spelled(short(root))}</span></span>
-          {!settings.host.isAway && <button type="button" className="ch lt" onClick={() => settings.host.reveal(root)}>Show in Finder</button>}
+          {!settings.host.isAway && <button type="button" className="ch lt" onClick={() => settings.host.reveal(root)}>{SHOW_FILE}</button>}
         </div>
       </div>
       {isUsed ? <Groups groups={[...projectGroups(settings, root), { name: "Agents", rows: agentRows(settings, root) }, { name: "Skills", rows: skillRows(settings, root) }, { name: "MCP servers", rows: serverRows(settings, root) }]} go={go} />

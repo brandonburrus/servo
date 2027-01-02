@@ -60,12 +60,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight. macOS lists an action of an app without its team's signature and refuses to run it (tried on macOS 26), so the actions come after signing. The titles need no signature.
   - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-two-more-classes-in-the-crate-with-unsafe-code.md)).
   - [ ] **S1120** — Take text, links, and pictures from the Share menu of other apps.
-- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
-  - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
-  - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
-  - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
-  - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
-  - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
+- [ ] **F160 — Linux app** (M18) (P1) (after `F71`) ([ADR-0189](../../adr/0189-the-linux-app-is-the-mac-app-s-shell.md), [ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
+  - [x] **S1159** — Name keys and places in the page by its system, also in `servo web`, and put all that calls macOS in the shell behind one border, with nothing changed on the Mac. ([tests](../../../app/page/test/system.test.ts))
+  - [x] **S730** — Run the Mac app's shell and page on Linux, with WebKit's sandbox on, and try the real app in CI. ([app](../../../app/shell/test/linux.py), [page](../../../app/page/e2e/linux.test.ts))
+  - [x] **S752** — Notify through the desktop, where a permission can be refused and a session opened. ([code](../../../app/shell/src/linux/notices.rs), [E2E](../../../app/shell/test/linux.py), `a notification says what a session wants, and refuses it`)
+  - [ ] **S753** — Build a `.deb` for both processors, with WebKit's sandbox working on current Ubuntu, and open it with `servo app`.
+  - [ ] **S754** — Attach the packages to releases once the apps are public, and update the app after the administrator's password, through a small program that takes nothing from the owner's side.
+  - [ ] **S755** — Show canvases on Linux, each in a web view and a process of its own with its own proxy, and prove it with the frame's test.
   - [x] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by moving its host to their service manager, and have `servo doctor` say when `loginctl enable-linger` is missing ([spec](../../tech/detached-sessions.md#platform-notes)).
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
@@ -75,8 +76,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1155** — Give a page the look of the app, in [a copy of its own](../../tech/canvases.md#how-a-page-looks). ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
   - [x] **S1156** — Draw the [Mermaid diagrams and charts](../../tech/canvases.md#how-a-page-looks) of a page, and keep the drawings. ([tests](../../../app/page/test/canvas-look.test.ts), [app](../../../app/page/e2e/canvas.test.ts))
   - [x] **S1157** — Give a canvas an [icon](../../tech/canvases.md#where-canvases-are), which the owner can change. ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
-  - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
-  - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
+  - [x] **S741** — Ask the owner about each [site](../../tech/canvases.md#sites) a page wants, for that page and session, with entries in config. ([tests](../../../plugins/canvas/src/command/tests.rs), [app](../../../app/page/e2e/canvas.test.ts))
+  - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a [note](../../tech/canvases.md#notes). Notes are [built](../../../app/page/e2e/canvas.test.ts). Left is [attaching](../../tech/canvases.md#attaching-planned).
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
   - [x] **S743** — Show in a prototype that Chromium works inside the Tauri app with its sandbox on and sends nothing by itself. [What it showed](../../tech/browser.md#what-the-prototype-showed): it does, and it cannot be kept beside the app. The owner tried it by hand and everything worked.
   - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there. Built and tested on a Mac of GitHub's, with downloads, its settings, and what the owner sees of the model's steps. Left are [updating the app from it](../../tech/browser.md#not-built-yet) and trying Japanese typing and VoiceOver by hand.

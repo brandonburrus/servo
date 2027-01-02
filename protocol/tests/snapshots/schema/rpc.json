@@ -11048,6 +11048,29 @@
           "type": "object"
         },
         {
+          "description": "A page that the model made may load from this site, and send there what it holds.",
+          "properties": {
+            "page": {
+              "description": "The title of the page.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, which is reached with `https`.",
+              "type": "string"
+            },
+            "type": {
+              "const": "page_site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "site"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A page of this site may put this file into the folder of the session.",
           "properties": {
             "address": {

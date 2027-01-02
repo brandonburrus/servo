@@ -582,6 +582,7 @@ fn sample(method: &str) -> serde_json::Value {
         "auto_merge.merge" => json!({"number": 1, "head": "abc"}),
         "jobs.stop" => json!({"id": "1"}),
         "workflow.repair" => json!({"step": "Test"}),
+        "canvas.allow" => json!({"name": "board", "site": "cdn.example"}),
         "canvas.call" => json!({"name": "board", "action": "add"}),
         "mcp_view.sites" => json!({"id": "v", "is_allowed": true}),
         "mcp_view.call" => json!({"id": "v", "tool": "resolve"}),
@@ -666,6 +667,9 @@ impl SessionCanvases for Board {
     }
     fn set_icon(&self, _: &SessionCtx, asked: SetCanvasIcon) -> Result<()> {
         self.hears(&asked.name, format!("looks like {:?}", asked.icon))
+    }
+    fn allow(&self, _: &SessionCtx, asked: AllowCanvasSite) -> Result<()> {
+        self.hears(&asked.name, format!("loads from {}", asked.site))
     }
     fn keep_drawing(&self, _: &SessionCtx, kept: KeepDrawing) -> Result<()> {
         self.hears(&kept.name, format!("keeps {} as {}", kept.text, kept.svg))
@@ -821,6 +825,8 @@ async fn an_app_uses_the_canvases_of_its_session() {
     kept.unwrap();
     let icon = json!({"name": "board", "icon": "star"});
     answer(&mut app, "canvas.set_icon", icon).await.unwrap();
+    let site = json!({"name": "board", "site": "cdn.example"});
+    answer(&mut app, "canvas.allow", site).await.unwrap();
     let call = json!({"name": "board", "action": "add", "input": {"by": 2}});
     let called = answer(&mut app, "canvas.call", call).await.unwrap();
     assert_eq!(called["result"], json!({"by": 2}));
@@ -837,6 +843,7 @@ async fn an_app_uses_the_canvases_of_its_session() {
             "board keeps Some(Number(3))",
             "board keeps pie as <svg/>",
             "board looks like Some(\"star\")",
+            "board loads from cdn.example",
             "board add",
             "board opens with {}",
             "other opens with {}",

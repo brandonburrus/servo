@@ -4,6 +4,7 @@ import { short, spelled } from "./seen";
 import type { Settings } from "./settings";
 import { colorsOf } from "./themes";
 import { capital, sentence } from "./words";
+import { SHOW_FILE } from "./system";
 
 const SERVO = "servo";
 /** What a theme is called in the app. Those that are built in have the name of their side in it. */
@@ -38,11 +39,11 @@ export function themeRows(it: Settings, look: Look, prefer: (change: LookChange)
       row("light"), row("dark"),
       ...all.filter((one) => one.error).map((one): Row => ({
         id: `theme file ${one.name}`, label: `${spelled(one.name)}.json can’t be used`, help: sentence(spelled(one.error!)), icon: "triangle-alert", isWarning: true,
-        ...(it.host.isAway ? {} : { act: { name: "Show in Finder", run: () => it.host.reveal(one.path!) } }),
+        ...(it.host.isAway ? {} : { act: { name: SHOW_FILE, run: () => it.host.reveal(one.path!) } }),
       })),
       ...(it.themes.folder ? [{
         id: "themes", label: "Your theme files", help: `In ${spelled(short(it.themes.folder))}, the same ones that the terminal uses`,
-        ...(it.host.isAway ? {} : { act: { name: "Show in Finder", run: () => it.host.reveal(it.themes.folder) } }),
+        ...(it.host.isAway ? {} : { act: { name: SHOW_FILE, run: () => it.host.reveal(it.themes.folder) } }),
       }] : []),
     ],
   }];

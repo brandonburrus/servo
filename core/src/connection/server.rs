@@ -15,20 +15,20 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_plugin_sdk::Widgets;
 use servo_agent_plugin_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, AllowMcpViewSites, Answer, Apply, AskForBrowser,
-    AskSession, Attach, AttachmentId, Call, CallCanvas, CallFromMcpView, CancelSlash, ChangeViews,
-    CheckGlob, CheckPermissions, ClientKind, CloseAside, CloseCanvas, CommandChanges, Complete,
-    Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
-    INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepDrawing, KeepForCanvas, Leave, ListCanvases,
-    ListMcpViews, MessageBody, NOT_GREETED, OfferBrowser, OfferCanvases, OfferCommands, Open,
-    OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, PinMcpView, Place, Present, PreviewAnswer, ReadBlob,
-    ReadCanvas, ReadChangeViews, ReadChanges, ReadCommandChanges, ReadContextUse, ReadData,
-    ReadDetail, ReadFileChanges, ReadForMcpView, ReadMcpView, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
-    SendInput, SendUnsent, Sent, Set, SetBudget, SetCanvasIcon, ShellStarted, SlashEnded,
-    SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff,
-    StoredRequest, SurfaceEnv, TakeQueued, Taken, TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen,
-    WaitForSession, Welcome, WriteHandoff,
+    ActOnPage, AgentClosed, AgentViewed, AllowCanvasSite, AllowMcpViewSites, Answer, Apply,
+    AskForBrowser, AskSession, Attach, AttachmentId, Call, CallCanvas, CallFromMcpView,
+    CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, CloseCanvas,
+    CommandChanges, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
+    GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, KeepDrawing,
+    KeepForCanvas, Leave, ListCanvases, ListMcpViews, MessageBody, NOT_GREETED, OfferBrowser,
+    OfferCanvases, OfferCommands, Open, OpenCanvas, PARSE_ERROR, PROTOCOL, Phase, PinMcpView,
+    Place, Present, PreviewAnswer, ReadBlob, ReadCanvas, ReadChangeViews, ReadChanges,
+    ReadCommandChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadForMcpView,
+    ReadMcpView, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
+    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
+    SetCanvasIcon, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State,
+    SteerInput, Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken,
+    TellSession, UNKNOWN_METHOD, ViewClose, ViewOpen, WaitForSession, Welcome, WriteHandoff,
 };
 use servo_agent_plugin_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -1327,6 +1327,10 @@ impl Served {
             }),
             SetCanvasIcon::METHOD => self.run(id, params, |asked: SetCanvasIcon| async move {
                 Kept::of(&shared.frontend, &session)?.set_icon(asked)
+            }),
+            AllowCanvasSite::METHOD => self.run(id, params, |asked: AllowCanvasSite| async move {
+                let left = shared.ready().await.host;
+                Kept::of(&left.frontend, &left.session)?.allow(asked)
             }),
             CallCanvas::METHOD => self.run(id, params, |call: CallCanvas| async move {
                 let left = shared.ready().await.host;

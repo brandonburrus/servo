@@ -12,6 +12,9 @@ use crate::args::Fail;
 /// How the start of a crate's line in Cargo's list of what it installed reads.
 const LISTED: &str = "\"servo-agent ";
 
+/// What the package of the Linux app has beside its `servo` in `bin`, and what updates both.
+const UPDATER: &str = "lib/servo-agent-app/update";
+
 static MARKED: AtomicBool = AtomicBool::new(cfg!(servo_release));
 
 /// Take this build for a release binary. For tests.
@@ -25,6 +28,8 @@ pub(crate) enum By {
     Release,
     /// Cargo, with the folder to name with `--root` when it is not Cargo's own.
     Cargo { root: Option<PathBuf> },
+    /// The package of the Linux app, which the system's package manager owns.
+    Package,
     /// A build from source, or a copy of what Cargo installed.
     Source,
 }
@@ -74,6 +79,9 @@ fn by(program: &Path, cargo: Option<&Path>, marked: bool) -> By {
             root: (!own).then(|| root.to_path_buf()),
         };
     }
+    if root.is_some_and(|root| program == root.join("bin/servo") && root.join(UPDATER).is_file()) {
+        return By::Package;
+    }
     match marked {
         true => By::Release,
         false => By::Source,
@@ -85,6 +93,7 @@ impl By {
         match self {
             Self::Release => "release",
             Self::Cargo { .. } => "cargo",
+            Self::Package => "app",
             Self::Source => "source",
         }
     }
@@ -100,16 +109,18 @@ impl By {
                 }
                 Some(command + &rooted(root.as_deref()))
             }
+            Self::Package => Some(format!("sudo /usr/{UPDATER}")),
             Self::Source => None,
         }
     }
 
-    /// The command that removes what Cargo installed.
+    /// The command that removes what Cargo or the package manager installed.
     pub(crate) fn uninstall_command(&self) -> Option<String> {
         match self {
             Self::Cargo { root } => {
                 Some("cargo uninstall servo-agent".to_owned() + &rooted(root.as_deref()))
             }
+            Self::Package => Some("sudo apt remove servo-agent-app".to_owned()),
             Self::Release | Self::Source => None,
         }
     }
@@ -174,6 +185,21 @@ mod tests {
             assert_eq!(by(&program, None, true), By::Release);
             assert_eq!(by(&program, None, false), By::Source);
         }
+    }
+
+    #[test]
+    fn the_servo_of_the_linux_app_is_its_package_s() {
+        let (_dir, root) = installed(None);
+        let program = root.join("bin/servo");
+        fs::create_dir_all(root.join("lib/servo-agent-app")).unwrap();
+        fs::write(root.join(UPDATER), "").unwrap();
+        assert_eq!(by(&program, None, true), By::Package);
+        // One that an owner put beside it is not.
+        assert_eq!(by(&root.join("bin/other"), None, true), By::Release);
+        assert_eq!(
+            By::Package.update_command(None).as_deref(),
+            Some("sudo /usr/lib/servo-agent-app/update")
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 {
   "identifier": "quick",
+  "platforms": ["macOS"],
   "windows": ["quick"],
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",

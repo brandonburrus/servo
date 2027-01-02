@@ -11,6 +11,8 @@ use servo_agent_plugin_sdk::helpers::files;
 use servo_agent_plugin_sdk::protocol::connection::{CanvasFacts, CanvasKind};
 use servo_agent_plugin_sdk::{Error, Result};
 
+use crate::sites::SITES_MOST;
+
 /// How many versions of a page are kept.
 const VERSIONS_MOST: usize = 10;
 
@@ -64,6 +66,9 @@ pub(crate) struct Kept {
     /// What the canvas of a plugin was opened with last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) input: Option<Value>,
+    /// The sites that the owner lets its page load from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sites: Vec<String>,
     /// Whether its page comes from a server of its plugin, which is another one each time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) is_live: bool,
@@ -87,6 +92,7 @@ impl Kept {
         facts.version = self.version;
         facts.versions = self.versions.iter().map(|(version, _)| *version).collect();
         facts.is_open = self.is_open;
+        facts.sites.clone_from(&self.sites);
         facts
     }
 }
@@ -262,6 +268,22 @@ impl Store {
         }
         let all = serde_json::to_vec(&all).map_err(|error| Error::Other(error.to_string()))?;
         files::replace(&self.beside(name, "drawings.json"), &all).map_err(cannot(not_kept))
+    }
+
+    /// Let the page `name` load from `sites` as well.
+    pub(crate) fn allow(&mut self, name: &str, sites: &[String]) -> Result<()> {
+        let mut all = self.get(name).map(|it| it.sites.clone());
+        let all = all.get_or_insert_default();
+        for site in sites {
+            if !all.contains(site) {
+                all.push(site.clone());
+            }
+        }
+        if all.len() > SITES_MOST {
+            let why = format!("a page loads from at most {SITES_MOST} sites");
+            return Err(Error::Invalid(why));
+        }
+        self.change(name, |it| it.sites.clone_from(all))
     }
 
     pub(crate) fn keep(&mut self, name: &str, saved: Option<Value>) -> Result<()> {

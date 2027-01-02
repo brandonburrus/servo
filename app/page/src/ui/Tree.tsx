@@ -10,6 +10,7 @@ import { dragEdge } from "./grip";
 import { FileIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
 import { MenuItem, useMenuKeys } from "./RowMenu";
+import { isCommand } from "../model/system";
 
 /** Below this width of the panel, the files stand over their lines. */
 const ABOVE = 460;
@@ -277,7 +278,7 @@ function FindFile({ search, choose, keep }: { search: SearchOf; choose: (path: s
             // What stands there can still be of what was typed before.
             if (path && it.foundFor === it.text.trim()) {
               choose(path);
-              if (event.metaKey) keep?.(path);
+              if (isCommand(event)) keep?.(path);
             }
           } else return;
           event.preventDefault();

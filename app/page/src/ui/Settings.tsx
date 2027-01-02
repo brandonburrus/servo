@@ -18,9 +18,11 @@ import { ProviderForm } from "./ProviderForm";
 import { Groups, PanelOf } from "./SettingRows";
 import { Space, TrimDialog } from "./Space";
 import { Lights } from "./Lights";
+import { WindowButtons } from "./WindowButtons";
 import { WidgetDialogs } from "./WidgetDialogs";
 import { Workspace } from "./Workspace";
 import { useZoomKey } from "./zoom";
+import { isCommand } from "../model/system";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
 const WORKSPACE = "workspace/";
@@ -110,13 +112,14 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
 
   const keys = (event: KeyboardEvent) => {
     if (event.key === "Escape" && text) setText("");
-    else if (event.key === "f" && event.metaKey) search.current?.select();
+    else if (event.key === "f" && isCommand(event)) search.current?.select();
     else return;
     event.preventDefault();
   };
   return (
     <div className={looked.className} style={looked.style as CSSProperties} onKeyDown={keys}>
       <div className="win" style={{ position: "absolute", inset: 0 }}><div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} /></div>
+      <WindowButtons host={settings.host} />
       <div className="setw whole">
         <nav
           className="glass" aria-label="Settings pages"
@@ -163,7 +166,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
           </div>
         </nav>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 56, flex: "none", padding: "0 26px" }}>
+          <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 56, flex: "none", padding: "0 calc(26px + var(--ends)) 0 26px" }}>
             {!isSearch && (part ?? provider ?? browsed) !== null && (
               <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go(part ? backOf(part) : browsed === null ? "providers" : "browser")}><Icon of="BACK" /></button>
             )}

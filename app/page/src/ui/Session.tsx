@@ -53,6 +53,7 @@ import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
 import { tipOf } from "../model/tips";
 import { heightOf } from "../model/widgets";
+import { isCommand, keyed } from "../model/system";
 
 const NONE: never[] = [];
 const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
@@ -409,7 +410,7 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const [finder] = useState(() => new Finder([
     // An agent is only told words, so no command runs from here.
     commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), (typed) => at.onPage(typed)),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
@@ -490,12 +491,12 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   const isHeld = useCommandKey();
   /** What the message does while a turn runs, which the button shows by its color. */
   const way = !isWorking || isEmpty || isBang || answers || at.inside ? null : isHeld ? otherWay(at.usualWay) : at.usualWay;
-  const help =
+  const help = keyed(
     stops ? withHint(at.inside ? "Stop this agent" : "Stop", "stop")
     : isBang ? "Run  ⏎"
     : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
-    : "Send after this turn  ⏎, or into it  ⌘⏎";
+    : "Send after this turn  ⏎, or into it  ⌘⏎");
   return (
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
@@ -543,14 +544,14 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
               if (by && !answers && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey)
                 return field.current!.isOnEdge(by, at.isRecalled) && at.recalls(by);
               if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
-              send(event.metaKey ? otherWay(at.usualWay) : undefined);
+              send(isCommand(event) ? otherWay(at.usualWay) : undefined);
               return true;
             }}
           />
           <Microphone dictation={dictation} press={dictate} isEmpty={!draft} />
           <button
             type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : (way ?? "")}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
-            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(event.metaKey ? otherWay(at.usualWay) : undefined))}
+            title={help} aria-disabled={isEmpty && !stops} onClick={(event) => (stops ? at.stop() : send(isCommand(event) ? otherWay(at.usualWay) : undefined))}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
           </button>
@@ -560,13 +561,13 @@ function Box({ at, desk, place, offers, isAsking, hasPlan, isCovered }: {
   );
 }
 
-/** Whether Command is held. */
+/** Whether the key is held that shortcuts have. */
 function useCommandKey(): boolean {
   const [isHeld, setHeld] = useState(false);
   useEffect(() => {
     // The key can also go up while another app is in front.
     const look = (event: Event) => {
-      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && event.metaKey);
+      if (event instanceof KeyboardEvent || event.target === window) setHeld(event instanceof KeyboardEvent && isCommand(event));
     };
     const all = ["keydown", "keyup", "blur"];
     for (const it of all) window.addEventListener(it, look, true);

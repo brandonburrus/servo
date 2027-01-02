@@ -191,7 +191,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
         {wasOpen.current && (
           <>
             <div className="ptop" ref={top}>
-              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
+              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 calc(9px + var(--ends)) 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 {/* Without a tab, its ground would stay as a dark spot. */}
                 {tabs.length > 0 && <Segments label="Show" className="segs tabs">
                   {tabs.map(({ id: it, name, icon, canvas: page }) => {
@@ -240,7 +240,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : <Changes at={at} place={place} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
-        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} />
+        <CanvasPages at={at} host={host} front={wasOpen.current ? canvas : null} isWide={isWide} flipWide={flipWide} />
       </aside>
       {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");

@@ -53,6 +53,9 @@ pub struct CanvasFacts {
     pub versions: Vec<u64>,
     /// Whether it has a tab.
     pub is_open: bool,
+    /// The sites that the owner lets this page load from, by host. A plugin's has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<String>,
 }
 
 /// The canvases of the session. It is also sent whenever one of them is not what it was.
@@ -122,6 +125,31 @@ pub struct CanvasPage {
     /// What its plugin gave it to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+    /// The sites that it may load from: those that the owner let it, and those of the config. Each
+    /// is a host, or `*.` and a name for all below it, and is reached with `https` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<String>,
+}
+
+/// The owner lets a page load from `site`, for as long as the session exists. The page can send
+/// there whatever it holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AllowCanvasSite {
+    pub name: String,
+    /// A whole host name, such as `cdn.jsdelivr.net`.
+    pub site: String,
+}
+
+impl AllowCanvasSite {
+    #[must_use]
+    pub fn new(name: impl Into<String>, site: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            site: site.into(),
+        }
+    }
 }
 
 /// Keep what a page wants to have the next time it is shown. Nothing drops it.
@@ -272,6 +300,9 @@ pub struct CanvasDrawn {
     /// What went wrong in the page so far, in its own words.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
+    /// The sites that it wanted to load from and may not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wants: Vec<String>,
 }
 
 /// Read what the owner sees in a canvas.
@@ -299,6 +330,9 @@ pub struct CanvasSeen {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
+    /// The sites that it wanted to load from and may not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wants: Vec<String>,
     /// The last lines that it wrote to its console.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<String>,

@@ -1,5 +1,6 @@
 import type { Look } from "./look";
 import { type Pressed, drawnKey, menuKeyOf } from "./shortcut";
+import { keyed } from "./system";
 
 /** Something in the menus of the app that can have a shortcut. */
 export interface Action {
@@ -12,7 +13,7 @@ export interface Action {
   isOfPage?: true;
 }
 
-/** Every one that the owner can change, in the order of the page. `shell/src/menu.rs` has the same with the same shortcuts, apart from what the page hears itself. */
+/** Every one that the owner can change, in the order of the page. `shell/src/mac/menu.rs` has the same with the same shortcuts, apart from what the page hears itself. */
 export const ACTIONS: { name: string; actions: Action[] }[] = [
   {
     name: "Sessions", actions: [
@@ -68,7 +69,7 @@ export const keyFor = (look: Pick<Look, "keys">, id: string): string | null => {
 /** As it stands in a menu or a hint, or nothing. */
 export const shownKey = (look: Pick<Look, "keys">, id: string): string => {
   const key = keyFor(look, id);
-  return key ? drawnKey(key) : "";
+  return key ? keyed(drawnKey(key)) : "";
 };
 /** The look that is shown, for what only hints at a shortcut. `Looks` gives it. */
 let shown: () => Pick<Look, "keys"> = () => ({});
@@ -77,8 +78,12 @@ export const followsKeys = (of: () => Pick<Look, "keys">) => void (shown = of);
 export const hint = (id: string): string => shownKey(shown(), id);
 /** `says` in the title of a button, with its shortcut. */
 export const withHint = (says: string, id: string): string => [says, hint(id)].filter(Boolean).join("  ");
-/** Whether a key belongs to the app and not to what runs in the terminal: `⌘` with anything, and what has a shortcut with `⌃`. */
-export function isOfApp(key: Pressed): boolean {
+/**
+ * Whether a key belongs to the app and not to what runs in the terminal: `⌘` with anything, and what has a shortcut with `⌃`. Where there is no
+ * `⌘`, the shell has `Ctrl`, and the app has it with Shift or the backtick.
+ */
+export function isOfApp(key: Pressed, isMac: boolean): boolean {
+  if (!isMac) return key.ctrlKey && (key.shiftKey || key.code === "Backquote");
   const pressed = key.ctrlKey ? menuKeyOf(key) : null;
   return key.metaKey || (!!pressed && ALL.some((it) => !it.isOfPage && keyFor(shown(), it.id) === pressed));
 }

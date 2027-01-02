@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Conversation, Tab } from "../model/conversation";
+import { type Conversation, type Tab, canvasOf } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { withHint } from "../model/keys";
 import { type Looks, rootOf } from "../model/look";
@@ -39,6 +39,7 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights } from "./Lights";
+import { WindowButtons } from "./WindowButtons";
 import { Sidebar } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
@@ -51,6 +52,7 @@ import { Memories } from "./Memories";
 import { pageNamed } from "./PagesMenu";
 import { Reflection } from "./Reflection";
 import { Usage } from "./Usage";
+import { hasCommand, isCommand } from "../model/system";
 
 /** What the app opens with again. */
 const LAST = "session";
@@ -62,7 +64,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[] } | null>(null);
+  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[]; again?: boolean } | null>(null);
   const [isShut, setShut] = useState(false);
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
@@ -150,7 +152,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   };
 
   useEffect(() => {
-    const leave = () => void desk.leave().finally(() => desk.host.quit());
+    const leave = (again = false) => void desk.leave().finally(() => desk.host.quit(again));
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(),
       opened: () => {
@@ -170,7 +172,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         if (!at.isPanelOpen) place.toField();
       },
       annotate: () => {
-        const browser = place.conversation?.browser;
+        const at = place.conversation;
+        const canvas = at?.isPanelOpen ? canvasOf(at.panelTab) : null;
+        if (canvas !== null) return at!.canvases.marksWith(at!.canvases.toolOn(canvas) ? null : canvas);
+        const browser = at?.browser;
         if (!browser?.canMark) return;
         browser.marksWith(browser.tool ? null : "element");
         if (browser.tool) panelIs(true, "Browser");
@@ -189,6 +194,13 @@ export function App({ desk, place, looks, shellAnswered }: {
         place.conversation?.files.touch();
         void freshens(desk.server, looks);
       },
+      // The sessions go on without the app, and only a terminal ends with it.
+      close: () => {
+        const running = desk.running.map((it) => it.name);
+        desk.notices.goesOn(looks);
+        if (running.length) setQuits({ working: [], running });
+        else leave();
+      },
       quit: () => {
         const { working } = desk;
         const running = desk.running.map((it) => it.name);
@@ -197,6 +209,11 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    place.restarts = () => {
+      const running = desk.running.map((it) => it.name);
+      if (running.length) setQuits({ working: [], running, again: true });
+      else leave(true);
+    };
     desk.notices.opens = (session) => place.open(session);
     place.finds = (at, seq, text) => at.find.openAt(seq, text);
     menu.current = acts;
@@ -204,7 +221,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
-        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", [hasCommand ? "metaKey" : "ctrlKey"]: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
       } else if (name.startsWith("write ")) place.writes(name.slice("write ".length));
       else if (!looks.zoom(name)) acts[name]?.();
@@ -290,6 +307,7 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
+        <WindowButtons host={desk.host} />
         {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
         <AutomationDialogs automations={desk.automations} removed={() => place.toPage({ is: "automations" })} />
@@ -318,7 +336,7 @@ const used = { talk: 0, panel: 0 };
 for (const kind of ["pointerdown", "keydown"] as const)
   addEventListener(kind, (event) => {
     // The key that opens the search says nothing of where to look.
-    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (event.metaKey || event.key === "Meta"))) return;
+    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (isCommand(event) || ["Meta", "Control"].includes(event.key)))) return;
     if (event.target.closest(".slot.panel")) used.panel = performance.now();
     else if (event.target.closest("main")) used.talk = performance.now();
   }, true);
@@ -451,7 +469,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   return (
     <header
       className="strip" data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 calc(14px + var(--ends)) 0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "strip narrow" : "strip"} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
@@ -634,15 +652,17 @@ const Page = ({ title, text, act, press }: { title: string; text?: string | unde
 const NAMED = 5;
 const namesOf = (all: string[]) => (all.length > NAMED ? [...all.slice(0, NAMED), `and ${all.length - NAMED} more`] : all);
 
-function Quit({ working, running, desk, close }: {
+function Quit({ working, running, again = false, desk, close }: {
   working: { id: string; name: string }[]; desk: Desk; close: () => void;
   /** What runs in terminals, which end with the app. */
   running: string[];
+  /** The app starts once more after it. */
+  again?: boolean;
 }) {
   const own = useRef<HTMLDialogElement>(null);
   const isOne = working.length === 1;
   useEffect(() => own.current?.showModal(), []);
-  const leave = () => void desk.leave().finally(() => desk.host.quit());
+  const leave = () => void desk.leave().finally(() => desk.host.quit(again));
   const names = (all: string[]) => namesOf(all).map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>);
   const inTerminals = `${running.length === 1 ? "A command" : `${running.length} commands`} in ${running.length === 1 ? "a terminal" : "your terminals"}`;
   if (!working.length)
@@ -653,7 +673,7 @@ function Quit({ working, running, desk, close }: {
         <div className="askb">
           <button type="button" className="ch lt" autoFocus onClick={() => own.current?.close()}>Cancel</button>
           <span style={{ flex: 1 }} />
-          <button type="button" className="ch go" onClick={leave}>Stop and Quit</button>
+          <button type="button" className="ch go" onClick={leave}>{again ? "Stop and Restart" : "Stop and Quit"}</button>
         </div>
       </dialog>
     );

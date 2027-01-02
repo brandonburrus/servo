@@ -23,6 +23,7 @@ import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
 import { PagesMenu, pageNamed } from "./PagesMenu";
 import { ViewMenu } from "./ViewMenu";
+import { SHOW_FILE } from "../model/system";
 
 export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
   needsYou: [<i className="dot" />, "Needs you"],
@@ -625,7 +626,7 @@ function SpaceMenu({ menu, close, desk, place }: {
     >
       {!isMissing && act("New Session", "plus", () => place.new(root))}
       {!isMissing && act("Project Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}
-      {!isMissing && !desk.host.isAway && act("Show in Finder", "folder", () => desk.host.reveal(root))}
+      {!isMissing && !desk.host.isAway && act(SHOW_FILE, "folder", () => desk.host.reveal(root))}
       {!isMissing && <div className="sepl" />}
       {act("Remove from Sidebar", "panel-left", () => desk.remove(root))}
     </div>

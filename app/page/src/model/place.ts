@@ -61,6 +61,8 @@ export class Place extends Store {
   /** The project that the chat in view is about to become. */
   chatProject: NewProject | null = null;
   quits: () => void = () => {};
+  /** End the app and start it again. */
+  restarts: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
   private halls: Hall[] = [];

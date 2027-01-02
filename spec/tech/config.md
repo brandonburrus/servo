@@ -1033,9 +1033,9 @@ Future domains, owned by existing roadmap slices, are:
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
-- **Canvases** (`F68`, `F164`, `F165`): `experimental.browser.sites`, what the browser of the Mac app may open, a map from a site to `"allow"` or `"deny"`, is
-  built. Planned is `canvas.sites`, the same for what a page may load from. Only the user's own config can allow, and a project can deny, through a new narrowing check,
-  `DenyOnly` ([canvases](canvases.md#sites-planned), [browser canvas](browser.md#which-sites)).
+- **Canvases** (`F68`, `F164`, `F165`): `experimental.browser.sites`, what the browser of the Mac app may open, a map from a site to `"allow"` or `"deny"`, and
+  `experimental.canvas.sites`, the same for what a page that the model shows may load from. Only the user's own config can allow. A project can deny the second, through the narrowing check
+  `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
 - **Memory** (`F131`): the user-only `memory.approve`, `none`, `model`, `reflection`, or `both`, and `memory.remind`, `true` unless set ([memory](memory.md#configuration)).
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and
   `sandbox.network.connect`, empty by default, each an array of ports from 1 to 65535 ([executors](executors.md#listening-on-this-computer)).

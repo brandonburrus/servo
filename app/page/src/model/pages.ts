@@ -12,6 +12,7 @@ import { themeRows } from "./theme-rows";
 import { ACTIONS, IN_FIELD, holderOf, keyFor, shownKey, withKey } from "./keys";
 import { PLACES } from "./widgets";
 import { MODES, ago, capital, cost, effortName, sentence, sized, told as inWords } from "./words";
+import { HERE, keyed } from "./system";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -263,7 +264,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
           set: (id) => prefer({ opens: id === "new" ? "new" : null }),
         },
-      }, ...(it.host.isAway ? [] : [{
+      }, ...(!it.host.panel ? [] : [{
         id: "bar", label: "Keep in the menu bar", help: "Sessions go on when the last window closes either way",
         control: { is: "switch", on: look.bar !== false, set: (on) => prefer({ bar: on ? null : false }) },
       } satisfies Row])],
@@ -276,7 +277,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Messages", rows: [{
-        ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
+        ...kept("tui.submit_while_running", keyed("Return while a turn runs"), keyed("⌘Return does the other one")),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
       }, {
         id: "tips", label: "Show a tip in a new session",
@@ -324,7 +325,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         is: "menu", at, set: (id) => prefer({ [name]: id === own ? null : id }),
         choices: [
           { id: own, name: own, group: "Comes with Servo", face: faceOf(own, kind) },
-          ...all.map((one) => ({ id: one, name: one, group: "On this Mac", face: faceOf(one, kind) })),
+          ...all.map((one) => ({ id: one, name: one, group: `On ${HERE}`, face: faceOf(one, kind) })),
         ],
       },
     };
@@ -378,7 +379,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
 
   // Shortcuts
 
-  const keys: Group[] = it.host.isAway ? [] : [
+  const keys: Group[] = !it.host.panel ? [] : [
     {
       name: "In every app", rows: [{
         id: "quick", label: "Quick window", help: "A small window to start or message a session",
@@ -416,12 +417,15 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         act: it.notices === "off" ? { name: "Open System Settings", run: () => it.host.noticeSettings() } : { name: "Turn on", run: () => void it.allowNotices() },
       }],
     }] : []),
+    ...(it.notices === null && it.host.tellsLittle ? [{
+      name: "", rows: [{ id: "notices", label: "Nothing shows notifications on this computer", help: "The desktop has no service for them" }],
+    }] : []),
     {
       name: "Tell me when", rows: [
         event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
       ],
     },
-    ...(it.notices ? [{
+    ...(it.notices && !it.host.tellsLittle ? [{
       name: "In the notification", rows: [{
         id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",
         control: { is: "switch", on: look.previews !== false, set: (on) => prefer({ previews: on ? null : false }) },

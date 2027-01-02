@@ -3,6 +3,7 @@ import { type Server as Http, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Browser } from "../src/model/browser/browser";
+import { Marks } from "../src/model/browser/marks";
 import type { Wire } from "../src/model/browser/cdp";
 import { Sites, addressOf, names } from "../src/model/browser/sites";
 import { type Chromium as Views_, type Told, Views } from "../src/model/browser/views";
@@ -159,7 +160,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
       return new Profiles(server, window(settings, main), () => {});
     };
     begins = () => {
-      const it = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, views, () => server);
+      const it = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marks: new Marks(() => {}), shows }, views, () => server);
       it.knows({ ports: [{ port: ports[0]!, job: "web", pid: 7 }] });
       return it;
     };

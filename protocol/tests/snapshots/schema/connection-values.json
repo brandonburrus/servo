@@ -244,6 +244,7 @@
     "GrantRequest": [
       "download",
       "listen",
+      "page_site",
       "script",
       "site",
       "upload"

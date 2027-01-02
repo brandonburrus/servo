@@ -127,7 +127,7 @@ export class Palette extends Store {
     }));
     return [
       sessions.map(session).filter(fits), said, text ? files : [], this.commands.filter(fits),
-      SETTINGS.filter(([page]) => (page !== "browser" || desk.views) && (page !== "keys" || !desk.host.isAway)).map(([page, name, note]): Hit => ({
+      SETTINGS.filter(([page]) => (page !== "browser" || desk.views) && (page !== "keys" || !!desk.host.panel)).map(([page, name, note]): Hit => ({
         id: `page ${page}`, kind: "Settings", name, note, end: "", go: () => desk.host.openSettings(page),
       })).filter(fits),
     ].flatMap((it) => it.slice(0, most));
