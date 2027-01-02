@@ -294,7 +294,9 @@ const BEGAN: Servo.Block[] = [
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", checked: true, state: "met", turns: 7, most_turns: 25, cost_micros: 1_180_000, most_cost_micros: 10_000_000 },
   }),
   user("/release-notes for everything since 2.40, in the tone of the last ones"),
+  user("/create-pr"),
   user("/linear:triage the new bugs of the web team"),
+  user("/deploy-docs for the next version"),
   user("/agents start @tester a test for two refunds at the same time", { agents: ["tester"], at: ago(5) } as object),
   user("/goal every refund test passes, with a real database", {
     command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", state: "working", turns: 3, most_turns: 25, cost_micros: 420_000, most_cost_micros: 10_000_000 },
@@ -321,6 +323,15 @@ return Ok(left);
 Then ~~ship it~~ show me.`;
 
 export const SCENES: Record<string, Scene> = {
+  /** Messages that name several skills or agents. */
+  several: {
+    session: "hooks", blocks: [
+      user("/release-notes for everything since 2.40, in the tone of the last ones", { skills: ["release-notes"] } as object),
+      user("/create-pr /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("/create-pr and once it has merged, /deploy-docs for the next version", { skills: ["create-pr", "deploy-docs"] } as object),
+      user("@reviewer look for races in the refund code, and @tester write a test for each one", { agents: ["reviewer", "tester"] } as object),
+    ],
+  },
   began: {
     session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
     handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
@@ -733,6 +744,7 @@ export const COMMANDS: Servo.SlashState[] = [
     + "mcp memory model new permissions plan plugin provider reload rename sandbox storage undo usage widgets workflows worktree"
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("deploy-docs", "Skill", "Put the docs of a version online"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
   slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
   slash("improve", "Workflow", "Improve a file until its score is high enough"),

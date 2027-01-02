@@ -5,7 +5,7 @@ import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/at
 import type { Shown } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import { type Edited, editOf } from "../model/command-edits";
-import { beganBy, leadOf } from "../model/began";
+import { beganBy, leadOf, skillsSaid } from "../model/began";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
 import { type Pictures, urlOf } from "../model/pictures";
@@ -369,12 +369,14 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
 }) {
   const { text: typed, notes } = useMemo(() => split(whole), [whole]);
   const began = beganBy(typed, block?.command);
-  const lead = began ? null : leadOf(typed, known, block?.skills);
+  const skills = skillsSaid(began ? began.words : typed, known, block?.skills);
+  const lead = began || skills[0]?.from === 0 ? null : leadOf(typed, known, block?.skills);
   const text = began ? began.words : typed;
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const names: Said[] = [
     ...saidIn(text, sent, block, pictures),
+    ...skills,
     ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
   ].sort((a, b) => a.from - b.from);
   // The text says the others.

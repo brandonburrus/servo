@@ -46,6 +46,8 @@
 
 /* The conversation: 16 inside of a turn, 12 before the line that ends it, and 40 between two turns. Words start at the edge, or at 24 behind an icon. */
 .read>.col{gap:16px!important}.read>.col>.mew:not(:first-child){margin-top:24px}.fin{margin-top:-4px}.fin .fi{width:16px;justify-content:center}
+/* The time and the buttons under a message reach into the air of the first line after it. What has an edge has no such air. */
+.read>.col>.mew:has(+ *):not(:has(+ :is(.mew,.step,.since,.fl-line),+ .md>:first-child:is(p,ul,ol,h1,h2,h3,h4,h5,h6))){margin-bottom:10px}
 .me{padding-inline:16px;line-height:calc(26px*var(--tz,1));border-radius:18px}
 .step{display:flex;flex-direction:column}.fold{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
 .wk{min-width:0;overflow-wrap:anywhere}.wks{display:flex;flex-wrap:wrap;gap:4px 16px;flex:0 1 auto;min-width:0}.wp{display:flex;gap:8px;min-width:0}.wks:has(+.cmd){flex:none;max-width:100%}.fold>.cmd,.now .cmd{flex:0 1000 auto;min-width:0;line-height:20px;opacity:.86}.fold.bad .wp{color:var(--bad)}

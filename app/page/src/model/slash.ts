@@ -370,7 +370,8 @@ export class Slash extends Store {
         // The answer to one that another has replaced is nobody's.
         else if (text == null && error == null) {
           this.side = { id: aside_id, question: side?.id === null ? side.question : title.replace(/^\/btw\s+/u, ""), text: null, problem: null };
-          this.isSideOpen = true;
+          // One that was asked here is open since then, unless the owner closed it meanwhile.
+          if (side?.id !== null) this.isSideOpen = true;
         }
         this.changed();
         return true;

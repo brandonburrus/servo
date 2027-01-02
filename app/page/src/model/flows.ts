@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
-import { capital } from "./words";
+import { titled } from "./words";
 
 /** A workflow by its name, and by the project that has it. The owner's own have none. */
 export interface FlowId { name: string; cwd: string | null }
@@ -10,7 +10,7 @@ export const flowId = (it: Servo.OwnWorkflow): FlowId => ({ name: it.name, cwd: 
 const keyOf = (it: FlowId) => `${it.cwd ?? ""}\n${it.name}`;
 
 /** Its name as a person reads it: `review-change` is Review Change. */
-export const flowTitle = (name: string) => spelled(name.split("-").filter(Boolean).map(capital).join(" "));
+export const flowTitle = (name: string) => spelled(titled(name));
 
 /** A value as the line of a command takes it. */
 const written = (value: string) => (/^[^\s"]+$/u.test(value) ? value : `"${value.replaceAll(/["\\]/gu, "\\$&")}"`);
