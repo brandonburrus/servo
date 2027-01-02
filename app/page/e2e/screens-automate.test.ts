@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import { click, isLevel, isUnder, open, page, texts, until } from "./screens";
 
-const foot = (name: string) => click(".at-foot button", name);
+const foot = async (name: string) => {
+  await click(".rf-grid");
+  await click(".rf-pages .opt", name);
+};
 /** Open the page of `name` from the list that the foot of the sidebar leads to. */
 const own = async (list: string, name: string) => {
   await open("scene=thought");

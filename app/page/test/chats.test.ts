@@ -28,6 +28,29 @@ test("the chats stand apart from the projects, however the others are grouped", 
   expect(seen({ states: ["working"] }).chats.isOff).toBe(true);
 });
 
+test("a search leaves the sessions with every word in their name or in that of their project", () => {
+  const spaces = [{ name: "Billing", root: "/b" }, { name: "Docs", root: "/d" }, { name: "Old", root: "/o" }];
+  const rows = [
+    row("limit", { root: "/b" }), row("refund", { root: "/b", pinned: true }), row("guide", { root: "/d" }), chat("limit2", { title: "A limit" }),
+    row("asks", { root: "/d", title: "Which limit?", running: { state: "needs_you", since: "2026-12-01T10:00:00Z", client: null } as never }),
+  ];
+  const seen = (sought: string, view: Partial<View> = {}) => {
+    const lists = listsOf(rows, spaces, { seen: new Map(), inView: new Set(), whole: new Set(), view: { ...VIEW, ...view }, sought });
+    return {
+      waiting: lists.waiting.map((it) => it.id), pinned: lists.pinned.map((it) => it.id), chats: lists.chats.isOff ? null : lists.chats.items.map((it) => it.id),
+      groups: Object.fromEntries(lists.groups.filter((it) => !it.isOff).map((it) => [it.name, it.items.map((one) => one.id)])), all: lists.sections.flatMap((it) => it.items).map((it) => it.id),
+    };
+  };
+  expect(seen("LIMIT")).toEqual({ waiting: ["asks"], pinned: [], chats: ["limit2"], groups: { Billing: ["limit"] }, all: [] });
+  expect(seen("  limit billing ")).toEqual({ waiting: [], pinned: [], chats: null, groups: { Billing: ["limit"] }, all: [] });
+  // The name of a project finds all of its sessions, and itself when it has none.
+  expect(seen("billing")).toEqual({ waiting: [], pinned: ["refund"], chats: null, groups: { Billing: ["limit"] }, all: [] });
+  expect(seen("old")).toEqual({ waiting: [], pinned: [], chats: null, groups: { Old: [] }, all: [] });
+  expect(seen("limit", { group: "none" }).all).toEqual(["limit"]);
+  expect(seen("nothing")).toEqual({ waiting: [], pinned: [], chats: null, groups: {}, all: [] });
+  expect(seen("  ")).toEqual(seen(""));
+});
+
 describe.skipIf(!SERVO)("a chat", { timeout: 30_000 }, () => {
   const begun = async (world: World, said = "What is a bucket?") => {
     const { desk } = await world.opens();

@@ -71,6 +71,7 @@ mod outside;
 pub use outside::*;
 mod others;
 mod own_model;
+mod own_text;
 pub use own_model::*;
 pub mod packages;
 mod parallel;

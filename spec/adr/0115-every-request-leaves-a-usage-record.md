@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0032](0032-btw-plugin-and-ephemeral-forks.md)
+**Amended by**: [ADR-0192](0192-what-servo-asks-for-itself-is-kept.md)
 
 ## Context
 
