@@ -42,7 +42,12 @@ const archivedLoader = hasArchivedDocs()
       retainBody: false,
       generateId: ({ entry }) => entry.replace(/\.(md|mdx)$/, ''),
     })
-  : { name: 'empty-archives', load: async () => {} };
+  : {
+      name: 'empty-archives',
+      // `astro check` and a full build leave the archives in the cache, and a page that is in
+      // the store is compiled, shown or not.
+      load: async ({ store }: { store: { clear: () => void } }) => store.clear(),
+    };
 
 const versioned = defineCollection({
   loader: archivedLoader,
