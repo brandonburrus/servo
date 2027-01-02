@@ -71,7 +71,7 @@ mod voice;
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up". The session may
 /// not be, which [`Surface::wait_until_ready`] is for.
-const SETTLED: &str = "\\ Enter Newline";
+const SETTLED: &str = "Enter Newline";
 
 /// How long the surface has to reach a state before the test calls it stuck.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -2713,6 +2713,8 @@ fn vim_editing_is_off_until_the_config_turns_it_on() {
     surface.wait_until_ready();
     surface.type_at("one");
     surface.type_at("\u{1b}");
+    // A letter that came with it would be one held with Alt.
+    surface.settle(Duration::from_millis(100));
     surface.type_at("xi");
     surface.wait_for("onexi");
     let shown = surface.screen.text();
@@ -9240,7 +9242,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.wait_for("╭─ Banner text");
     surface.wait_for("What should the banner say?");
     surface.wait_for("Enter Submit");
-    surface.wait_for("\\ Enter Newline");
+    surface.wait_for("Enter Newline");
     surface.type_at("first line");
     surface.type_at("\u{1b}[13;2u");
     surface.type_at("second line");

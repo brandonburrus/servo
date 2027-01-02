@@ -262,7 +262,10 @@ impl Screen {
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.text().lines().any(|row| {
-            row.split_once("\\ Enter Newline")
+            // The key for a new line is the one that the terminal can send.
+            ["\\ Enter Newline", "Shift+Enter Newline"]
+                .iter()
+                .find_map(|hint| row.split_once(hint))
                 .is_some_and(|(model, _)| !model.trim().is_empty())
         })
     }
