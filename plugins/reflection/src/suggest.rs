@@ -58,7 +58,12 @@ pub(crate) enum Does {
     /// Hold a command back.
     Rule { pattern: String, denies: bool },
     /// Run a command at the end of each turn.
-    Hook { command: String },
+    Hook {
+        command: String,
+        /// The entry of a context file that asks for it, when no session did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Stands>,
+    },
     /// Write a workflow, or change one.
     Workflow(Flow),
     /// Write an agent definition, or change one.
@@ -76,11 +81,22 @@ impl Does {
             Self::Line { line, .. } => line,
             Self::Remove { from, .. } => &from.line,
             Self::Rule { pattern, .. } => pattern,
-            Self::Hook { command } => command,
+            Self::Hook { command, .. } => command,
             Self::Correct(fix) => &fix.right,
             Self::Workflow(flow) => &flow.text,
             Self::Agent(helper) => &helper.text,
             Self::Skill(skill) => &skill.text,
+        }
+    }
+
+    /// What in the files of the project speaks for it, with the entry that says so.
+    pub(crate) fn why(&self) -> Option<(String, Option<&str>)> {
+        match self {
+            Self::Remove { because, .. } => Some(because.in_words()),
+            Self::Hook {
+                from: Some(from), ..
+            } => Some((format!("{} says:", from.path), Some(&from.line))),
+            _ => None,
         }
     }
 
@@ -95,7 +111,7 @@ impl Does {
         match &mut does {
             Self::Line { line: text, .. }
             | Self::Rule { pattern: text, .. }
-            | Self::Hook { command: text }
+            | Self::Hook { command: text, .. }
             | Self::Correct(Fix { right: text, .. }) => *text = typed,
             Self::Remove { from, .. } => {
                 return Some(Self::Line {
@@ -280,7 +296,7 @@ pub(crate) fn says(does: &Does) -> String {
             true => format!("Never run {pattern}"),
             false => format!("Ask before {pattern}"),
         },
-        Does::Hook { command } => format!("Run {command} at the end of each turn"),
+        Does::Hook { command, .. } => format!("Run {command} at the end of each turn"),
         Does::Workflow(flow) => flow.name.clone(),
         Does::Agent(helper) => helper.name.clone(),
         Does::Skill(skill) => skill.name.clone(),
@@ -817,7 +833,14 @@ impl Maker {
                     Err(error) => Draft::Not(error.to_string()),
                 }
             }
-            Does::Hook { command } => {
+            Does::Hook { command, from } => {
+                if let (Some(from), Some(project)) = (from.clone(), self.project.clone()) {
+                    let stands = move || upkeep::is_there(&project, &from);
+                    // Nobody asks for it any more.
+                    if let Ok(false) = tokio::task::spawn_blocking(stands).await {
+                        return Draft::There;
+                    }
+                }
                 let hook = match always::hook_of(command) {
                     Ok(hook) => hook,
                     Err(why) => return Draft::Not(why),
@@ -846,7 +869,7 @@ impl Maker {
                 let done = config.add_rule(&wants, rule).await;
                 done.map_err(|error| error.to_string())
             }
-            (Does::Hook { command }, Draft::Config(draft)) => {
+            (Does::Hook { command, .. }, Draft::Config(draft)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let hook = always::hook_of(command)?;
                 let done = config.add_hook(&hook, draft).await;
@@ -1101,6 +1124,20 @@ pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result
             Does::Correct(old) if one.state == State::Waits => {
                 !old.is_of(new) || old.right == new.right && !one.is_old()
             }
+            _ => true,
+        });
+    }
+    if let Does::Hook {
+        command: new,
+        from: Some(_),
+    } = &suggestion.does
+    {
+        // The entry that asked for it may say it in other words by now.
+        there.retain(|one| match &one.does {
+            Does::Hook {
+                command,
+                from: Some(_),
+            } => one.state != State::Waits || command != new,
             _ => true,
         });
     }
