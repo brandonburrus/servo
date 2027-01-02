@@ -319,7 +319,7 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
             let policy = LIVE_POLICY.replace("PORT", &port.to_string());
             HeaderValue::from_str(&policy).expect("a number is fine in a header")
         }
-        (VIEW, _) => request
+        (path, _) if path == VIEW || path == FRAME && request.uri().query().is_some() => request
             .uri()
             .query()
             .and_then(view_policy)

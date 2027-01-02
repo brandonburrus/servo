@@ -1,3 +1,4 @@
+import type { KeptCanvases } from "./canvases";
 import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
 import { Diff, type Picked, languageOf } from "./diff";
@@ -43,6 +44,11 @@ export interface KeptTabs {
   files: Open[];
   /** The one that was shown. */
   at: string | null;
+}
+/** What the side panel of a session had open. */
+export interface KeptPanel {
+  files?: KeptTabs;
+  canvases?: KeptCanvases;
 }
 /** Where they are kept. */
 export interface TabStore {

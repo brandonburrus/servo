@@ -431,6 +431,8 @@ test("the sessions that call the owner: three cards, and how many more there are
   await isLevel("three cards");
   await click("nav button", "Show 3 more");
   await until("all are there", () => document.querySelectorAll(".needs .as button").length === 4);
+  // A session comes to lie under the pointer, and its card would open when this takes long.
+  await page.move({ x: 900, y: 400 });
   expect(await cards()).toBe("error,error,permission,plan,question,warning");
   await isLevel("all cards");
   await click(".needs.is-warning .nm");

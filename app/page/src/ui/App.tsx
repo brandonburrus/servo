@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Conversation, Tab } from "../model/conversation";
+import { type Conversation, type Tab, canvasOf } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
@@ -170,7 +170,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         if (!at.isPanelOpen) place.toField();
       },
       annotate: () => {
-        const browser = place.conversation?.browser;
+        const at = place.conversation;
+        const canvas = at?.isPanelOpen ? canvasOf(at.panelTab) : null;
+        if (canvas !== null) return at!.canvases.marksWith(at!.canvases.toolOn(canvas) ? null : canvas);
+        const browser = at?.browser;
         if (!browser?.canMark) return;
         browser.marksWith(browser.tool ? null : "element");
         if (browser.tool) panelIs(true, "Browser");

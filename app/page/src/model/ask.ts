@@ -422,6 +422,13 @@ function grant(
       ask.choices = [no, once];
       return ask;
     }
+    case "page_site": {
+      const ask = empty(it.order, `Let “${spelled(request.page)}” load from ${spelled(request.site)}?`);
+      ask.page = `https://${spelled(request.site)}`;
+      ask.reasons = ["The page can also send there whatever is on it."];
+      ask.choices = [no, { ...once, name: "Yes, for this page" }];
+      return ask;
+    }
     case "download": {
       const { size } = request;
       const ask = empty(it.order, `Download ${spelled(request.name)}?`);
