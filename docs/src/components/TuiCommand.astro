@@ -1,4 +1,6 @@
 ---
+import TuiDots from './TuiDots.astro';
+
 interface Props {
   description: string;
   command?: string;
@@ -8,14 +10,14 @@ interface Props {
 }
 
 const { description, command, status = 'ok', result, class: className } = Astro.props;
-const marks = { ok: '✓', failed: '✗', stopped: '■', running: '◜' };
+const marks = { ok: '✓', failed: '✗', stopped: '■' };
 const labels = {
   ok: 'completed',
   failed: 'failed',
   stopped: 'stopped',
   running: 'running',
 };
-const mark = marks[status] ?? marks.ok;
+const mark = status === 'running' ? undefined : (marks[status] ?? marks.ok);
 const statusLabel = labels[status] ?? labels.ok;
 ---
 
@@ -24,7 +26,7 @@ const statusLabel = labels[status] ?? labels.ok;
     <span class="tui-command-mark" aria-hidden="true">$</span>
     <span class="tui-command-description">{description}</span>
     <span class="tui-command-result">
-      <span class:list={['tui-command-outcome', `is-${status}`]} aria-hidden="true">{mark}</span>
+      <span class:list={['tui-command-outcome', `is-${status}`]} aria-hidden="true">{mark ?? <TuiDots />}</span>
       <span class="sr-only">{statusLabel}</span>
       {result && <span class="tui-command-duration">{result}</span>}
     </span>
