@@ -183,3 +183,50 @@ test("more that is found leaves the chosen row chosen", () => {
   finder.more();
   expect(finder.offers!.rows[finder.at]!.name).toBe("two");
 });
+
+test("Return takes the first row for all that was typed, also while the rows of fewer letters are in view", () => {
+  const asked: { typed: string; tell: (offers: Offers) => void }[] = [];
+  const source: Source = {
+    label: "", nameWidth: 0, asks: (text, at) => (text.startsWith("@") && !text.includes(" ") ? { from: 0, to: at, typed: text } : null),
+    find: ({ typed }, tell) => void asked.push({ typed, tell }),
+  };
+  const rows = (...names: string[]): Offers => ({ rows: names.map((name): Offer => ({ id: name, name, drawing: { path: "" }, put: `@${name} ` })), none: "" });
+  const { finder, type, now } = field([source]);
+  const fast = () => {
+    asked.length = 0;
+    type("");
+    type("@");
+    asked[0]!.tell(rows("claude-code", "notes.md"));
+    type("@not");
+  };
+  for (const name of ["Enter", "Tab"]) {
+    fast();
+    expect(finder.press(key(name))).toBe(true);
+    expect(now.text).toBe("@not");
+    asked[1]!.tell(rows("notes.md"));
+    expect(now.text).toBe("@notes.md ");
+  }
+  // More letters after it take it back, and a row that the arrows went to is the one that is meant.
+  fast();
+  finder.press(key("Enter"));
+  type("@note");
+  asked[2]!.tell(rows("notes.md"));
+  expect(now.text).toBe("@note");
+  fast();
+  finder.press(key("ArrowDown"));
+  finder.press(key("ArrowUp"));
+  finder.press(key("Enter"));
+  expect(now.text).toBe("@claude-code ");
+  // Nothing is called so: the text stays, and the next Return is for the message.
+  fast();
+  finder.press(key("Enter"));
+  asked[1]!.tell(rows());
+  expect(now.text).toBe("@not");
+  expect(finder.press(key("Enter"))).toBe(false);
+  // The list is asked for once more before it came.
+  fast();
+  finder.press(key("Enter"));
+  finder.more();
+  asked[2]!.tell(rows("notes.md"));
+  expect(now.text).toBe("@notes.md ");
+});
