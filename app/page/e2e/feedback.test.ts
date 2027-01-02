@@ -130,6 +130,8 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await times.click("main", `[data-id="${first}"]`);
     await times.click(".pop", "button", "More");
     await app.page.press("Escape");
+    await times.click('[aria-label="Scripts"].pop', 'button[aria-label="Scripts"]');
+    await app.page.press("Escape");
     await times.click(".pop", "button", "Model");
     await app.page.press("Escape");
     await times.click("dialog", ".mic");

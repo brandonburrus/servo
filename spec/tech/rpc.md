@@ -276,6 +276,21 @@ because nothing of the project runs or reaches a model.
   ignore files itself: those of each folder on the way, `.git/info/exclude`, and the owner's own.
 - **It writes nothing.**
 
+### Scripts
+
+What a person can run in a project, for an app that has terminals. Servo reads the files as text, runs nothing of the project, and never starts a script itself. They ask no trust for that reason.
+
+| Method | Params | Answer |
+|---|---|---|
+| `scripts.list` | `root` | `scripts`, at most 1,000 from the 100 files nearest to the top. Each has its `name`, the `command` to type in `folder`, one line on what it `does`, and the `file` that names it |
+| `scripts.set` | `root`, `was?`, `script?` with `name` and `command` | `{}`. It writes one into `.servo/scripts.json` in place of `was`, and without `script` it takes `was` out. A name that is there already, and a file that it can't read, are refused with `invalid` |
+| `scripts.try` | `address` of `http` or `https` on this computer, or `invalid` | Whether a server `answers` there within 30 seconds, and whether what it has is a web `page`. It follows no redirect to another computer |
+
+- **The files** are `.servo/scripts.json`, `package.json` (with the package manager of its lock file), `deno.json`, Taskfiles, Makefiles, justfiles, `mise.toml` and the files in `mise-tasks`, `pyproject.toml` (Poe, PDM, Hatch, taskipy, and pixi), `pixi.toml`, `composer.json`,
+  the aliases of `.cargo/config.toml`, `Makefile.toml`, `Procfile`, `.github/github-app.yml`, `.conductor/settings.toml`, `.codex/environments`, and the `tasks.json` of VS Code and Zed. Those that Git ignores are left out.
+- **A command with characters that can't be seen is left out**, or that turn the order of what is shown, because something else would run than what the owner reads.
+- **What only a program can say is left out**, such as the tasks of Gradle, Rake, or nox, since listing them runs code of the project.
+
 ### About a session's records
 
 What [`/inspect`](surfaces.md) shows, for a session that runs and for one that is stored.

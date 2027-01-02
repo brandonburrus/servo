@@ -80,6 +80,23 @@
       ],
       "type": "object"
     },
+    "AddressTried": {
+      "properties": {
+        "answers": {
+          "description": "Whether anything answered.",
+          "type": "boolean"
+        },
+        "page": {
+          "description": "Whether the answer is a web page.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "answers",
+        "page"
+      ],
+      "type": "object"
+    },
     "AdmitBrowser": {
       "description": "Let a profile of the browser through the proxy, or change what it may reach.\n\nWithout a server it is the profile of a project, whose pages load what they like from the\ninternet. With one it is that of a server of `session`, whose pages reach only what is in\n`allow`.",
       "properties": {
@@ -11908,6 +11925,19 @@
       },
       "type": "object"
     },
+    "ListScripts": {
+      "description": "List the scripts of a project, such as those of a `package.json`. Nothing of it runs for that.",
+      "properties": {
+        "root": {
+          "description": "A [`Workspace::root`](super::Workspace::root), one of its worktrees, or a\n[`FolderRoot::root`](super::FolderRoot::root).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "ListSessions": {
       "description": "The stored sessions, newest first. An agent's is found through the session that started it.",
       "properties": {
@@ -13408,6 +13438,22 @@
       "required": [
         "text",
         "was"
+      ],
+      "type": "object"
+    },
+    "NewScript": {
+      "description": "A script as its owner writes it.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command"
       ],
       "type": "object"
     },
@@ -20602,6 +20648,53 @@
       ],
       "type": "object"
     },
+    "Script": {
+      "description": "Something that a person runs in the project. Servo never does by itself.",
+      "properties": {
+        "command": {
+          "description": "What a person would type in `folder`. It can have several lines.",
+          "type": "string"
+        },
+        "does": {
+          "description": "One line on what it does, as its file says or else what it runs.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that names it, from the root on and with `/` between its names.",
+          "type": "string"
+        },
+        "folder": {
+          "description": "The folder that it runs in, in the same form. Empty for the root itself.",
+          "type": "string"
+        },
+        "name": {
+          "description": "No other script of its file has the same.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "does",
+        "file"
+      ],
+      "type": "object"
+    },
+    "Scripts": {
+      "description": "Those nearest to the top of the project first, and the ones of one file together.",
+      "properties": {
+        "scripts": {
+          "items": {
+            "$ref": "#/$defs/Script"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scripts"
+      ],
+      "type": "object"
+    },
     "SearchSessions": {
       "description": "Look for sessions by what was said in them. Another search ends this one, so an app can ask\nat each key.",
       "properties": {
@@ -21331,6 +21424,36 @@
       "required": [
         "name",
         "key"
+      ],
+      "type": "object"
+    },
+    "SetScript": {
+      "description": "Change the scripts that a project shares from an app, in its `.servo/scripts.json`.",
+      "properties": {
+        "root": {
+          "description": "As in [`ListScripts::root`].",
+          "type": "string"
+        },
+        "script": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewScript"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "was": {
+          "description": "The name of the one that `script` takes the place of, or that is removed without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "root"
       ],
       "type": "object"
     },
@@ -23109,6 +23232,19 @@
         "keys",
         "opens_without",
         "digest"
+      ],
+      "type": "object"
+    },
+    "TryAddress": {
+      "description": "Ask whether a server on this computer answers with a web page, as one that a script started\ndoes once it is ready. It can take a while, since some build the page first.",
+      "properties": {
+        "address": {
+          "description": "Such as `http://localhost:5173/`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "address"
       ],
       "type": "object"
     },
@@ -25694,6 +25830,33 @@
       },
       "reply": {
         "$ref": "#/$defs/SuggestionDetail"
+      }
+    },
+    "scripts.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListScripts"
+      },
+      "reply": {
+        "$ref": "#/$defs/Scripts"
+      }
+    },
+    "scripts.set": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SetScript"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "scripts.try": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TryAddress"
+      },
+      "reply": {
+        "$ref": "#/$defs/AddressTried"
       }
     },
     "session.*": {

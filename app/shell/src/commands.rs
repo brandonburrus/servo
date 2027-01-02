@@ -56,7 +56,7 @@ pub async fn end(window: WebviewWindow, servo: State<'_, Servo>) -> Answer<()> {
 
 /// The files of the page, by name, so that it can reach no others.
 fn file(app: &AppHandle, name: &str) -> Answer<PathBuf> {
-    if !["drafts", "edits", "tabs", "workspaces"].contains(&name) {
+    if !["drafts", "edits", "tabs", "workspaces", "launch"].contains(&name) {
         return Err(format!("There is no file {name}"));
     }
     let folder = app

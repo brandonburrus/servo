@@ -367,3 +367,121 @@ fn a_project_without_pull_requests_says_why() {
         },
     );
 }
+
+#[test]
+fn an_app_lists_the_scripts_of_a_project_and_shares_one() {
+    at_home(
+        "rpc::tests::workspaces::an_app_lists_the_scripts_of_a_project_and_shares_one",
+        |root| async move {
+            let project = root.canonicalize().expect("it is there").join("project");
+            fs::create_dir_all(project.join("docs")).expect("made");
+            fs::create_dir_all(project.join("node_modules/a")).expect("made");
+            fs::write(project.join(".gitignore"), "node_modules\n").expect("written");
+            let package = r#"{"scripts": {"dev": "astro dev"}}"#;
+            for file in ["docs/package.json", "node_modules/a/package.json"] {
+                fs::write(project.join(file), package).expect("written");
+            }
+            let mut other = Other::greeting(&app(&root)).await;
+            let asked = json!({"root": project});
+            let refused = other.call("scripts.list", asked.clone()).await;
+            assert_eq!(code(&refused), "denied", "{refused}");
+            other.call("folders.open", json!({"path": project})).await;
+            let found = json!({"name": "dev", "command": "npm run dev", "does": "astro dev", "file": "docs/package.json", "folder": "docs"});
+            let said = other.call("scripts.list", asked).await;
+            assert_eq!(said["result"]["scripts"], json!([found]), "{said}");
+
+            let set = |was: Option<&str>, script: Value| json!({"root": project, "was": was, "script": script});
+            let one = |name: &str| json!({"name": name, "command": "ls"});
+            for asked in [
+                set(None, one("One")),
+                set(None, one("Two")),
+                set(Some("One"), one("Zero")),
+            ] {
+                let said = other.call("scripts.set", asked).await;
+                assert!(said.get("error").is_none(), "{said}");
+            }
+            let file = project.join(".servo/scripts.json");
+            let text = fs::read_to_string(&file).expect("read");
+            assert_eq!(
+                text,
+                "{\n  \"scripts\": {\n    \"Zero\": \"ls\",\n    \"Two\": \"ls\"\n  }\n}\n"
+            );
+            for wrong in [set(None, one("Two")), set(None, one(" "))] {
+                let refused = other.call("scripts.set", wrong).await;
+                assert_eq!(code(&refused), "invalid", "{refused}");
+            }
+            other
+                .call("scripts.set", set(Some("Zero"), Value::Null))
+                .await;
+            let text = fs::read_to_string(&file).expect("read");
+            assert_eq!(text, "{\n  \"scripts\": {\n    \"Two\": \"ls\"\n  }\n}\n");
+            fs::write(&file, "{").expect("written");
+            let refused = other.call("scripts.set", set(None, one("Three"))).await;
+            assert_eq!(code(&refused), "invalid", "{refused}");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "{");
+        },
+    );
+}
+
+#[test]
+fn an_app_asks_whether_a_server_here_has_a_page() {
+    at_home(
+        "rpc::tests::workspaces::an_app_asks_whether_a_server_here_has_a_page",
+        |root| async move {
+            use std::io::{Read as _, Write as _};
+            let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+            let port = server.local_addr().expect("bound").port();
+            std::thread::spawn(move || {
+                for stream in server.incoming() {
+                    let mut stream = stream.expect("connected");
+                    let mut asked = [0; 1024];
+                    let size = stream.read(&mut asked).expect("read");
+                    let said = match &asked[..size] {
+                        it if it.starts_with(b"GET /page") => {
+                            "200 OK\r\ncontent-type: text/html; charset=utf-8"
+                        }
+                        it if it.starts_with(b"GET /here") => "302 Found\r\nlocation: /page",
+                        it if it.starts_with(b"GET /away") => {
+                            "302 Found\r\nlocation: https://example.com/"
+                        }
+                        _ => "200 OK\r\ncontent-type: application/json",
+                    };
+                    let said = format!(
+                        "HTTP/1.1 {said}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    );
+                    stream.write_all(said.as_bytes()).expect("written");
+                }
+            });
+            let mut other = Other::greeting(&app(&root)).await;
+            for (path, page) in [
+                ("page", true),
+                ("here", true),
+                ("away", false),
+                ("api", false),
+            ] {
+                let asked = json!({"address": format!("http://127.0.0.1:{port}/{path}")});
+                let said = other.call("scripts.try", asked).await;
+                assert_eq!(
+                    said["result"],
+                    json!({"answers": true, "page": page}),
+                    "{path}"
+                );
+            }
+            let nobody = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+            let free = nobody.local_addr().expect("bound").port();
+            drop(nobody);
+            let asked = json!({"address": format!("http://localhost:{free}")});
+            let said = other.call("scripts.try", asked).await;
+            assert_eq!(said["result"], json!({"answers": false, "page": false}));
+            for address in [
+                "http://example.com",
+                "http://localhost.example.com",
+                "file:///etc/hosts",
+                "x",
+            ] {
+                let refused = other.call("scripts.try", json!({"address": address})).await;
+                assert_eq!(code(&refused), "invalid", "{refused}");
+            }
+        },
+    );
+}

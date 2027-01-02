@@ -19,7 +19,7 @@ const LIGHTS: [(&str, &str); 3] = [
 
 /// What the owner can give another shortcut, with the one it has by itself. `page/src/model/keys.ts` has
 /// the same.
-const ACTIONS: [(&str, &str, Option<&str>); 37] = [
+const ACTIONS: [(&str, &str, Option<&str>); 39] = [
     ("new", "New Session", Some("Cmd+KeyN")),
     ("project", "New Project…", Some("Shift+Cmd+KeyN")),
     ("folder", "Open Folder…", Some("Cmd+KeyO")),
@@ -45,6 +45,8 @@ const ACTIONS: [(&str, &str, Option<&str>); 37] = [
     ("find-previous", "Find Previous", Some("Shift+Cmd+KeyG")),
     ("model", "Choose the Model…", None),
     ("effort", "Choose the Effort…", None),
+    ("run-script", "Run or Stop a Script", Some("Cmd+KeyR")),
+    ("open-in", "Open in Another App", Some("Shift+Cmd+KeyO")),
     ("sidebar", "Show or Hide the Sidebar", Some("Ctrl+Cmd+KeyS")),
     ("panel", "Show or Hide the Side Panel", Some("Alt+Cmd+KeyB")),
     ("next-tab", "Show Next Tab", Some("Ctrl+Tab")),
@@ -214,6 +216,9 @@ fn build(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .item(&action("model")?)
         .item(&action("effort")?)
         .item(&action("stop")?)
+        .separator()
+        .item(&action("run-script")?)
+        .item(&action("open-in")?)
         .separator()
         .item(&action("rename")?)
         .item(&action("archive")?)

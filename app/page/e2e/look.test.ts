@@ -300,7 +300,8 @@ test("a button that is only an icon is a square with round corners, but round ov
   }
   await open("scene=thought&canvas=page");
   await until("the tabs of the panel are there", () => !!document.querySelector(".tbp"));
-  const circles = await round("header>.cap .ib,.tbp,.ib.rd,.send");
+  // The halves of the button for scripts fill their group up to its edge, which is what is round there.
+  const circles = await round("header>.cap:not(.lnch) .ib,.tbp,.ib.rd,.send");
   expect(circles.length).toBeGreaterThan(3);
   expect(circles.map((it) => it.name)).toContain("Open a tab");
   for (const { name, part } of circles) expect(part, name).toBe(1);

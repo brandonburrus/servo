@@ -173,7 +173,7 @@ export class Screen extends Store implements Drawn {
       }
       return false;
     }
-    this.of.isTypedIn = true;
+    this.of.typed();
     const typed = typedBy(event, IS_MAC);
     if (typed === null) return true;
     event.preventDefault();
@@ -189,7 +189,7 @@ export class Screen extends Store implements Drawn {
     if (!found.length) return bytes;
     const parts: Uint8Array[] = [];
     let from = 0;
-    for (const { at, is } of found) {
+    for (const { at, is, code } of found) {
       if (is === "+" || is === "-") {
         this.of.pastes(is === "+");
         continue;
@@ -198,7 +198,7 @@ export class Screen extends Store implements Drawn {
       from = at;
       if (is === "A") this.prompts += 1;
       parts.push(this.text.encode(is === "A" || is === "B" ? anchor(this.prompts) : NO_ANCHOR));
-      this.of.marks(is);
+      this.of.marks(is, code);
     }
     parts.push(bytes.subarray(from));
     const all = new Uint8Array(parts.reduce((size, it) => size + it.length, 0));
@@ -268,6 +268,19 @@ export class Screen extends Store implements Drawn {
       for (let row = from; row <= to; row += 1) text += buffer.getLine(row)?.translateToString(row === to) ?? "";
       return text;
     });
+  }
+
+  /** The last command that printed something, above the prompt that is there now. */
+  get last(): string {
+    const buffer = this.it!.buffer.active;
+    for (let row = buffer.baseY + buffer.cursorY, now: string | null = null; row >= 0; row -= 1) {
+      const own = this.anchorOf(row);
+      now ??= own;
+      if (!own || own === now) continue;
+      const piece = this.pieceAt(row);
+      return piece ? this.textOf(piece) : "";
+    }
+    return "";
   }
 
   // The pointer and the selection

@@ -84,6 +84,50 @@ test("a command's output goes into the message, and Servo gets it as words that 
   });
 });
 
+test("a script of the project runs in a terminal of its own, the browser comes up for its page, and the button stops it", async () => {
+  const serve = `import http.server, sys
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(b"<p>hi")
+it = http.server.HTTPServer(("127.0.0.1", 0), Page)
+print(f"Local: http://localhost:{it.server_port}/", flush=True)
+it.serve_forever()
+`;
+  const files = { "serve.py": serve, ".servo/scripts.json": JSON.stringify({ scripts: { serve: "python3 serve.py", breaks: "echo oh no; sh -c 'exit 7'" } }) };
+  await inApp({ files, replies: [{ text: "Fixed." }] }, async (app) => {
+    const row = '.lmenu.on [role="menuitem"]';
+    app.shell.menu("run-script");
+    await app.click(row, "breaks");
+    await app.box(".lfoot", "breaks failed with exit code 7");
+    await app.click(".lfoot button", "Ask to fix");
+    await app.until("the message asks it", (css) => document.querySelector<HTMLElement>(css)?.innerText.includes("Find out why “breaks” fails, and fix it") ?? false, FIELD);
+    await app.click('button[aria-label="Scripts"]');
+    await app.click(row, "serve");
+    // Its page opens by itself, in the browser that this window only has in name.
+    await app.box('aside [placeholder="Type an address"]');
+    await app.click('button[aria-label="Scripts"]');
+    await app.box('button[aria-label="Open the page of serve"]');
+    await app.click(row, "serve");
+    await app.box(".lfoot", "serve is ready on localhost:");
+    expect(await app.page.run((css) => document.querySelectorAll(css).length, TAB)).toBe(2);
+    app.shell.menu("run-script");
+    await app.gone(".lfoot");
+    await app.box('button[aria-label="Run serve"]');
+  });
+});
+
+test("the folder opens in another app, and then in the same one again", async () => {
+  await inApp({ replies: [{ text: "Hi." }] }, async (app) => {
+    await app.send("Hi");
+    await app.says("Hi.");
+    app.shell.menu("open-in");
+    await app.click('.lmenu.on [role="menuitem"]', "Zed");
+    app.shell.menu("open-in");
+    const opened = `open_in /Applications/Zed.app ${app.world.project}`;
+    await until("it opens twice", () => app.shell.asked.filter((it) => it === opened).length === 2);
+  });
+});
+
 test("selected lines go into the message with a comment", async () => {
   await inApp({}, async (app) => {
     await terminal(app);

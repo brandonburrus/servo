@@ -85,6 +85,9 @@ fn marks_commands(shell: &str, home: &Path) {
         let after = it.text.split_once(&place).map_or("", |it| it.1);
         after.contains("\x1b]133;D") && after.contains("\x1b]133;A")
     });
+    // How a command ended stands in the mark after it.
+    it.it.write(b"sh -c 'exit 42'\r");
+    it.shows("\x1b]133;D;42");
     it.it.write(b"exit\r");
     it.shows("<over>");
 }
@@ -92,6 +95,8 @@ fn marks_commands(shell: &str, home: &Path) {
 #[test]
 fn bash_marks_its_commands() {
     let home = folder("bash");
+    // What the owner runs before each prompt says nothing of the command.
+    fs::write(home.join(".bash_profile"), "PROMPT_COMMAND=true\n").unwrap();
     marks_commands("/bin/bash", &home);
     fs::remove_dir_all(home).unwrap();
 }

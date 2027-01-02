@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apps"
+description = "Enables the apps command without any pre-configured scope."
+commands.allow = ["apps"]
+
+[[permission]]
+identifier = "deny-apps"
+description = "Denies the apps command without any pre-configured scope."
+commands.deny = ["apps"]

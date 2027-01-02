@@ -101,6 +101,13 @@ export interface AddProvider {
   reviewer?: string | null;
 }
 
+export interface AddressTried {
+  /** Whether anything answered. */
+  answers: boolean;
+  /** Whether the answer is a web page. */
+  page: boolean;
+}
+
 /**
  * Let a profile of the browser through the proxy, or change what it may reach.
  *
@@ -6383,6 +6390,15 @@ export interface ListReviewers {
   setup?: ProviderSetup | null;
 }
 
+/** List the scripts of a project, such as those of a `package.json`. Nothing of it runs for that. */
+export interface ListScripts {
+  /**
+   * A `Workspace::root`, one of its worktrees, or a
+   * `FolderRoot::root`.
+   */
+  root: string;
+}
+
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
 export interface ListSessions {
   /** Those that come after this one, which is the last of the page before. */
@@ -7172,6 +7188,12 @@ export interface NewPullText {
    * is changed.
    */
   was: string;
+}
+
+/** A script as its owner writes it. */
+export interface NewScript {
+  command: string;
+  name: string;
 }
 
 /** What a command wants a session it asks for to be. */
@@ -11390,6 +11412,25 @@ export interface SayOnPage {
   text: string;
 }
 
+/** Something that a person runs in the project. Servo never does by itself. */
+export interface Script {
+  /** What a person would type in `folder`. It can have several lines. */
+  command: string;
+  /** One line on what it does, as its file says or else what it runs. */
+  does: string;
+  /** The file that names it, from the root on and with `/` between its names. */
+  file: string;
+  /** The folder that it runs in, in the same form. Empty for the root itself. */
+  folder?: string;
+  /** No other script of its file has the same. */
+  name: string;
+}
+
+/** Those nearest to the top of the project first, and the ones of one file together. */
+export interface Scripts {
+  scripts: Script[];
+}
+
 /**
  * Look for sessions by what was said in them. Another search ends this one, so an app can ask
  * at each key.
@@ -11895,6 +11936,15 @@ export interface SetProviderKey {
   key: SetupKey;
   /** What the config calls the provider. */
   name: string;
+}
+
+/** Change the scripts that a project shares from an app, in its `.servo/scripts.json`. */
+export interface SetScript {
+  /** As in `ListScripts::root`. */
+  root: string;
+  script?: NewScript | null;
+  /** The name of the one that `script` takes the place of, or that is removed without it. */
+  was?: string | null;
 }
 
 /**
@@ -13354,6 +13404,15 @@ export interface TrustNeed {
   why?: string | null;
 }
 
+/**
+ * Ask whether a server on this computer answers with a web page, as one that a script started
+ * does once it is ready. It can take a while, since some build the page first.
+ */
+export interface TryAddress {
+  /** Such as `http://localhost:5173/`. */
+  address: string;
+}
+
 /** How a turn ended. What it said is in its events. */
 export interface TurnEnd {
   reason: TurnReason;
@@ -14455,6 +14514,9 @@ export interface AppCalls {
   "reflection.read": { params: ReadReflection; reply: ReflectionReport };
   "reflection.review": { params: ReviewSuggestion; reply: EmptyResult };
   "reflection.suggestion": { params: ReadSuggestion; reply: SuggestionDetail };
+  "scripts.list": { params: ListScripts; reply: Scripts };
+  "scripts.set": { params: SetScript; reply: EmptyResult };
+  "scripts.try": { params: TryAddress; reply: AddressTried };
   "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };

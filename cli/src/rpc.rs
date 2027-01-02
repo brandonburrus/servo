@@ -32,6 +32,7 @@ mod providing;
 mod pulling;
 mod reading;
 mod reflection;
+mod scripting;
 mod settings;
 mod signing;
 mod skills;
@@ -70,8 +71,8 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, InstallVoice, KeepBrowserTabs,
     KeepSession, LendBrowser, ListAgents, ListAutomations, ListBranches, ListChoices, ListFiles,
     ListFolders, ListMcpServers, ListMemories, ListModels, ListOpenPulls, ListPackages,
-    ListPrompts, ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions,
-    ListSettings, ListSkills, ListThemes, ListWidgets, ListWorkflows, ListWorkspaces,
+    ListPrompts, ListProviders, ListPullChoices, ListPulls, ListReviewers, ListScripts,
+    ListSessions, ListSettings, ListSkills, ListThemes, ListWidgets, ListWorkflows, ListWorkspaces,
     LookAtAutomation, LookAtWidget, MakeProject, MoveToWorktree, OpenFolder, OpenRecords,
     OpenSession, PROTOCOL, PinSession, PresentSession, PullSuggestions, ReadAgent, ReadAppSettings,
     ReadAttention, ReadAutomation, ReadAutomationNews, ReadAutomationOf, ReadBrowserProjects,
@@ -81,12 +82,12 @@ use servo_agent_plugin_sdk::protocol::rpc::{
     ReadSuggestion, ReadUncommitted, ReadUncommittedFile, ReadUsage, ReadVoice, ReadWorkflow,
     RemoveAutomation, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget,
     RenameSession, RerunCheck, ReviewSuggestion, RunAutomation, RunDoctor, SaveMcpServer,
-    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWidget,
+    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetScript, SetSetting, SetWidget,
     SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull,
     StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork, TellOwner,
-    TestAutomation, TestProvider, TrustFolder, TurnOffAutomation, TurnOnAutomation, TurnOnWidget,
-    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
-    WriteSkill,
+    TestAutomation, TestProvider, TrustFolder, TryAddress, TurnOffAutomation, TurnOnAutomation,
+    TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    WriteFile, WriteSkill,
 };
 use servo_agent_plugin_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -568,6 +569,9 @@ impl App {
                 WriteFile => files::write,
                 AttachFile => files::attach,
                 WatchFiles => files::watch,
+                ListScripts => scripting::list,
+                SetScript => scripting::set,
+                TryAddress => scripting::try_address,
                 ReadAppSettings => settings::app,
                 ListSettings => settings::list,
                 SetSetting => settings::set,
