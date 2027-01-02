@@ -16,7 +16,7 @@ import { FileIcon } from "./FileIcon";
 import type { FindInFile } from "../model/find-in-file";
 import { told } from "../model/words";
 import { FindInText, bringUp, useSought } from "./FindInFile";
-import { lightUp, rangesIn, reveal } from "./found";
+import { foldOver, lightUp, rangesIn, reveal } from "./found";
 import { useMenuKeys } from "./RowMenu";
 import { type TabOf, Tabs } from "./Tabs";
 import { useSpot } from "./spot";
@@ -288,10 +288,11 @@ function Scrolled({ spot, find, text, part, isAtPart, children }: {
   };
   useSought<Range>(find, box, text, {
     all: (pattern) => rangesIn(box.current!, pattern),
-    at: (it) => (it.getBoundingClientRect().top - down().top) / down().scale + box.current!.scrollTop,
+    at: (it) => ((foldOver(it, box.current!) ?? it).getBoundingClientRect().top - down().top) / down().scale + box.current!.scrollTop,
     top: () => box.current!.scrollTop,
     mark: (all, now) => lightUp(all, all[now] ?? null, "file-"),
     show: (it) => {
+      for (let fold; (fold = foldOver(it, box.current!)); ) fold.open = true;
       reveal(it, box.current!);
       bringUp(it.getBoundingClientRect(), box.current!);
     },

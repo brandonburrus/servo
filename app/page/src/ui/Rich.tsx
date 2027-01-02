@@ -236,9 +236,14 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
   };
   return (
     <Names.Provider value={names}>
-      {front && part("front", 0, front.lines - 1, front.rows
-        ? <dl className="fmat" aria-label="Properties">{front.rows.map(({ name, value }, n) => <div key={n}><dt>{spelled(name)}</dt><dd><Property of={value} /></dd></div>)}</dl>
-        : <Code code={front.source} language="yaml" first={2} />)}
+      {front && part("front", 0, front.lines - 1, (
+        <details className="fmf">
+          <summary><span className="chev"><Icon of="CHEV" /></span><span>Properties</span></summary>
+          {front.rows
+            ? <dl className="fmat" aria-label="Properties">{front.rows.map(({ name, value }, n) => <div key={n}><dt>{spelled(name)}</dt><dd><Property of={value} /></dd></div>)}</dl>
+            : <Code code={front.source} language="yaml" first={2} />}
+        </details>
+      ))}
       {root.children.map((it, at) => {
         // They are drawn where something names them.
         if (it.type === "definition" || it.type === "footnoteDefinition") return null;

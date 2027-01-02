@@ -18,7 +18,7 @@ export interface Front {
 const LINES_MOST = 400;
 const NAME = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#\-[\]{},&*!|>'"%@`:][^:]*|-[^\s:][^:]*):(?:[ \t]+(.*))?$/;
 /** What a value begins with when more than one line or plain word is in it. */
-const PARTS = /^(?:[{&*!]|\[.*[[\]{}].*\]$)/;
+const PARTS = /^(?:[{&*!]|\[[^[\]{}]*[[\]{}].*\]$)/;
 
 /** The front matter of `text`, and nothing where it only begins with a rule. */
 export function frontOf(text: string): Front | null {

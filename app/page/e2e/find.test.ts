@@ -197,7 +197,7 @@ const LINKED = {
   "docs/long.md": `# Long\n\n[Back](../README.md)\n\n${PARTS}`, "src/main.ts": "export {};\nconst a = 1;\nconst b = 2;\n",
 };
 
-test("links in a formatted file open what they name, and its front matter shows as properties", () =>
+test("links in a formatted file open what they name, and its front matter opens as properties", () =>
   inApp({ files: LINKED, size: [1500, 900] }, async (app) => {
     const inView = (title: string) => app.until(`${title} is at the top`, (title: string) => {
       const box = document.querySelector(".doc")?.getBoundingClientRect();
@@ -206,12 +206,25 @@ test("links in a formatted file open what they name, and its front matter shows 
     }, title);
     app.shell.menu("files");
     await app.click(".nd", "README.md", 1);
+    // They are folded until the owner wants them.
+    await app.box(".doc .hx", "Read this first");
+    expect(await app.page.run(() => document.querySelector(".fmat")!.checkVisibility())).toBe(false);
+    await app.click(".fmf summary", "Properties");
     await app.box(".fmat dt", "title");
     expect(await app.page.run(() => [...document.querySelectorAll<HTMLElement>(".fmat>div")].map((it) => [...it.children].map((one) => one.textContent)))).toEqual([
       ["title", "The guide"], ["tags", "limits, api"], ["site", "https://example.com/guide"], ["owner", "name: Dana"],
     ]);
     expect(await app.page.run(() => [...document.querySelectorAll(".doc .bk")].slice(0, 2).map((it) => it.getAttribute("aria-label")))).toEqual(["Lines 1 to 7", "Lines 9 to 9"]);
     expect(await app.page.run(() => document.querySelectorAll(".doc p a").length)).toBe(4);
+    // A search opens them for what it finds there.
+    await app.click(".fmf summary", "Properties");
+    await app.gone(".fmat dt");
+    await app.hover(".doc p");
+    app.shell.menu("find");
+    await app.page.type("Dana");
+    await app.box(".fmat pre", "name: Dana");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+    await app.page.press("Escape");
     await app.click(".doc a", "the end");
     await inView("The end");
     await app.page.run(() => void (document.querySelector(".doc")!.scrollTop = 0));
