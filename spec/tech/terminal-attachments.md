@@ -294,6 +294,6 @@ is read, and a place that is undone or taken over by another session while the c
 
 ## Out of scope
 
-- **Images in the prompt field and in a reply.** Only what a message carried is drawn.
+- **Images in the prompt field and in a reply.** Only what a message carried and what the model [shows](pictures.md#in-the-terminal) is drawn.
 - **Images through tmux.** It passes them on only when `allow-passthrough` is on, which it is not by default.
 - **Files on a line that loads a skill, and in a message to an agent.**

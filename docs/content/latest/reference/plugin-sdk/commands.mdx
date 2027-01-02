@@ -185,6 +185,12 @@ that takes no images, in a background job, and outside a `bash` call. Print the 
 message, so that the model reads why it sees nothing. `CommandIo::picture_refusal` gives
 that reason before you do the work for a picture.
 
+`CommandIo::show(pictures, compare)` shows pictures to the user instead, each a
+`PictureToShow` with its name, its bytes, and a caption if you have one. The model does not
+see them. With `compare`, two pictures of the same view are laid over each other where the
+frontend can do that. The answer has the size of each picture, or an error.
+`CommandIo::show_refusal` gives the reason when nobody can be shown one, as in an agent.
+
 `CommandIo::read_file(cwd, path, most)` reads a file that the model named, up to `most`
 bytes. Your command runs outside the sandbox, so do not open such a path yourself:
 `read_file` reads through the sandbox and holds to the user's file rules. It works only in

@@ -18,7 +18,7 @@ use crate::{
     BlobRef, CallId, CommandFacts, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId,
     GrantRequest, HookPoint, MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId,
     QuestionLook, QuestionOutcome, QuestionPage, QuestionStep, QueueId, QueuedInput, SessionId,
-    StoppedBy, TurnId, TurnReason, UnsentInput,
+    StoppedBy, TurnId, TurnReason, UnsentInput, UserPicture,
 };
 use crate::{MemoryCounts, MemoryTouch, PlanFacts, PlanNote};
 
@@ -278,6 +278,8 @@ pub enum BlockKind {
     Command(CommandBlock),
     /// A command that the owner ran with `!`.
     Shell(CommandBlock),
+    /// Pictures that the model showed the owner.
+    Pictures(PicturesBlock),
     /// What an agent answered.
     Agent(AgentBlock),
     /// What a hook had the model read.
@@ -579,6 +581,18 @@ pub struct AgentBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub took_ms: Option<u64>,
     pub markdown: String,
+}
+
+/// The pictures of a [`BlockKind::Pictures`], which stand side by side. [`Block::text`] has
+/// their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PicturesBlock {
+    pub pictures: Vec<UserPicture>,
+    /// They are a before and an after with the same proportions, to lay over each other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare: bool,
 }
 
 /// The text of a [`BlockKind::Hook`].

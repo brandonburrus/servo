@@ -4,6 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use servo_agent_plugin_sdk::helpers::program::Missing;
+use servo_agent_plugin_sdk::{AttachmentKind, BLOBS_DIR};
 use tokio::process::Command;
 
 use crate::clipboard::{Surroundings, command, on_path};
@@ -42,6 +43,33 @@ pub(crate) async fn open_picture(path: &std::path::Path) -> Result<(), String> {
     let failed = |why: String| format!("The picture couldn't be opened: {why}");
     let command = command(program).map_err(|missing| failed(missing.to_string()))?;
     run(program, command, &name).await.map_err(failed)
+}
+
+/// The folder beside the blobs of a session with the pictures of it that were opened.
+const OPENED_DIR: &str = "opened";
+
+/// The picture at `path` under a name that says what it is. What a session keeps is called
+/// by its hash, and no program for pictures opens that. The copy goes with the session.
+pub(crate) fn with_ending(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let blobs = path.parent().filter(|it| it.ends_with(BLOBS_DIR));
+    let (Some(session), None) = (blobs.and_then(|it| it.parent()), path.extension()) else {
+        return Ok(path.to_owned());
+    };
+    let failed = |error: std::io::Error| format!("The picture couldn't be opened: {error}");
+    let bytes = std::fs::read(path).map_err(failed)?;
+    let ending = match AttachmentKind::sniff(&bytes) {
+        Some(AttachmentKind::Png) => "png",
+        Some(AttachmentKind::Jpeg) => "jpg",
+        Some(AttachmentKind::Gif) => "gif",
+        Some(AttachmentKind::Webp) => "webp",
+        _ => return Err("This is no picture to open".to_owned()),
+    };
+    let folder = session.join(OPENED_DIR);
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    let name = path.file_name().unwrap_or_default();
+    let copy = folder.join(name).with_extension(ending);
+    std::fs::write(&copy, bytes).map_err(failed)?;
+    Ok(copy)
 }
 
 /// Whether the file's name ends as that of a picture, so that nothing else runs for it.
@@ -123,6 +151,24 @@ mod tests {
                 "{why}"
             );
         }
+    }
+
+    #[test]
+    fn what_a_session_keeps_is_opened_under_a_name_that_says_what_it_is() {
+        let session = tempfile::tempdir().expect("a folder");
+        let blobs = session.path().join(BLOBS_DIR);
+        std::fs::create_dir(&blobs).expect("a folder");
+        let (kept, text) = (blobs.join("ab12"), blobs.join("cd34"));
+        std::fs::write(&kept, b"\x89PNG\r\n\x1a\nrest").expect("a file");
+        std::fs::write(&text, "no picture").expect("a file");
+
+        let named = with_ending(&kept).expect("a picture");
+        assert_eq!(named, session.path().join("opened/ab12.png"));
+        assert!(is_picture(&named));
+        assert_eq!(std::fs::read(&named).ok(), std::fs::read(&kept).ok());
+        assert!(with_ending(&text).is_err());
+        let own = session.path().join("shot.png");
+        assert_eq!(with_ending(&own), Ok(own.clone()), "it has its ending");
     }
 
     #[test]

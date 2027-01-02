@@ -1571,6 +1571,15 @@ fn code_tag(text: &str) -> Rgb {
     (r, g, b)
 }
 
+/// `style` for the picture at `place` among those of one block, which [`take_tag`] gives
+/// back as `(0, 0, place)`.
+pub(crate) fn picture_tagged(style: Style, place: usize) -> Style {
+    let place = u8::try_from(place).unwrap_or(u8::MAX);
+    style
+        .underline_color(Color::Rgb(0, 0, place))
+        .add_modifier(TAGGED)
+}
+
 /// Take the mark off a label, and say which snippet it named.
 pub(crate) fn take_tag(span: &mut Span<'_>) -> Option<Rgb> {
     if !span.style.add_modifier.contains(TAGGED) {

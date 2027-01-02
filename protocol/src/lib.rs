@@ -171,7 +171,7 @@ pub use event::{
     MIN_EVENT_SCHEMA_VERSION, ModelChangeReason, MsgId, NoticeKind, PlanNote, PluginRef,
     PromptLayout, PromptPart, PromptSection, ReapOutcome, ReqId, SessionEnd, SessionId, Sha256Hex,
     ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason,
-    WakeTrigger, log_schema,
+    UserPicture, WakeTrigger, log_schema,
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};

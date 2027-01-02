@@ -744,7 +744,7 @@ pub fn newest(request: &Value) -> &Value {
     let is_note = |message: &Value| {
         message["role"] == "developer"
             && (message["content"].as_str())
-                .is_some_and(|text| text.contains("`view-image <path>`"))
+                .is_some_and(|text| text.starts_with("A picture file was named above."))
     };
     messages
         .and_then(|messages| messages.iter().rfind(|message| !is_note(message)))

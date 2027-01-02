@@ -390,3 +390,23 @@ fn a_click_marks_a_choice_of_the_startup_question() {
     let enter = crossterm::event::Event::Key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.answer_startup(&enter), Some(true));
 }
+
+/// The name of a picture that the model showed opens the file that the session keeps of it.
+#[test]
+fn a_click_on_a_picture_that_was_shown_opens_it() {
+    let mut app = app();
+    let shown = |name: &str, kept: Option<&str>| crate::app::ShownPicture {
+        name: name.to_owned(),
+        caption: None,
+        kept: kept.map(std::path::PathBuf::from),
+    };
+    app.push_block(Block::Pictures(vec![
+        shown("before.png", Some("/s/blobs/a")),
+        shown("after.png", Some("/s/blobs/b")),
+        shown("gone.png", None),
+    ]));
+    let opens = |path: &str| Some(Action::OpenPicture(path.into()));
+    assert_eq!(clicks(&mut app, "before.png"), opens("/s/blobs/a"));
+    assert_eq!(clicks(&mut app, "after.png"), opens("/s/blobs/b"));
+    assert_eq!(clicks(&mut app, "gone.png"), None);
+}

@@ -2111,20 +2111,31 @@ async fn open_file(shared: &Shared, at: &crate::diff::At) {
     }
 }
 
-/// Open the picture in the file `path`, and say on the review it belongs to why it can't be.
+/// Open the picture in the file `path`, and say why it can't be: on the review it belongs
+/// to, or in the conversation.
 async fn open_picture(shared: &Shared, path: &Path) {
     let machine = shared.app().machine.as_ref().map(|it| it.name.clone());
     let opened = match machine {
         Some(name) => Err(format!(
             "The picture is on {name}, and can't be opened here"
         )),
-        None => pictures_program(path).await,
+        None => {
+            let path = path.to_owned();
+            let named = tokio::task::spawn_blocking(move || crate::opener::with_ending(&path));
+            match named.await {
+                Ok(Ok(path)) => pictures_program(&path).await,
+                Ok(Err(why)) => Err(why),
+                Err(_) => Err("The picture couldn't be opened".to_owned()),
+            }
+        }
     };
     if let Err(why) = opened {
         let mut app = shared.app();
         let question = app.question.as_mut();
         if let Some(review) = question.and_then(|question| question.review.as_mut()) {
             review.tell(&why);
+        } else {
+            app.feedback(why);
         }
         drop(app);
         shared.ask_for_frame();

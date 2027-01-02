@@ -984,7 +984,7 @@ fn a_command_in_the_linux_sandbox_works_in_the_project_and_harms_nothing_else() 
     );
 }
 
-/// `view-image` opens what a program of the same call could, and no more, whatever way the
+/// `image view` opens what a program of the same call could, and no more, whatever way the
 /// line names the file. Passes without trying as the one above does.
 #[cfg(target_os = "linux")]
 #[test]
@@ -1000,16 +1000,16 @@ fn a_picture_is_read_as_a_program_in_the_linux_sandbox_would() {
             "commands": {"cp": "allow", "ln": "allow", "sh": "allow"},
         }}),
         &[
-            "view-image open.png",
-            "view-image closed.png",
-            "view-image ~/private/x.png",
-            "f=closed; view-image $f.png",
-            "ln -s closed.png link.png; view-image link.png",
+            "image view open.png",
+            "image view closed.png",
+            "image view ~/private/x.png",
+            "f=closed; image view $f.png",
+            "ln -s closed.png link.png; image view link.png",
             "sh ./look.sh",
-            "view-image asked.png",
-            "f=asked; view-image $f.png",
+            "image view asked.png",
+            "f=asked; image view $f.png",
             "sh ./own.sh",
-            "view-image ~/.servo/config.json",
+            "image view ~/.servo/config.json",
         ],
     );
     let status = world.servo(&["sandbox", "status"]);
@@ -1027,11 +1027,11 @@ fn a_picture_is_read_as_a_program_in_the_linux_sandbox_would() {
         world.write(name, "");
         std::fs::write(world.project.join(name), PIXEL).expect("a picture");
     }
-    world.write("look.sh", "view-image closed.png\n");
+    world.write("look.sh", "image view closed.png\n");
     // In a script, because a line with a name that only the shell knows is asked about.
     world.write(
         "own.sh",
-        "cp open.png \"$TMPDIR/shot.png\" && view-image \"$TMPDIR/shot.png\"\n",
+        "cp open.png \"$TMPDIR/shot.png\" && image view \"$TMPDIR/shot.png\"\n",
     );
 
     let ran = world.servo(&["run", "go"]);

@@ -83,7 +83,8 @@ browser type <ref> <text> [--clear] [--enter]
 browser press <key>                   such as Enter, Escape, Control+A
 browser scroll <ref>|up|down
 browser wait --text T | --gone T | --address A | --idle [--timeout S]
-browser picture [<ref>] [--full]      what the tab shows, one thing, or the whole page as a picture
+browser picture [<ref>] [--full] [--show [-c <caption>]]
+                                      what the tab shows, one thing, or the whole page as a picture
 browser console [--errors]            browser network [<id>] [--failed]
 browser size <width>x<height>|full    browser back|forward|reload
 browser tabs                          browser close [<tab>]
@@ -400,7 +401,8 @@ attached file is.
   looks up where they are before and after it takes the picture, and takes it again when they moved.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.
-- **A model that cannot see** gets an error that names `browser read`.
+- **`--show` also [shows the owner](pictures.md#showing-the-owner-a-picture) the picture**, with what is covered still covered.
+- **A model that cannot see** gets an error that names `browser read`. With `--show` only the owner sees the picture.
 - **It is not only for this**: [picture files and MCP servers](pictures.md) use it, and any plugin's command can, but not in a job, whose result is a
   file of text.
 

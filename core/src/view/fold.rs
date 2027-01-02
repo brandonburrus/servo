@@ -10,8 +10,8 @@ use servo_agent_plugin_sdk::view::{
     AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
     CanvasNote, CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock,
     HookBlock, McpViewNews, NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock,
-    Problem, PullNote, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand, SkillBlock,
-    ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
+    PicturesBlock, Problem, PullNote, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand,
+    SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_plugin_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
@@ -788,6 +788,20 @@ impl Fold {
                     ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
+            }
+            EventPayload::PicturesShown {
+                pictures, compare, ..
+            } => {
+                let mut shown = PicturesBlock::default();
+                shown.compare = *compare;
+                shown.pictures.clone_from(pictures);
+                for picture in &mut shown.pictures {
+                    picture.name = line(&safe(&picture.name));
+                    picture.caption = picture.caption.as_deref().map(|it| line(&safe(it)));
+                }
+                let names: Vec<_> = shown.pictures.iter().map(|it| it.name.as_str()).collect();
+                let text = names.join(", ");
+                self.add(BlockKind::Pictures(shown), text);
             }
             EventPayload::ToolVetoed {
                 call_id,
