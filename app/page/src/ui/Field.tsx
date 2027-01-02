@@ -8,6 +8,7 @@ import { isCommand } from "../model/system";
 import { type Typed, apartFrom, nextLine } from "../model/typed";
 import { tips } from "./Mention";
 import { markdown, mentions, renamed } from "./markdown";
+import * as Spoken from "./spoken";
 
 export interface FieldHandle {
   focus(): void;
@@ -15,6 +16,16 @@ export interface FieldHandle {
   write(text: string, at: number): void;
   /** Put words where the caret is, apart from those around it. */
   insert(words: string): void;
+  /** What is said is written from the caret on, in `text`, which can be newer than what was drawn. */
+  beginsSpeech(text: string): void;
+  /** Write what settled, and show the words that can still change. It answers whether there is still a place for them. */
+  says(settled: string, pending: string): boolean;
+  /** Nothing more is said, and the words stay or go. */
+  endsSpeech(keeps: boolean): void;
+  /** Somebody else gets the next words, and the text stays as it is. */
+  leavesSpeech(): void;
+  /** Where the next words go, while somebody speaks. */
+  spokenTo(): number | null;
   /**
    * Whether the caret is on the first line, or with `by` 1 on the last. `isLoose` counts a line that is wrapped as one.
    */
@@ -62,14 +73,15 @@ export function Field({ handle, ...props }: FieldProps) {
       it.destroy();
     };
   }, []);
-  useLayoutEffect(() => {
+  const takes = (text: string) => {
     const it = view.current!;
     if (text === it.state.doc.toString()) return;
     it.dispatch({
-      changes: { from: 0, to: it.state.doc.length, insert: text }, selection: { anchor: text.length }, scrollIntoView: true,
+      changes: { from: 0, to: it.state.doc.length, insert: text }, selection: { anchor: text.length }, scrollIntoView: true, effects: Spoken.moves(it.state, text),
       annotations: [how.of("told"), exact.of(true), isolateHistory.of("full")],
     });
-  }, [text]);
+  };
+  useLayoutEffect(() => takes(text), [text]);
   // A name gets its color once it is known to be one.
   const names = named(text).map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}`).join();
   useLayoutEffect(() => view.current!.dispatch({ effects: renamed.of(null) }), [names]);
@@ -89,7 +101,7 @@ export function Field({ handle, ...props }: FieldProps) {
     write(text, at) {
       const it = view.current!;
       it.focus();
-      it.dispatch({ changes: { from: 0, to: it.state.doc.length, insert: text }, selection: { anchor: at }, scrollIntoView: true, annotations: isolateHistory.of("before") });
+      it.dispatch({ changes: { from: 0, to: it.state.doc.length, insert: text }, selection: { anchor: at }, scrollIntoView: true, effects: Spoken.isOver, annotations: isolateHistory.of("before") });
     },
     insert(words) {
       const it = view.current!;
@@ -99,6 +111,24 @@ export function Field({ handle, ...props }: FieldProps) {
       it.focus();
       it.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length + (isApart ? 1 : 0) }, scrollIntoView: true, annotations: isolateHistory.of("full") });
     },
+    beginsSpeech(text) {
+      takes(text);
+      const it = view.current!;
+      it.dispatch({ ...Spoken.begins(it.state), annotations: exact.of(true) });
+    },
+    says(settled, pending) {
+      const it = view.current!;
+      if (!it.state.field(Spoken.spoken)) return false;
+      // Like pasted words, they name no file. Each sentence can be taken back by itself.
+      it.dispatch({ ...Spoken.says(it.state, settled, pending), annotations: [how.of("pasted"), exact.of(true), isolateHistory.of("full")] });
+      return true;
+    },
+    endsSpeech(keeps) {
+      const it = view.current;
+      if (it?.state.field(Spoken.spoken)) it.dispatch({ ...Spoken.ends(it.state, keeps), annotations: [how.of("pasted"), exact.of(true), isolateHistory.of("full")] });
+    },
+    leavesSpeech: () => view.current?.dispatch({ effects: Spoken.isOver }),
+    spokenTo: () => view.current?.state.field(Spoken.spoken)?.to ?? null,
     isOnEdge(by, isLoose) {
       const it = view.current!;
       const { doc, selection: { main } } = it.state;
@@ -259,11 +289,11 @@ function extensions(styled: Styled, now: { readonly current: Omit<FieldProps, "h
   };
 
   return [
-    ViewPlugin.define((view) => (here = view, {})), history({ newGroupDelay: 700 }), drawSelection(), EditorView.lineWrapping,
+    ViewPlugin.define((view) => (here = view, {})), history({ newGroupDelay: 700 }), drawSelection(), EditorView.lineWrapping, Spoken.spoken,
     EditorView.contentAttributes.of((view) => ({
       class: "mdin mkd", "aria-label": "Message", "aria-multiline": "true", spellcheck: "false",
       // macOS would show how a word could go on, and take it away again, in the text itself.
-      writingsuggestions: "false", ...(view.state.doc.length ? {} : { "data-none": "" }),
+      writingsuggestions: "false", ...(view.state.doc.length || view.state.field(Spoken.spoken)?.pending ? {} : { "data-none": "" }),
     })),
     // No caret stands before what begins a line, since it looks as if it were behind it.
     EditorState.transactionFilter.of((it) => {

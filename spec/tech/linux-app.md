@@ -37,6 +37,7 @@ page  <-- Tauri -->  shell  <-- stdin and stdout -->  servo rpc  <-->  a host fo
 | Files that were copied | `NSPasteboard` | GTK's clipboard |
 | Show a file, or open it as text | `open -R`, `open -t` | The file manager over D-Bus, or else the folder. The desktop's app for plain text |
 | The fonts of the settings | AppKit | GTK |
+| Dictation | The microphone of macOS, with the page of its settings when it is refused | `parecord` or `arecord`, which the package recommends. Nothing has to be allowed first |
 | [Canvases](#canvases) | A tab of the panel | Not in the first version |
 | The [browser](browser.md), the item in the menu bar, the quick window, Finder and Services, files dragged out | There | Not there, and the page does not offer them |
 

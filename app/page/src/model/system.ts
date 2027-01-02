@@ -1,6 +1,6 @@
 /** Whether the keyboard in front of the owner is one of Apple's. In a browser that is the browser's computer, not Servo's. */
 export const hasCommand = /^(Mac|iPhone|iPad)/.test(navigator.platform);
-const isMac = navigator.platform.startsWith("Mac");
+export const isMac = navigator.platform.startsWith("Mac");
 
 /** What the computer is called in a sentence. */
 export const MACHINE = isMac ? "Mac" : "computer";

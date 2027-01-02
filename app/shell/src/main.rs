@@ -68,6 +68,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             mac::files::notice_settings,
             #[cfg(target_os = "macos")]
+            mac::files::microphone_settings,
+            #[cfg(target_os = "macos")]
             mac::notices::notifying,
             #[cfg(target_os = "macos")]
             mac::notices::allow_notices,

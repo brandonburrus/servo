@@ -17,6 +17,7 @@ import "./design/empty.css";
 import "./design/automate.css";
 import "./design/attention.css";
 import "./design/plan.css";
+import "./design/dictate.css";
 import "./design/look.css";
 import type { WebHost } from "./host/web";
 import type { Host } from "./model/host";

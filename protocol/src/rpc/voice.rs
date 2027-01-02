@@ -57,8 +57,25 @@ pub enum VoiceState {
     /// This app is downloading it.
     Installing(VoiceProgress),
     /// Another Servo on this machine listens, or did a moment ago.
-    InUse,
-    Ready,
+    InUse(VoiceReady),
+    Ready(VoiceReady),
+}
+
+/// How a recording is made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct VoiceReady {
+    /// Whether one lasts for as long as its key or button is held, as `voice.record` says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds: bool,
+}
+
+impl VoiceReady {
+    #[must_use]
+    pub fn new(holds: bool) -> Self {
+        Self { holds }
+    }
 }
 
 /// What voice input downloads, for the person to agree to.
@@ -151,13 +168,21 @@ impl VoiceText {
 pub struct VoiceLevel {
     /// From 0, silence, to 100, in even steps for the ear.
     pub level: u8,
+    /// Whether the model still loads. What is said is kept, and its words come after that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loading: bool,
 }
 
 impl VoiceLevel {
     #[must_use]
     pub fn new(level: u8) -> Self {
-        Self { level }
+        Self {
+            level,
+            loading: false,
+        }
     }
+
+    with_fields!(with_loading => loading: bool);
 }
 
 /// Something the person should know, such as a muted microphone. The recording goes on, or

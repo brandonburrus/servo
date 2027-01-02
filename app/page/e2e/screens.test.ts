@@ -286,6 +286,9 @@ test("the tabs of open files, and the list of all", async () => {
 
 test("the inspector, in each view, form and width", async () => {
   await open("scene=thought");
+  // A click can miss the button, since the side panel opens by itself and moves it.
+  await until("the side panel is open", () => !!document.querySelector("aside .tabs .sg"));
+  await until("it stands still", () => !document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity));
   await click("[data-room]");
   await isLevel("what fills the context", true);
   await click(".veil");

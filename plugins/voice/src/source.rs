@@ -34,6 +34,16 @@ pub(crate) struct Launch {
     pub(crate) program: PathBuf,
     pub(crate) args: Vec<OsString>,
     pub(crate) servo_home: PathBuf,
+    /// The app that holds the microphone permission, when it is not the terminal that the
+    /// environment names.
+    pub(crate) holder: Option<&'static str>,
+}
+
+impl Launch {
+    pub(crate) fn held_by(mut self, app: &'static str) -> Self {
+        self.holder = Some(app);
+        self
+    }
 }
 
 /// The source of spoken text that the terminal listens through.
@@ -195,7 +205,11 @@ struct CutShort {
 
 impl Helper {
     fn start(launch: &Launch) -> std::io::Result<Self> {
-        let mut child = Command::new(&launch.program)
+        let mut command = Command::new(&launch.program);
+        if let Some(holder) = launch.holder {
+            command.env(crate::helper::HOLDER, holder);
+        }
+        let mut child = command
             .arg0(crate::HELPER_NAME)
             .args(&launch.args)
             .env("SERVO_HOME", &launch.servo_home)

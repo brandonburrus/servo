@@ -24,6 +24,8 @@ KINDS = ("", " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)")
 JIT = "com.apple.security.cs.allow-jit"
 # A signature without a team, as this build has, loads what another one covers only with this.
 ANY = "com.apple.security.cs.disable-library-validation"
+# Without it the hardened runtime gives only silence, and macOS asks nobody. `servo` records.
+MICROPHONE = "com.apple.security.device.audio-input"
 
 
 def newest_framework(built: Path) -> Path:
@@ -88,8 +90,8 @@ def main() -> None:
     for kind in KINDS:
         sign(helper(frameworks, kind, built / "chromium-helper", about), (JIT, *team), identity)
     if (own := app / "Contents/Helpers/servo").exists():
-        sign(own, (), identity)
-    sign(app, team, identity)
+        sign(own, (MICROPHONE,), identity)
+    sign(app, (MICROPHONE, *team), identity)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 

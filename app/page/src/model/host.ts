@@ -76,6 +76,8 @@ export interface Host {
   allowNotices(): Promise<Standing | null>;
   /** Open the place where macOS keeps that. */
   noticeSettings(): void;
+  /** Open the place where macOS keeps which apps may use the microphone. */
+  microphoneSettings?(): void;
   /** Set where a notice shows the name of its session and never a question or a command, and can only refuse or open. */
   readonly tellsLittle?: boolean;
   /** Show a notice, outside of the window. */

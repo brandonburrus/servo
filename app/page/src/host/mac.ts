@@ -25,6 +25,9 @@ export class MacHost extends TauriHost {
   noticeSettings() {
     void invoke("notice_settings");
   }
+  microphoneSettings() {
+    void invoke("microphone_settings");
+  }
   notify(notice: Notice) {
     void invoke("notify", { notice });
   }

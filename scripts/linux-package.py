@@ -127,7 +127,7 @@ Architecture: {architecture}
 Maintainer: Servo (https://getservo.dev)
 Installed-Size: {size}
 Depends: {needs}
-Recommends: pkexec | policykit-1
+Recommends: pkexec | policykit-1, pulseaudio-utils | alsa-utils
 Section: devel
 Priority: optional
 Homepage: https://getservo.dev
