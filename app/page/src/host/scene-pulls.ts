@@ -242,7 +242,7 @@ export function pulls(at: URLSearchParams, tell: (method: string, params: unknow
       }
       case "session.auto_merge.start": {
         const { number, settings, agreed = [] } = inSession as Servo.StartAutoMerge;
-        const asks = at.has("asks") ? ["Anybody can write comments here, and the model reads them"] : [];
+        const asks = at.has("asks") ? ["It has commits by @sam"] : [];
         if (asks.some((it) => !agreed.includes(it))) return { asks } satisfies Servo.AutoMergeStarted;
         merges.set(number!, settings ?? usual);
         return {};
