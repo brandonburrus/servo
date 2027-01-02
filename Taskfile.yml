@@ -155,17 +155,22 @@ tasks:
     vars:
       # `mcp` is here for its fixture.
       SELECTED: -p servo-agent -p servo-agent-e2e -p servo-agent-plugin-mcp --locked
+      # These need the real kernel and binary: escalation and when it must not ask, the
+      # mach-lookup allowlist, the refused terminal write, a session in a worktree, read-only
+      # agents, the files permission entries guard, a job that listens on a port, and reading
+      # with git in `manual`. One read-only test calls the MCP fixture.
+      NAMES: a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|a_job_listens|git_reads_without_a_question
+      # The files that have such a test, which is a binary each. A Mac took 80 seconds to
+      # link all of them, and this job has to end within 10 minutes.
+      FILES:
+        sh: grep -rlE '(fn|mod) [a-z0-9_]*({{.NAMES}})' testing/e2e/tests --include='*.rs' | sed -E 's#^testing/e2e/tests/([^/.]+).*#--test \1#' | sort -u | tr '\n' ' '
     cmds:
       # The binaries the tests drive, built in the profile of the tests: where `dev`
       # and `test` differ, every crate is compiled for each.
       - cargo build {{.SELECTED}} --profile test --bins --examples
-      # `--test '*'` leaves out the unit tests of the CLI and the MCP plugin, which
-      # take as long to compile as the rest. These need the real kernel and binary:
-      # escalation and when it must not ask, the mach-lookup allowlist, the refused
-      # terminal write, a session in a worktree, read-only agents, the files permission
-      # entries guard, a job that listens on a port, and reading with git in `manual`.
-      # One read-only test calls the MCP fixture.
-      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|a_job_listens|git_reads_without_a_question/)'
+      # Naming the files also leaves out the unit tests of the CLI and the MCP plugin,
+      # which take as long to compile as the rest.
+      - cargo nextest run {{.SELECTED}} {{.FILES}} --no-fail-fast -E 'package(servo-agent-e2e) & test(/{{.NAMES}}/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any

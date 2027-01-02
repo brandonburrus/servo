@@ -185,7 +185,7 @@ impl Reflection {
                 let word = if *denies { "deny" } else { "ask" };
                 return format!(".servo.json\n+ {word} {}", plain(pattern));
             }
-            Does::Hook { command } => {
+            Does::Hook { command, .. } => {
                 let event = always::EVENT;
                 return format!(".servo.json\n+ {event} {}", plain(command));
             }
@@ -222,8 +222,7 @@ impl Reflection {
                 "\nBefore it was reworded in a review it said: {before}"
             );
         }
-        if let Does::Remove { because, .. } = &suggestion.does {
-            let (why, other) = because.in_words();
+        if let Some((why, other)) = suggestion.does.why() {
             let _ = writeln!(text, "\nWhy: {}", plain(&why));
             if let Some(other) = other {
                 let _ = writeln!(text, "\"{}\"", plain(other));
@@ -332,8 +331,7 @@ impl Reflection {
         };
         let mut text = "**Review together with Servo**\n\n".to_owned();
         text.push_str(&fenced("diff", &self.change_in_words(suggestion)));
-        if let Does::Remove { because, .. } = &suggestion.does {
-            let (why, other) = because.in_words();
+        if let Some((why, other)) = suggestion.does.why() {
             let _ = write!(text, "\n{}\n", fenced("text", &plain(&why)));
             if let Some(other) = other {
                 let _ = write!(text, "\n{}", fenced("text", &plain(other)));
