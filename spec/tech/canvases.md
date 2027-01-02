@@ -421,7 +421,8 @@ never opens a session that has closed.
 | `mcp_view.changed` | Host | The pinned views | None |
 
 In the log a view is an event of the plugin `mcp` of the kind `view`, `shown` or `called`, and a [block](rpc.md#the-conversation-as-blocks) of the kind
-`note` has it as `mcp_view`. A question that a view caused has its `title` and `server` in `view`.
+`note` has it as `mcp_view`. A question that a view caused has its `title` and `server` in `view`. An app
+of 0.36.0 shows canvases and no views, and would not name the view that asks, so the connection is version 10 with them.
 
 ## How it fits together
 
