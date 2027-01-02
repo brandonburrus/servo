@@ -742,10 +742,7 @@ fn letting_go_of_a_key_that_took_a_default_gives_the_default_back() {
     let home = temporary();
     fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+e" } }"#).unwrap();
     let (keymap, _) = load(Some(&home));
-    assert!(
-        keymap.keys(KeyAction::Edit).is_empty(),
-        "it was taken"
-    );
+    assert!(keymap.keys(KeyAction::Edit).is_empty(), "it was taken");
 
     let defaults = Keymap::default_keys()[KeyAction::Newline as usize].clone();
     write(&home, &[(KeyAction::Newline, defaults)]).expect("a reset is written");

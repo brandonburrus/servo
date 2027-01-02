@@ -71,7 +71,7 @@ mod voice;
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up". The session may
 /// not be, which [`Surface::wait_until_ready`] is for.
-const SETTLED: &str = "Shift+Enter Newline";
+const SETTLED: &str = "\\ Enter Newline";
 
 /// How long the surface has to reach a state before the test calls it stuck.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -2044,7 +2044,7 @@ fn a_keybinds_file_moves_a_key_and_the_status_row_teaches_the_new_one() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(&format!("{}+J Newline", alt()));
     assert!(
-        !surface.screen.text().contains("Shift+Enter"),
+        !surface.screen.text().contains("\\ Enter"),
         "the row teaches the key that works, not the one that was given up:\n{}",
         surface.screen.text()
     );
@@ -9240,7 +9240,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.wait_for("╭─ Banner text");
     surface.wait_for("What should the banner say?");
     surface.wait_for("Enter Submit");
-    surface.wait_for("Shift+Enter Newline");
+    surface.wait_for("\\ Enter Newline");
     surface.type_at("first line");
     surface.type_at("\u{1b}[13;2u");
     surface.type_at("second line");

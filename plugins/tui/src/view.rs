@@ -2181,9 +2181,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         if let Some(review) = &question.review {
             let named = |of| match of {
                 crate::reviewing::Keys::Fixed(name) => name.split('+').map(str::to_owned).collect(),
-                crate::reviewing::Keys::Of(action, _) => {
-                    caps_of(view, action).unwrap_or_default()
-                }
+                crate::reviewing::Keys::Of(action, _) => caps_of(view, action).unwrap_or_default(),
             };
             let hints = review.hints().into_iter().map(|(keys, verb)| Hint {
                 keys: named(keys),

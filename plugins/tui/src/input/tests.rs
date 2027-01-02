@@ -79,7 +79,10 @@ fn undo_goes_back_a_word_of_typing_at_a_time() {
     while input.undo_edit() {
         steps.push(input.text().to_owned());
     }
-    assert_eq!(steps, ["run the testsa\nb", "run the tests", "run the ", "run ", ""]);
+    assert_eq!(
+        steps,
+        ["run the testsa\nb", "run the tests", "run the ", "run ", ""]
+    );
 }
 
 #[test]

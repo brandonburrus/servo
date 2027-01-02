@@ -56,9 +56,7 @@ impl App {
             keymap.focus(&key),
             None | Some(KeyAction::WordLeft | KeyAction::WordRight)
         );
-        if free
-            && let KeyCode::Char(ch) = key.code
-        {
+        if free && let KeyCode::Char(ch) = key.code {
             if ch == '[' && key.modifiers == KeyModifiers::CONTROL {
                 key = KeyEvent {
                     code: KeyCode::Esc,

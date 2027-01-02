@@ -11603,7 +11603,11 @@ fn alt_with_a_letter_that_has_no_action_types_nothing() {
     app.key(alt('f'));
     assert_eq!(app.input.cursor(), 7);
     app.key(alt('@'));
-    assert_eq!(app.input.text(), "one two@", "some keyboards write signs with it");
+    assert_eq!(
+        app.input.text(),
+        "one two@",
+        "some keyboards write signs with it"
+    );
 }
 
 #[test]
@@ -11617,8 +11621,11 @@ fn a_draft_that_ctrl_c_cleared_is_in_the_history() {
 }
 
 #[test]
-fn ctrl_z_asks_for_the_shell() {
-    assert_eq!(ctrl(&mut app(), 'z'), Action::Suspend);
+fn ctrl_z_asks_for_the_shell_from_any_screen() {
+    let mut app = app();
+    assert_eq!(ctrl(&mut app, 'z'), Action::Suspend);
+    app.cost = Some(crate::cost::Screen::new(Default::default()));
+    assert_eq!(ctrl(&mut app, 'z'), Action::Suspend);
 }
 
 #[test]

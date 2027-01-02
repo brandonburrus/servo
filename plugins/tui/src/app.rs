@@ -4033,6 +4033,10 @@ impl App {
         };
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
+        // The shell is as far away from a page as from the prompt.
+        if keymap.focus(&key) == Some(KeyAction::Suspend) && !self.has_its_own(&key) {
+            return Action::Suspend;
+        }
         // Whatever is in front is the one that answers, and what it does not take is dropped
         // rather than passed to the view behind it.
         match self.front() {

@@ -262,7 +262,7 @@ impl Screen {
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.text().lines().any(|row| {
-            row.split_once("Shift+Enter Newline")
+            row.split_once("\\ Enter Newline")
                 .is_some_and(|(model, _)| !model.trim().is_empty())
         })
     }

@@ -769,7 +769,10 @@ impl Input {
     /// of them can send, and the `\` goes, except in a shell command, which reads it.
     pub(crate) fn continues(&mut self) -> bool {
         let at = self.cursor;
-        let is_typed = !self.pastes.iter().any(|it| it.range.end == at && it.held.is_some());
+        let is_typed = !self
+            .pastes
+            .iter()
+            .any(|it| it.range.end == at && it.held.is_some());
         let breaks = is_typed && self.text[..at].ends_with('\\');
         if breaks {
             if !self.text.starts_with('!') {
@@ -957,7 +960,8 @@ impl Input {
         }
         self.land_in_history(read, &new, place);
         // Nothing would ever land in a place that an older step still holds.
-        self.past.retain(|was| held_place(&was.pastes, read).is_none());
+        self.past
+            .retain(|was| held_place(&was.pastes, read).is_none());
         self.word_end = None;
     }
 

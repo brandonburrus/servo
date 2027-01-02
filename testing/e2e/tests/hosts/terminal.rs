@@ -18,7 +18,7 @@ use servo_agent_e2e::common::screen::Screen;
 use super::PATIENCE;
 
 /// What is on screen as soon as the surface takes keys, and stays there.
-const SETTLED: &str = "Shift+Enter Newline";
+const SETTLED: &str = "\\ Enter Newline";
 
 /// Its columns and rows, wide enough that no error is cut off.
 const LARGE: (u16, u16) = (240, 24);

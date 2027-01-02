@@ -83,6 +83,18 @@ impl App {
         bound || pager.is_some_and(|pager| pager.has(PageKey::Letter(letter)))
     }
 
+    /// Whether what is in front has a use of its own for `key`, which may be any while the
+    /// person chooses one.
+    pub(crate) fn has_its_own(&self, key: &KeyEvent) -> bool {
+        use crate::app::modal::Shown;
+        let chooses = match self.shown() {
+            Some(Shown::Keybinds { editor, .. }) => editor.mode() != crate::keybinds::Mode::Browse,
+            _ => false,
+        };
+        let context = self.page_context();
+        chooses || context.is_some_and(|context| self.keymap.runs(context, key))
+    }
+
     /// Take a key for the box that lists the keys. `None` when it was one, and otherwise the
     /// key that the page is to hear.
     pub(crate) fn page_key(&mut self, key: KeyEvent) -> Option<KeyEvent> {

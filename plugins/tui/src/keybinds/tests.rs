@@ -323,7 +323,10 @@ fn an_action_that_loses_its_only_key_is_told_so_and_left_with_none() {
     editor.key(&press(KeyCode::Enter));
     editor.key(&ctrl('p'));
     let said = editor.message().unwrap().0;
-    assert!(said.contains("Next permission mode will have no key"), "{said}");
+    assert!(
+        said.contains("Next permission mode will have no key"),
+        "{said}"
+    );
     editor.key(&press(KeyCode::Enter));
     assert!(editor.keymap.keys(KeyAction::CyclePermissions).is_empty());
     assert!(file(&home).contains("[]"), "{}", file(&home));
