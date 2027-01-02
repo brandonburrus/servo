@@ -1,0 +1,274 @@
+---
+title: Agent Plugins
+description: "Install and update skills, commands, agents, hooks, and MCP servers that somebody published for a coding agent."
+order: 31
+---
+
+An Agent Plugin is a folder of skills, slash commands, agents, hooks, and MCP
+servers that somebody published for a coding agent. Servo installs the ones made for
+Claude Code or GitHub Copilot, and the ones that follow the
+[Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec),
+so you can use what others wrote without copying files by hand.
+
+<Video name="customize/agent-plugins" title="Agent Plugins" length="0:53" />
+
+They are separate from the [Harness Built-ins](/docs/customize/plugins/) that Servo itself
+is built from.
+
+## Install one
+
+Say your team keeps an Agent Plugin called `team-tools` in a repository on GitHub:
+
+```sh
+servo plugin add acme/team-tools
+```
+
+Servo fetches it and shows what is in it before it installs anything:
+
+```text
+team-tools 1.2.0
+Our review skill and the issue tracker.
+
+From     https://github.com/acme/team-tools, branch main
+Commit   3f6c1f0e8b5d4a7c9e2b1a0d8c7f6e5d4c3b2a19, dated 2026-12-20
+
+MCP servers, which are not in the sandbox:
+  mcp-team-tools-tracker runs npx -y @acme/tracker-mcp@2.1.0
+    with TRACKER_TOKEN=${TRACKER_TOKEN}
+
+Hooks, which are not in the sandbox:
+  PreToolUse runs "${CLAUDE_PLUGIN_ROOT}"/hooks/no-force-push.sh
+    only for the command git push *
+
+Skills (1):
+  team-tools:review
+
+Commands (1):
+  /team-tools:triage
+
+Not loaded:
+  the PostToolUse hook for Edit|Write: it is for tools that Servo does not have, so it would never run
+```
+
+An Agent Plugin can also hold a [harness plugin](/reference/harness-plugins/), which changes what
+Servo itself does. Servo then lists what it can do in your sessions, such as stopping a command.
+
+Read what its MCP servers and hooks run. They start with your rights and outside
+the sandbox, so install only what you would run yourself. After you agree, new
+sessions have the plugin, and a running one has it after `/reload`.
+
+Inside a session, `/plugin` does the same on a page: `a` adds a plugin, `u` updates
+the selected one, and `x` removes it. The session has the change at once, or when
+the running turn ends. See [`/plugin`](/reference/slash-commands/plugin/).
+
+You can also install from a folder on your machine, such as
+`servo plugin add ./team-tools`, or from any git repository by its `https`
+address.
+
+## Pick a version
+
+Add `@` and a branch, a tag, or a whole commit:
+
+```sh
+servo plugin add acme/team-tools@v1.2.0
+```
+
+Servo keeps a copy of the exact files you agreed to. With a branch, or without an
+`@`, you can [update it](#update) later. With a tag or a commit the plugin stays
+at that version until you remove it and add it again.
+
+## Pick one from a list
+
+Some repositories hold a list of plugins, often called a marketplace. Without a
+name, Servo prints the names in it, and `/plugin add` opens them as a list with what
+is in each. Add the one you want:
+
+```sh
+servo plugin add acme/plugins team-tools
+```
+
+GitHub's own list for Copilot keeps its finished plugins on a branch called
+`marketplace`, so name that branch:
+
+```sh
+servo plugin add github/awesome-copilot@marketplace gem-team
+```
+
+## Use what it brought
+
+Everything has the name of the plugin in front, so nothing takes the place of
+your own skills and commands:
+
+| Part | How you use it |
+|---|---|
+| Skill | The model loads `team-tools:review` when a task matches, or you type `/team-tools:review` |
+| Command | You type `/team-tools:triage`, with any arguments after it |
+| Agent | The model starts `team-tools:reviewer`, or you name it with `@` |
+| MCP server | The model runs `mcp-team-tools-tracker` |
+| Program in `bin/` | The model runs it by its own name |
+| Hook | It runs by itself when something happens in a session |
+
+Commands are prompts that only you can send. Where one asks for the output of a
+shell command, the model runs that command itself, with your permissions and
+sandbox.
+
+## Plugins made for GitHub Copilot
+
+Their skills, agents, commands, hooks, and MCP servers work as above. These parts do not, and
+the list before you install names them under `Not loaded`:
+
+- Copilot extensions, such as canvases, which are small apps for Copilot itself. A plugin that has
+  nothing else cannot be installed.
+- Rules and language servers.
+- Hooks for an event that Servo does not have, and hooks for Windows only.
+- The model an agent asks for. It runs on the model that you use.
+
+## What its hooks can do
+
+A hook is a program that runs when something happens, such as before each shell
+command. It can stop a command, give the model text, or keep it working. It can
+never approve a command that you would have been asked about.
+
+Some hooks want more than that: to ask you first, or to change the command. Servo
+then does not run the command, and the model reads what the hook wanted. Running
+the command unchanged would skip a check that the plugin was made for.
+
+When a hook made for GitHub Copilot fails before a command, Servo does not run the
+command, as Copilot does not. If a plugin's hook is broken, this stops every command
+until you turn the plugin off with `servo plugin disable`. One that takes too long lets
+the command run.
+
+Plugins made for Claude Code often have hooks for its other tools, such as `Edit`.
+Servo has only a shell, so those would never run. The list before you install names
+them first under `Not loaded`.
+
+## Give it a key
+
+An MCP server or a hook from a plugin does not see your environment, because that
+may hold keys that are none of its business. When a server names a variable that you have
+set, Servo asks whether the plugin may have it.
+
+To give it a value later, or one from your
+[stored secrets](/docs/customize/secrets/), press `s` on the plugin in `/plugin`, or
+write it in your config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "packages": {
+    "overrides": {
+      "team-tools": {
+        "env": { "TRACKER_TOKEN": { "secret": "tracker" } }
+      }
+    }
+  }
+}
+```
+
+A server that lacks a variable does not start. `servo plugin ls` names what is
+missing.
+
+## npm packages
+
+Some plugins have programs that need packages from npm. Servo lists them and
+asks before it fetches them, as a question of its own. It fetches only versions
+that the plugin's lockfile pins, and does not run their install scripts. If you
+say no, the plugin is installed without them, and what needs them may fail.
+
+## Update
+
+```sh
+servo plugin update team-tools
+```
+
+Servo shows what would change, with what runs outside the sandbox first, and asks:
+
+```text
+team-tools 1.2.0 to 1.3.0
+
+From     https://github.com/acme/team-tools, branch main
+Commit   9d0c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c, dated 2027-01-12
+
+Runs outside the sandbox, + from now on and - no longer:
+  + mcp-team-tools-tracker runs npx -y @acme/tracker-mcp@2.2.0
+    with TRACKER_TOKEN=${TRACKER_TOKEN}
+  - mcp-team-tools-tracker runs npx -y @acme/tracker-mcp@2.1.0
+    with TRACKER_TOKEN=${TRACKER_TOKEN}
+
+Changed files (2):
+  .claude-plugin/plugin.json
+  .mcp.json
+
+Update team-tools? [y/N]
+```
+
+Without a name it goes through all your Agent Plugins.
+
+A new version has to wait. If somebody takes over a repository and publishes a
+harmful version, that is often noticed within days. So Servo takes a version only
+once it has known it for 7 days, counted from when it first saw it. Until then the
+answer names the day. To take the newest version now, pass `--latest`.
+
+A plugin that you installed from a folder is copied from that folder again.
+
+### Let them update by themselves
+
+This is off unless you turn it on:
+
+```jsonc title="~/.servo/config.json"
+{
+  "packages": {
+    "auto_update": true,
+    "overrides": {
+      "team-tools": { "min_age_days": 14 }
+    }
+  }
+}
+```
+
+Servo then looks once a day when you open the terminal. An update that starts
+another program, adds a hook, or names another variable still waits for your yes,
+and the terminal says so in one line. A changed script behind a hook you already
+agreed to does not wait, so keep this off for a plugin you would rather read first.
+
+## See, turn off, and remove
+
+```sh
+servo plugin ls
+servo plugin disable team-tools
+servo plugin enable team-tools
+servo plugin rm team-tools
+```
+
+`servo plugin ls` shows your Agent Plugins below the built-in ones. The model
+cannot install, change, or remove any of them, and neither can a project you open.
+
+## If it does not work
+
+- The plugin is off and its files changed: Servo loads only the files you agreed
+  to. `servo plugin update team-tools` shows what differs and puts them back.
+- A hook does not run: it may be for a tool or an event that Servo does not have.
+  The list before you install names those under `Not loaded`. The setting
+  `hooks.disabled` turns off the hooks of plugins too.
+- An MCP server that expects to start in your project does not find it: servers
+  start in the plugin's own folder, so that opening a project cannot change what
+  they run. The project is in `CLAUDE_PROJECT_DIR`.
+- A warning says that a part was not shown when you installed: this version of
+  Servo knows more kinds of parts than the one you installed with. Add the
+  plugin again to see them.
+
+## Recap
+
+- `servo plugin add` shows what a plugin runs and asks first.
+- Its parts have names that begin with the plugin's.
+- Its servers and hooks get only the variables you gave them.
+- Its hooks can stop a command and never approve one.
+- `servo plugin update` shows what changes and asks first.
+- `servo plugin rm` takes it away again.
+
+## Next
+
+- [Skills](/docs/customize/skills/)
+- [MCP](/docs/customize/mcp/)
+- [Hooks](/docs/customize/hooks/)
+- [`servo plugin`](/reference/commands/plugin/)
+- [`/plugin`](/reference/slash-commands/plugin/)

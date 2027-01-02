@@ -1,0 +1,275 @@
+---
+title: Worktree
+description: "The worktree built-in plugin: a git worktree of its own for a session, /worktree, /branch, and the worktree settings."
+order: 25
+---
+
+`worktree` gives a session its own linked git worktree on its own branch, so two sessions in one
+repository stop editing the same files and sharing one branch. Servo creates and removes these
+worktrees itself rather than through the agent's `bash` tool, and a new checkout of a trusted project
+is trusted while its project files match.
+
+The default build links the plugin. Setting `worktree.disabled: true` in user config removes it.
+
+## Contributions
+
+- The [`/worktree`](/reference/slash-commands/worktree/) slash command: look
+  through the repository's worktrees, go to the session in one, create one and
+  switch to it, and remove one Servo created.
+- The [`/branch`](/reference/slash-commands/branch/) slash command: report the
+  session's branch, or switch it in place.
+- The uncommitted and branch views of
+  [`/diff`](/reference/slash-commands/diff/), and what an agent changed in a
+  worktree of its own.
+- A record of the files at the end of each turn, for a
+  [fork that starts there](#the-files-of-each-turn).
+- A note to the model of a session when a
+  [fork's changes were taken](/reference/commands/session/#servo-session-take-id---yes----undo)
+  into its checkout or put back.
+- A live status in the terminal interface, `Creating a worktree` or
+  `Removing worktree`, while one is being made or removed.
+- The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
+  read by `--worktree` on `servo` and
+  [`servo run`](/reference/commands/run/#worktrees), by `/worktree new`, and by
+  automatic worktrees. A [fork](/reference/commands/session/#where-a-fork-works) reads
+  the first and the last.
+
+## Where a worktree goes
+
+A worktree made for a session, by `servo run --worktree`, `/worktree new`, or `worktree.auto`, sits at
+`<worktree.root>/<repo>/<branch>`:
+
+- `worktree.root` defaults to `<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME`
+  is unset.
+- The branch is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare name when
+  the prefix is empty.
+- It is a new branch from the HEAD of the directory it was created from, or from the commit that
+  [`--base`](/reference/commands/run/#worktrees) names.
+
+An [agent's worktree](/reference/built-in-plugins/agents/#worktrees) follows
+other rules. It sits at `<worktree.root>/<repo>/agents/<label>` on branch
+`agents/<label>`, whatever `worktree.default_prefix` is, and it can start from a
+commit of your uncommitted changes.
+
+With the macOS sandbox on, a session can write in its own worktree there, while
+the rest of the Servo home stays read-only to it apart from its `tmp/`. A
+`worktree.root` you set elsewhere inside the Servo home is read-only to
+sandboxed commands, so put a custom root outside it.
+
+Servo makes no worktree through a link below `worktree.root`, or through one inside
+the checkout. It names the link and stops. A `worktree.root` that is itself a link,
+outside the checkout, is followed.
+
+### Hooks, filters, and submodules
+
+The git commands that Servo itself runs to create a worktree or switch a branch are
+stricter than your own. They need git 2.26 or newer.
+
+- They run no git hooks, so a `post-checkout` hook does not run.
+- They run a filter from your own git config, such as the one Git LFS installs. When the
+  repository's own `.git/config` sets another one, Servo refuses and names it. Set it with
+  `git config --global`, or run git yourself.
+- They refuse a repository that uses Git LFS when its own config names a program for
+  connecting to a server.
+- Switching a branch does not update submodules.
+
+Servo marks each session branch it creates with `branch.<branch>.servo` in the
+repository's git config, holding the branch's name, so removing the worktree
+deletes only its own branches: a copy or a renamed branch is yours. A branch
+starting `servo/`, from an earlier Servo, counts too.
+
+A name you choose must:
+
+- start with a lowercase letter or a digit, followed by up to 47 more lowercase
+  letters, digits, dots (`.`), underscores (`_`), or hyphens (`-`), so 48
+  characters at most;
+- make a branch name git accepts, so a name containing `..` or ending in `.lock`
+  is refused;
+- not name a worktree directory or a branch that already exists.
+
+Without a name, Servo draws one from a word list: an adjective, a noun, and
+three lowercase hex characters, joined by hyphens (`mechanical-dragon-7d2`).
+
+`worktree.default_prefix` (default `"agents"`) goes in front of a drawn name and
+a chosen one alike, so the worktree lands at
+`<worktree.root>/<repo>/agents/mechanical-dragon-7d2` on branch
+`agents/mechanical-dragon-7d2`. It follows the same character rules as a name,
+so it is a single path segment (no `/`), and `""` drops it.
+
+A session started in a worktree records the worktree as its working directory.
+Resuming it reopens it there, and a resume never creates a second worktree.
+
+Each git command Servo runs for a worktree is stopped after 60 seconds. The
+action then fails with `git did not finish in time`, so check the repository for a
+held git lock or a slow filesystem.
+
+### Ignored files
+
+When a trusted project has a `.worktreeinclude` in the root of its main checkout, a new
+worktree gets a copy of the files that the patterns in it match and that Git ignores. The file
+has the format of `.gitignore`. It works for the worktrees of sessions, forks, and agents.
+
+- A tracked file is never copied this way, and a file that the worktree already has stays.
+- Symlinks are not followed and not copied. Neither is a repository inside this one.
+- A file that a [`read` rule](/reference/configuration/sandbox-and-permissions/) or the sandbox closes
+  to the model is left out.
+- At most 50,000 files and 2 GB are copied, and a warning says when that ends it.
+- What could not be copied is a warning, and the worktree is used without it.
+- Nothing is copied back.
+
+An unused worktree of a fork or an agent is still removed when its copies are as they were
+made. One that was changed keeps the worktree.
+
+A `.worktreeinclude` that changes later, also through a pull, works without a new question.
+
+## Automatic worktrees
+
+With `worktree.auto` set to `true`, every new top-level session gets a worktree
+of its own: the session bare `servo` opens, a session `/new` opens, and a
+`servo run` without `--resume`.
+
+```jsonc
+{
+  "worktree": { "auto": true }
+}
+```
+
+The worktree is created lazily, when the session's first prompt is sent rather
+than when the session opens, so a session opened and closed without a prompt
+leaves no checkout behind.
+
+[`/worktree auto`](/reference/slash-commands/worktree/#worktree-auto-onoff)
+turns the setting on and off without editing the file, and counts for a session
+that has had no prompt and no `!` command.
+
+In the terminal interface, the first prompt moves you to a new session in the
+new worktree: the surface switches to it, closes the unused session (which
+recorded nothing), sends the prompt there, and shows a note saying where the
+session now works.
+
+A command you run with `!` before the first prompt does the same, so it runs in
+the worktree and the model reads what it printed. `servo run` creates the
+worktree before it sends the task, and says so on stderr.
+
+In the terminal interface, a `worktree_create`
+[hook](/reference/built-in-plugins/hooks/) is asked about an automatic worktree
+and can block it; with `worktree.auto` off it is not asked. `servo run` makes its
+worktree before the session exists, so the hook is not asked there.
+
+The session stays where it is, with one note saying why, when its directory:
+
+- is not a git checkout;
+- is already a linked worktree;
+- has no commit to branch from.
+
+`worktree.auto` never moves:
+
+- a resumed session, which keeps the directory it was recorded in;
+- a child session a plugin starts, an [agent](/reference/built-in-plugins/agents/#worktrees)
+  included, which has a worktree only when it is started with one;
+- a `servo run --no-worktree`;
+- a `servo run` started by the agent's `bash` tool (`SERVO_BASH`), which runs in
+  place.
+
+## The files of each turn
+
+At the end of each turn, Servo records the files of the checkout and the commit that is
+checked out, so that you can
+[fork the session at that turn](/reference/commands/session/#which-files-a-fork-starts-with)
+with the files it had then.
+
+- A record holds what a commit of everything would hold: staged, unstaged, and untracked
+  files, and no ignored ones.
+- It is kept with the session and not in your repository, which gets no commit, branch,
+  or object from it until you make a fork.
+- It is made in the background, in the session's sandbox. The next command of the model
+  waits for it, for at most 10 seconds.
+- Git runs the repository's filters for it, such as one that encrypts a file. Without a
+  sandbox, Servo records nothing when the repository's own git config names a filter. A
+  filter in your own git config, as Git LFS installs, is no obstacle.
+- Nothing is recorded outside a git checkout, before the first commit, in the middle of a
+  merge or rebase, for an agent's session, or when more than 100 MiB is uncommitted.
+
+A session keeps the records of its latest 100 turns. Set `worktree.snapshots` in your user config to
+keep another number, or to `0` for none. Records also go when:
+
+- Servo [removes them with other old files](/reference/commands/storage/) of sessions you have not used
+  for a while;
+- an open session reaches [`session.storage.session_limit`](/reference/configuration/config-json/#session).
+  The oldest go first, and a turn that there is no room for is not recorded.
+
+These records are not what [`/undo`](/reference/slash-commands/undo/) goes back to.
+
+## Trust
+
+A linked worktree is trusted when the repository's main checkout is trusted, every
+`.servo.json` and agent definition in the worktree matches the file at the same path
+there, and each of its skills has a name that is trusted there. This holds for a worktree Servo creates and for one
+you add with `git worktree add` (see
+[`servo trust`](/reference/commands/trust/#worktrees)).
+
+Otherwise the worktree starts untrusted and Servo names the file that keeps it
+so. A branch that changes `.servo.json`, or an uncommitted edit to it in
+the main checkout, are the usual causes. Removing a worktree with `/worktree rm`
+drops any grant of its own.
+
+## Seeing which checkout a session edits
+
+- The terminal interface's title line shows the working directory and the branch
+  it is on. It reads the branch again after every slash command and every turn,
+  so a `/branch` switch, or a `git switch` the agent ran, shows on the next
+  frame.
+- [`servo session ls`](/reference/commands/session/) has a `BRANCH` column with
+  the branch each session's directory is on now.
+- `/worktree` lists the repository's checkouts, with this session's first, and
+  the live sessions working in each.
+
+## Disabling the plugin
+
+With `worktree.disabled: true`:
+
+- `/worktree` and `/branch` are unknown commands.
+- `--worktree` is refused with exit `2`, naming the plugin.
+- `worktree.auto` has no effect, so a disabled plugin never creates a checkout.
+- An agent cannot have a worktree: `agent start --worktree` and `worktree: true`
+  in a definition are refused.
+
+Worktrees created earlier stay on disk. Remove them with `git worktree remove`,
+or enable the plugin again and use `/worktree rm`.
+
+## Settings
+
+```jsonc
+{
+  "worktree": { "root": "~/worktrees", "auto": false, "default_prefix": "agents" }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. Only user config can set it. |
+| `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
+| `default_prefix` | `"agents"` | The segment a session's new branch goes under (`<prefix>/<name>`). Empty turns it off. Agent branches always go under `agents/`. |
+| `snapshots` | `100` | How many turns of a session keep [a record of their files](#the-files-of-each-turn). `0` turns the records off. Only user config can set it. |
+
+Any other key stops startup and names it. The host-owned `worktree.disabled`
+applies. A project `.servo.json` may set the entry only when the project root is
+trusted, like any plugin entry, and can set neither `root` nor `snapshots`.
+
+## Known limitation
+
+With `worktree.auto` on, a plugin you turn on or off for the session before its
+first prompt does not carry over to the session that replaces it in the new
+worktree. Make the change after the first prompt, once the session works in its
+worktree.
+
+## Related
+
+- [Worktrees](/docs/use/worktrees/) explains the idea and why it exists.
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
+- [servo run](/reference/commands/run/#worktrees)
+- [servo session](/reference/commands/session/)
+- [servo trust](/reference/commands/trust/)
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/plugin-settings/#worktree)
