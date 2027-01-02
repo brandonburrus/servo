@@ -12,7 +12,7 @@
     "allow-show", "allow-drawn", "allow-notice-settings", "allow-microphone-settings",
     "allow-notifying", "allow-allow-notices", "allow-notify", "allow-withdraw",
     "allow-pass-on", "allow-menu-bar", "allow-quick-open", "allow-quick-records", "allow-quick-key",
-    "allow-browser-start", "allow-browser-open", "allow-browser-send", "allow-browser-place", "allow-browser-close", "allow-browser-take",
+    "allow-browser-nears", "allow-browser-start", "allow-browser-open", "allow-browser-send", "allow-browser-place", "allow-browser-close", "allow-browser-take",
     "allow-terminal-shell", "allow-terminal-open", "allow-terminal-write", "allow-terminal-taken", "allow-terminal-resize", "allow-terminal-close"
   ]
 }

@@ -1,6 +1,7 @@
 //! The browser: Chromium as views of the app's window, driven by its developer protocol in this process.
 //! The page has all of the logic. What Chromium shares with the app is only here.
 
+mod ahead;
 mod chromium;
 mod downloads;
 mod pump;
@@ -189,6 +190,12 @@ fn on_main(app: &AppHandle, work: impl FnOnce() + Send + 'static) -> Answer {
         .map_err(|error| error.to_string())
 }
 
+/// The owner looks at the browser, so a tab is likely to come.
+#[tauri::command]
+pub fn browser_nears() {
+    ahead::read();
+}
+
 /// Start Chromium, or only hear of it from now on when it runs already.
 #[tauri::command]
 pub async fn browser_start(
@@ -251,23 +258,6 @@ pub fn browser_close(app: AppHandle, tab: String) -> Answer {
 #[tauri::command]
 pub fn browser_take(app: AppHandle, tab: String, id: u32, is_taken: bool) -> Answer {
     on_main(&app, move || downloads::take(&tab, id, is_taken))
-}
-
-/// Have macOS check Chromium's programs before they are needed.
-pub fn warms() {
-    let Some(kind) = std::env::var("SERVO_TRY").ok().filter(|it| it != "none") else { return };
-    std::thread::spawn(move || {
-        let Some(all) = std::env::current_exe().ok().and_then(|exe| Some(exe.ancestors().nth(2)?.join("Frameworks"))) else { return };
-        let names: &[&str] = if kind == "one" { &[""] } else { &["", " (GPU)", " (Renderer)"] };
-        let began = std::time::Instant::now();
-        for name in names {
-            let program = all.join(format!("Servo Helper{name}.app/Contents/MacOS/Servo Helper{name}"));
-            let at = std::time::Instant::now();
-            let done = std::process::Command::new(program).stdin(std::process::Stdio::null()).output();
-            eprintln!("TRY warm{name} {} ms {done:?}", at.elapsed().as_millis());
-        }
-        eprintln!("TRY warm all {} ms", began.elapsed().as_millis());
-    });
 }
 
 /// Before the app ends, or macOS reports a crash.

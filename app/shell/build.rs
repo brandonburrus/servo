@@ -43,6 +43,7 @@ fn main() {
             "quick_records",
             "quick_key",
             "quit",
+            "browser_nears",
             "browser_start",
             "browser_open",
             "browser_send",

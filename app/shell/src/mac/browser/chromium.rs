@@ -1,6 +1,6 @@
 //! Chromium itself, through CEF. All of it is on the main thread.
 
-use super::{Open, Told, downloads, pump, quiet};
+use super::{Open, Told, ahead, downloads, pump, quiet};
 use cef::{
     App, AuthCallback, Browser, BrowserProcessHandler, BrowserSettings, CefString, Client,
     CommandLine, DevToolsMessageObserver, DictionaryValue, DownloadHandler, Frame, ImplApp,
@@ -116,11 +116,11 @@ wrap_app! {
     }
 }
 
-thread_local! { static TRY: Cell<Option<std::time::Instant>> = const { Cell::new(None) }; }
-fn lap(what: &str) {
-    let at = TRY.get().get_or_insert_with(std::time::Instant::now).to_owned();
-    TRY.set(Some(at));
-    eprintln!("TRY {what} {} ms", at.elapsed().as_millis());
+/// Where the app has Chromium.
+pub fn frameworks() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let app = exe.ancestors().nth(2).ok_or("the app has no folder")?;
+    Ok(app.join("Frameworks"))
 }
 
 /// Load Chromium and start it. A second call only changes who hears of it.
@@ -131,24 +131,19 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
         close_all();
         return Ok(());
     }
+    ahead::read();
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let frameworks = exe
-        .ancestors()
-        .nth(2)
-        .ok_or("the app has no folder")?
-        .join("Frameworks");
+    let frameworks = frameworks()?;
     let framework = frameworks.join("Chromium Embedded Framework.framework");
     if !framework.is_dir() {
         return Err("This build of the app has no browser".into());
     }
-    lap("start");
     std::fs::create_dir_all(data).map_err(|error| error.to_string())?;
     downloads::start(data)?;
     let loader = cef::library_loader::LibraryLoader::new(&exe, false);
     if !loader.load() {
         return Err("The browser could not be loaded".into());
     }
-    lap("loaded");
     // Dropping it takes Chromium out of the process while things of it are still in use.
     std::mem::forget(loader);
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
@@ -180,7 +175,6 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
     if !is_up {
         return Err("The browser could not be started".into());
     }
-    lap("initialized");
     IS_RUNNING.set(true);
     DATA.set(data.to_owned());
     if let Some(all) = cef::preference_manager_get_global() {
@@ -214,7 +208,6 @@ wrap_request_context_handler! {
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
             let Some(context) = context else { return none_for(&self.name) };
-            lap("profile");
             prefer(context, quiet::of_profile());
             let waiting = WAITING.with_borrow_mut(|all| all.remove(&self.name));
             for (open, parent) in waiting.unwrap_or_default() {
@@ -312,7 +305,6 @@ fn make(open: &Open, parent: usize, context: &mut RequestContext) {
         browser,
     };
     TABS.with_borrow_mut(|all| all.insert(open.tab.clone(), tab));
-    lap("view");
     super::place(view, open.place);
     tell(Told::Opened {
         tab: open.tab.clone(),
@@ -324,7 +316,6 @@ fn browser(tab: &str) -> Option<Browser> {
 }
 
 pub fn send(tab: &str, message: &str) {
-    lap(&format!("> {}", message.chars().take(90).collect::<String>()));
     if let Some(host) = browser(tab).and_then(|it| it.host()) {
         host.send_dev_tools_message(Some(message.as_bytes()));
     }
@@ -392,7 +383,6 @@ wrap_dev_tools_message_observer! {
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> c_int {
             if let Some(message) = message {
                 let message = String::from_utf8_lossy(message).into_owned();
-                lap(&format!("< {}", message.chars().take(70).collect::<String>()));
                 tell(Told::Said { tab: self.tab.clone(), message });
             }
             1

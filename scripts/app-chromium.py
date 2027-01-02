@@ -83,8 +83,6 @@ def main() -> None:
     (app / "Contents/MacOS/chromium-helper").unlink(missing_ok=True)
     framework = frameworks / FRAMEWORK
     subprocess.run(["ditto", str(newest_framework(built)), str(framework)], check=True)
-    if mark := os.environ.get("TRY_MARK"):
-        (framework / "Resources/try.txt").write_text(mark)
     # From the inside out, because each signature covers those in it.
     for library in sorted((framework / "Libraries").glob("*.dylib")):
         sign(library, (), identity)

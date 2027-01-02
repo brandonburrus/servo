@@ -43,6 +43,8 @@ export type Told =
 
 /** The Chromium of the app, whose views lie over the page. */
 export interface Chromium {
+  /** A first tab is likely to come. Nothing starts yet. */
+  nears(): void;
   start(proxy: { address: string }, heard: (told: Told) => void): Promise<void>;
   open(open: { tab: string; address: string; profile: string; password: string; place: Placed }): Promise<void>;
   send(tab: string, messages: string[]): void;
@@ -84,6 +86,11 @@ export class Views {
   private needs = new Map<string, Map<object, Servo.AdmitBrowser>>();
 
   constructor(private readonly chromium: Chromium, private readonly server: () => Server) {}
+
+  /** The owner looks at the browser, where a tab may not be open yet. */
+  nears() {
+    if (!this.starting) this.chromium.nears();
+  }
 
   /** Let `asked` through the proxy. `of` is who needs it, for as long as it is not [let go](letGo). */
   async admit(of: object, asked: Servo.AdmitBrowser): Promise<Servo.BrowserAdmitted> {

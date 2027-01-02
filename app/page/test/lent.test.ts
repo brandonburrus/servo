@@ -8,7 +8,7 @@ import { Desk } from "../src/model/desk";
 import { NodeHost, SERVO, World, linesOf, until } from "./world";
 
 /** One whose pages stay empty. */
-const EMPTY: Chromium = { start: async () => {}, open: async () => {}, send() {}, place() {}, close() {}, take() {} };
+const EMPTY: Chromium = { nears() {}, start: async () => {}, open: async () => {}, send() {}, place() {}, close() {}, take() {} };
 
 /** The app on a Mac, where there is a browser. */
 async function withBrowser(world: World) {
