@@ -4,6 +4,7 @@ import { type Kind, kindOf, wholeLines } from "../model/blocks";
 import { type Colored, colored, inked } from "../model/colors";
 import { drawerOf, isClosed } from "../model/diagram";
 import { apart as foldersOf } from "../model/files";
+import { type Value, frontOf, withoutFront } from "../model/front";
 import { isFormulaFence } from "../model/formula";
 import { Growing } from "../model/growing";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
@@ -207,35 +208,47 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
     return () => eye.disconnect();
   }, [picked?.a, picked?.b, words, text]);
   const id = useId();
-  const { root, names } = useMemo(() => {
-    const root = parse(text);
-    return { root, names: { ...namedIn(root), id } };
+  const { front, root, names } = useMemo(() => {
+    const front = frontOf(text);
+    const root = parse(withoutFront(text, front));
+    return { front, root, names: { ...namedIn(root), id } };
   }, [text, id]);
+  const part = (key: React.Key, a: number, b: number, drawn: ReactNode) => {
+    const isOn = !!picked && words === undefined && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
+    const press = (isMore: boolean) => pick(isOn && !isMore ? null : { a, b }, isMore);
+    return (
+      <div
+        key={key} data-l={`${a + 1}-${b + 1}`} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
+        onClick={(event) => {
+          // What is in it keeps its own use, and so does text that was selected to copy it.
+          if (letsGo.current) return void (letsGo.current = false);
+          if (!(event.target as Element).closest("a,button,summary,input") && getSelection()?.isCollapsed !== false) press(event.shiftKey);
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          press(event.shiftKey);
+        }}
+      >
+        {drawn}
+      </div>
+    );
+  };
   return (
     <Names.Provider value={names}>
+      {front && part("front", 0, front.lines - 1, (
+        <details className="fmf">
+          <summary><span className="chev"><Icon of="CHEV" /></span><span>Properties</span></summary>
+          {front.rows
+            ? <dl className="fmat" aria-label="Properties">{front.rows.map(({ name, value }, n) => <div key={n}><dt>{spelled(name)}</dt><dd><Property of={value} /></dd></div>)}</dl>
+            : <Code code={front.source} language="yaml" first={2} />}
+        </details>
+      ))}
       {root.children.map((it, at) => {
         // They are drawn where something names them.
         if (it.type === "definition" || it.type === "footnoteDefinition") return null;
         const [a, b] = [(it.position?.start.line ?? 1) - 1, (it.position?.end.line ?? 1) - 1];
-        const isOn = !!picked && words === undefined && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
-        const press = (isMore: boolean) => pick(isOn && !isMore ? null : { a, b }, isMore);
-        return (
-          <div
-            key={at} {...written(it)} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
-            onClick={(event) => {
-              // What is in it keeps its own use, and so does text that was selected to copy it.
-              if (letsGo.current) return void (letsGo.current = false);
-              if (!(event.target as Element).closest("a,button,summary,input") && getSelection()?.isCollapsed !== false) press(event.shiftKey);
-            }}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-              event.preventDefault();
-              press(event.shiftKey);
-            }}
-          >
-            <Block it={it} source={text.slice(it.position?.start.offset ?? 0, it.position?.end.offset ?? 0)} at={it.position?.start.offset ?? 0} />
-          </div>
-        );
+        return part(at, a, b, <Block it={it} source={text.slice(it.position?.start.offset ?? 0, it.position?.end.offset ?? 0)} at={it.position?.start.offset ?? 0} />);
       })}
       {names.notes.length > 0 && <Notes />}
       <span ref={end} hidden />
@@ -243,6 +256,16 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
     </Names.Provider>
   );
 });
+
+/** What a property at the top of a file says. An address in it is a link. */
+function Property({ of }: { of: Value }) {
+  const said = (text: string) => (destination(text) ? <Link to={text} text={text}>{spelled(text)}</Link> : spelled(text));
+  switch (of.is) {
+    case "text": return said(of.text);
+    case "list": return of.items.map((it, n) => <Fragment key={n}>{n > 0 && ", "}{said(it)}</Fragment>);
+    case "source": return <pre>{spelledCode(of.text)}</pre>;
+  }
+}
 
 const jump = (id: string) => (event: React.MouseEvent) => {
   event.preventDefault();
@@ -270,7 +293,7 @@ const Block = memo(
   function Block({ it }: { it: RootContent; source: string; at: number }): ReactNode {
     switch (it.type) {
       case "paragraph":
-        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <Words it={it} />;
+        return isTitle(it) ? <Title level={3} isLoose>{it.children}</Title> : <Words it={it} />;
       case "heading": return <Title level={it.depth}>{it.children}</Title>;
       case "list": return <Items list={it} />;
       case "table": return <Grid table={it} />;
@@ -307,8 +330,9 @@ export const Blocks = ({ of }: { of: RootContent[] }) =>
     <Block key={at} it={it} source={`${JSON.stringify(it.position)}${plain(it as Nodes)}`} at={at} />
   ));
 
-const Title = ({ level, children }: { level: number; children: PhrasingContent[] }) => (
-  <div role="heading" aria-level={level} className={`hx h${Math.min(level, 4)}`}><Spans of={children} /></div>
+/** A loose one is only a bold line, which no link names. */
+const Title = ({ level, isLoose, children }: { level: number; isLoose?: boolean; children: PhrasingContent[] }) => (
+  <div role="heading" data-loose={isLoose} aria-level={level} className={`hx h${Math.min(level, 4)}`}><Spans of={children} /></div>
 );
 
 /** A paragraph. In a conversation, links to pull requests that have a line for themselves stand as rows between its words. */
@@ -614,7 +638,14 @@ export function Link({ to, text, children }: { to: string; text: string; childre
   const url = destination(to);
   const inward = useContext(Inward)(to);
   const isNear = useContext(PullsNear) !== null;
-  if (inward && !isInside) return <InLink.Provider value><button type="button" className="a" onClick={inward}>{children}</button></InLink.Provider>;
+  if (inward && !isInside) {
+    // No button, so that its words can be selected with those around them.
+    const goes = (event: React.MouseEvent) => {
+      event.preventDefault();
+      inward();
+    };
+    return <InLink.Provider value><a className="a" href="#" title={spelled(decoded(to))} onClick={goes}>{children}</a></InLink.Provider>;
+  }
   const outward = (url: string) => (
     <InLink.Provider value>
       <a

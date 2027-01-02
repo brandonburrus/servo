@@ -725,6 +725,10 @@ strikethrough, and `#123` as a link in a project on GitHub.
   handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
 - **A file shows the pictures of its own project**, found from where the file is or, after a `/`, from the top of the project. `<picture>` has the one for the light or the dark look, as on GitHub. A picture
   from anywhere else stays a link here too, and nothing outside the project is read.
+- **A link in a file opens what it names in the project**: a file in a tab, a folder in the tree, `#a-title` at that title, and `#L3-L9` at those lines. Titles get their names as on GitHub. The file with the link
+  keeps its tab, so there is a way back. A link that leads out of the project is only its words.
+- **Front matter is one folded line**, `Properties`, over the text, by owner decision. A click opens it, with a name and what it says in each row, and so does a search that finds something in it. An address in it is a link, a value with parts of its own
+  stays as written, and one that the app can't read is shown as its YAML. In a reply `---` is a rule as before.
 
 - **A link to a pull request is the icon of its state and its number** in a conversation, in replies and in the owner's messages. One of another repository has its name in front, such as `web#81`. The number that stands right before its own link is not said twice, so
   `#12: https://github.com/acme/api/pull/12` is `#12`. A link with words of its own keeps them, and one to a part of a pull request stays an address.
