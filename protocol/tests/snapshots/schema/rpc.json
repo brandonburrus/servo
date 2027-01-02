@@ -13078,6 +13078,17 @@
           ],
           "description": "What became of a plan, when the line says that. What it is called and what there is to\nsay about it stand apart by two spaces."
         },
+        "pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pull request that was opened, when the line says that and auto-merge could look\nafter it."
+        },
         "woken_by": {
           "description": "What had the session go on by itself, or what it was told of while it worked, when the\nline says that: the `kind` of the\n[`WakeTrigger`](crate::protocol::WakeTrigger), or the id of the plugin that did it.",
           "type": [
@@ -17305,6 +17316,20 @@
         "comments",
         "commits",
         "files"
+      ],
+      "type": "object"
+    },
+    "PullNote": {
+      "description": "Which pull request of the session a [`NoteBlock`] offers to auto-merge.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number"
       ],
       "type": "object"
     },
