@@ -77,6 +77,7 @@ pub(crate) struct Fake {
     offers: bool,
     ttl_ms: Option<u64>,
     instructions: Mutex<Option<String>>,
+    views: bool,
 }
 
 impl Fake {
@@ -97,6 +98,15 @@ impl Fake {
     pub(crate) fn holding(ttl_ms: u64) -> Self {
         Self {
             ttl_ms: Some(ttl_ms),
+            ..Self::default()
+        }
+    }
+
+    /// Every start serves, with tools that bring pages.
+    pub(crate) fn viewing() -> Self {
+        Self {
+            views: true,
+            offers: true,
             ..Self::default()
         }
     }
@@ -213,6 +223,7 @@ impl Fake {
         .stalling(Arc::clone(&self.stall))
         .tagging(Arc::clone(&self.tags))
         .offering(self.offers)
+        .viewing(self.views)
         .holding(self.ttl_ms)
         .instructing(lock(&self.instructions).clone());
         let open = Arc::clone(&self.open);

@@ -194,10 +194,10 @@ pub use network::{
     DEFAULT_WEB_PORT, HostPort, NOT_ON_ALLOWLIST, NetworkMode, NetworkPolicy, canonical_ip,
 };
 pub use permission::{
-    Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
-    PermissionAccess, PermissionCause, PermissionDecision, PermissionEntry, PermissionId,
-    PermissionItem, PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict,
-    ReviewAnswer, ReviewContext, ReviewResult,
+    Allowance, AllowedBy, AskingAgent, AskingShell, AskingView, COMMAND_PERMISSION_KIND,
+    PERMISSIONS_ID, PermissionAccess, PermissionCause, PermissionDecision, PermissionEntry,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
+    PermissionVerdict, ReviewAnswer, ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
 pub use plan::{PlanAnswered, PlanFacts, PlanItem, PlanState, PlanTask, TaskChange, TaskState};

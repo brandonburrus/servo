@@ -63,6 +63,13 @@ const LIVE: &str = "/live.html";
 /// The same as in `app/shell/live-policy.txt`.
 const LIVE_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
     frame-src http://127.0.0.1:PORT; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+/// What holds the view of an MCP server, and its policy, for the sites that its address names. The same is in
+/// `app/shell/view-policy.txt`.
+const VIEW: &str = "/view.html";
+const VIEW_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' blob: RESOURCES; \
+    worker-src 'none'; style-src 'unsafe-inline' RESOURCES; img-src data: blob: RESOURCES; font-src data: RESOURCES; \
+    media-src data: blob: RESOURCES; connect-src CONNECT; \
+    form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'";
 
 /// Where the one connection is.
 const CONNECT: &str = "/connect";
@@ -312,6 +319,12 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
             let policy = LIVE_POLICY.replace("PORT", &port.to_string());
             HeaderValue::from_str(&policy).expect("a number is fine in a header")
         }
+        (VIEW, _) => request
+            .uri()
+            .query()
+            .and_then(view_policy)
+            .and_then(|it| HeaderValue::from_str(&it).ok())
+            .unwrap_or(HeaderValue::from_static(FRAME_POLICY)),
         (LIVE | FRAME, _) => HeaderValue::from_static(FRAME_POLICY),
         _ => HeaderValue::from_static(POLICY),
     };
@@ -341,6 +354,37 @@ async fn guard(State(here): State<Arc<Here>>, request: Request, next: Next) -> R
     }
     headers.insert("content-security-policy", policy);
     answer
+}
+
+/// The policy of a view whose address ends with `connect=`, `&resources=`, and its sites. The same is in
+/// `app/shell/src/canvases.rs`.
+fn view_policy(query: &str) -> Option<String> {
+    let (connect, resources) = query.strip_prefix("connect=")?.split_once("&resources=")?;
+    let sites = |list: &str| {
+        let sites: Vec<&str> = list.split(',').filter(|it| !it.is_empty()).collect();
+        sites.iter().all(|it| is_site(it)).then(|| sites.join(" "))
+    };
+    let connect = Some(sites(connect)?).filter(|it| !it.is_empty());
+    let connect = connect.as_deref().unwrap_or("'none'");
+    let policy = VIEW_POLICY.replace(" RESOURCES", &format!(" {}", sites(resources)?));
+    Some(policy.replace("CONNECT", connect))
+}
+
+/// Whether `text` is a site as Servo spells one, such as `https://*.example.com:8443`.
+fn is_site(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or(text.strip_prefix("wss://"));
+    let name = rest.map(|it| it.strip_prefix("*.").unwrap_or(it));
+    name.is_some_and(|it| {
+        let (name, port) = it.split_once(':').unwrap_or((it, "443"));
+        name.contains('.')
+            && name
+                .bytes()
+                .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || b"-.".contains(&it))
+            && !port.is_empty()
+            && port.bytes().all(|it| it.is_ascii_digit())
+    })
 }
 
 /// The value of a header that is there once.

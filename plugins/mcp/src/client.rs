@@ -20,7 +20,7 @@ use rmcp::service::{
     ServiceError, Subscription, TxJsonRpcMessage,
 };
 use rmcp::transport::{IntoTransport, Transport};
-use servo_agent_plugin_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
+use servo_agent_plugin_sdk::{CanvasLink, ElicitationOutcome, ElicitationRequest, SessionOps};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -101,6 +101,8 @@ impl Drop for Open<'_> {
 #[derive(Default)]
 pub(crate) struct ElicitationBridge {
     session: Mutex<Option<Weak<dyn SessionOps>>>,
+    /// The apps that show the pages of tools, which a server is told about.
+    apps: Mutex<Option<CanvasLink>>,
 }
 
 impl ElicitationBridge {
@@ -111,6 +113,16 @@ impl ElicitationBridge {
             *self.session.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(Arc::downgrade(&session));
         }
+    }
+
+    /// Have servers that start from now on hear of the apps that `link` leads to.
+    pub(crate) fn shows_on(&self, link: CanvasLink) {
+        *self.apps.lock().unwrap_or_else(PoisonError::into_inner) = Some(link);
+    }
+
+    fn shows_pages(&self) -> bool {
+        let apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
+        apps.as_ref().is_some_and(CanvasLink::is_offered)
     }
 
     fn session(&self) -> Option<Arc<dyn SessionOps>> {
@@ -303,6 +315,9 @@ impl ClientHandler for Handler {
                 .with_form(FormElicitationCapability::new())
                 .with_url(UrlElicitationCapability::new()),
         );
+        if self.elicitation.shows_pages() {
+            capabilities.extensions = Some(crate::views::apps::capability());
+        }
         ClientConfig::new(
             capabilities,
             Implementation::new("servo", env!("CARGO_PKG_VERSION")),

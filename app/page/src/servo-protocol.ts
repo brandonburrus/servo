@@ -326,6 +326,15 @@ export interface AgentsState {
   load: AgentLoad;
 }
 
+/**
+ * The owner says whether a view may reach its sites. A yes holds for all views of that server,
+ * until one wants another site. A no holds for the session.
+ */
+export interface AllowMcpViewSites {
+  id: string;
+  is_allowed: boolean;
+}
+
 /** Why a line was let run. */
 export interface Allowance {
   by: AllowedBy;
@@ -659,6 +668,15 @@ export interface AskingShell {
   /** The folder the line runs in. */
   dir: string;
   name: string;
+}
+
+/**
+ * The view of an MCP server that asks for a line, and not the model. A page can press its own
+ * buttons, so nobody has to have pressed one.
+ */
+export interface AskingView {
+  server: string;
+  title: string;
 }
 
 export interface AssistantBlockText extends TextBlock {
@@ -1365,6 +1383,8 @@ export interface BrowserProject {
   config?: BrowserConfigSite[];
   /** The hosts that have cookies in it. */
   cookies?: string[];
+  /** Whether the project has no session, archived ones included, so that nobody needs it. */
+  is_unused?: boolean;
   /** The profile of its pages, as `browser.proxy` names it. */
   profile: string;
   /** As it was asked for. */
@@ -1556,6 +1576,13 @@ export interface CallCanvas {
   action: string;
   input?: JsonValue;
   name: string;
+}
+
+/** A view calls a tool of its server. The owner's rules decide it as if the model had called it. */
+export interface CallFromMcpView {
+  arguments?: { [key: string]: JsonValue };
+  id: string;
+  tool: string;
 }
 
 /** Identifies a tool call, and names its saved output file. */
@@ -4282,6 +4309,8 @@ export interface EventPermissionRequested {
    * once, because no glob describes it.
    */
   unreadable?: string | null;
+  /** The view of an MCP server that asks, when one does. */
+  view?: AskingView | null;
 }
 
 export interface EventPermissionResolved {
@@ -6118,6 +6147,15 @@ export interface LearnedMemory {
   session: SessionId;
 }
 
+/**
+ * Say whether this app has a browser for the sessions that it does not have open. While any app
+ * does, a session that had one before keeps its command, and
+ * `wants_browser` when it needs to be opened for it.
+ */
+export interface LendBrowser {
+  on: boolean;
+}
+
 /** How many lines a file gained and lost. */
 export interface LineCounts {
   added: number;
@@ -6202,6 +6240,9 @@ export interface ListFolders {
 export interface ListMcpServers {
   /** The project whose servers are listed too, when its owner trusts it. */
   cwd?: string | null;
+}
+
+export interface ListMcpViews {
 }
 
 /** Ask for the memories of the owner and of their projects. */
@@ -6491,6 +6532,60 @@ export interface McpTool {
   description?: string | null;
   name: string;
   title?: string | null;
+}
+
+/** What the server answered a view: a `CallToolResult` or a `ReadResourceResult`. */
+export interface McpViewAnswered {
+  result?: JsonValue;
+}
+
+/** A view that stands above the message field: the newest page of one tool. */
+export interface McpViewFacts {
+  id: string;
+  /** What the server is called. */
+  server: string;
+  title: string;
+  /** The tool that it came with. */
+  tool: string;
+}
+
+/**
+ * The page of a view and what it is given, as the server sent them. It runs only in a frame that
+ * reaches nothing but the sites that the owner allowed.
+ */
+export interface McpViewPage {
+  /** What the tool was called with. */
+  arguments?: { [key: string]: JsonValue };
+  html: string;
+  /** Whether the page wants an edge and a ground around it. The app decides when it is absent. */
+  prefers_border?: boolean | null;
+  /** The `CallToolResult` of it. */
+  result?: JsonValue;
+  /** What it wants to load from elsewhere, when it does. */
+  sites?: McpViewSites | null;
+  /** The `Tool` as the server lists it. */
+  tool?: JsonValue;
+}
+
+/**
+ * The sites that a view needs, each as a source in a content security policy, such as
+ * `https://*.example.com`.
+ */
+export interface McpViewSites {
+  /** Those that its scripts talk to. */
+  connect?: string[];
+  /** What the owner said, and nothing as long as they have to be asked. */
+  is_allowed?: boolean | null;
+  /** Those that it has pictures, scripts, styles, and fonts from. */
+  resources?: string[];
+}
+
+/**
+ * The views that the owner pinned, in that order. It is also sent whenever they are not what
+ * they were.
+ */
+export interface McpViews {
+  pinned: McpViewFacts[];
 }
 
 /** Who wrote a memory. */
@@ -7076,6 +7171,8 @@ export interface NoteBlock {
   about: NoteAbout;
   /** The canvas that was shown, when the line says that. */
   canvas?: CanvasNote | null;
+  /** The view of an MCP server that came with a call, when the line stands for that. */
+  mcp_view?: McpViewFacts | null;
   /** The models that the line names, as `provider/model`. */
   models?: string[];
   /**
@@ -7140,6 +7237,8 @@ export interface Now {
   state: RunState;
   /** How many surfaces show it. */
   surfaces: number;
+  /** Whether a command of it waits for an app with a browser to open it. */
+  wants_browser?: boolean;
 }
 
 /**
@@ -8338,6 +8437,8 @@ export interface PermissionBlock {
   shell?: AskingShell | null;
   /** Why the line could not be read. */
   unreadable?: string | null;
+  /** The view of an MCP server that asks, when one does. */
+  view?: AskingView | null;
 }
 
 /** An entry in config matched it. */
@@ -8640,6 +8741,15 @@ export interface Piece {
   id: number;
   /** Whether the message is whole now. */
   last?: boolean;
+}
+
+/**
+ * The owner pins a view above the message field, or takes it back. It counts for the tool, so
+ * its next page takes the place of this one. The model is told.
+ */
+export interface PinMcpView {
+  id: string;
+  is_pinned: boolean;
 }
 
 /**
@@ -9920,6 +10030,11 @@ export interface ReadBlocks {
 /** Ask what the browser holds of some projects. */
 export interface ReadBrowserProjects {
   projects: string[];
+  /**
+   * Sessions that are about to be deleted, which count as gone in
+   * `is_unused`.
+   */
+  without?: SessionId[];
 }
 
 /** Read the tabs that a session had, for when the app was started again. */
@@ -10041,6 +10156,12 @@ export interface ReadFileChanges {
   set: ChangeSet;
 }
 
+/** A view reads a resource of its server. */
+export interface ReadForMcpView {
+  id: string;
+  uri: string;
+}
+
 /** Ask what is new in a fork that has a worktree of its own. */
 export interface ReadForkChanges {
   id: SessionId;
@@ -10079,6 +10200,11 @@ export interface ReadLimits {
   paths?: string[];
   /** The `ask` and `deny` entries about reading files, as they are written. */
   rules?: ReadRule[];
+}
+
+/** Read what a view shows. */
+export interface ReadMcpView {
+  id: string;
 }
 
 /**
@@ -12769,7 +12895,11 @@ export type SystemRole =
 export interface TakeDownload {
   /** Its name in the folder that the browser downloads into. */
   file: string;
-  id: SessionId;
+  /**
+   * The session whose folder it goes to. Without one it is the owner's own, and goes to their
+   * downloads.
+   */
+  id?: SessionId | null;
   /** What the site calls it. */
   name: string;
 }
@@ -14106,6 +14236,7 @@ export interface AppCalls {
   "browser.clear": { params: ClearBrowser; reply: EmptyResult };
   "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.lend": { params: LendBrowser; reply: EmptyResult };
   "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
@@ -14295,6 +14426,12 @@ export interface SessionCalls {
   "jobs.list": { params: ReadJobs; reply: JobList };
   "jobs.log": { params: ReadJobLog; reply: JobLog };
   "jobs.stop": { params: StopJob; reply: EmptyResult };
+  "mcp_view.call": { params: CallFromMcpView; reply: McpViewAnswered };
+  "mcp_view.get": { params: ReadMcpView; reply: McpViewPage };
+  "mcp_view.list": { params: ListMcpViews; reply: McpViews };
+  "mcp_view.pin": { params: PinMcpView; reply: EmptyResult };
+  "mcp_view.read": { params: ReadForMcpView; reply: McpViewAnswered };
+  "mcp_view.sites": { params: AllowMcpViewSites; reply: EmptyResult };
   "open": { params: Open; reply: Moment };
   "output.read": { params: ReadOutput; reply: OutputPart };
   "page.act": { params: ActOnPage; reply: EmptyResult };
@@ -14361,6 +14498,7 @@ export interface SessionNotifications {
   "canvas.data": CanvasData;
   "command.cancel": CancelCommand;
   "event": StreamItem;
+  "mcp_view.changed": McpViews;
   "state": State;
   "ui.aside": Aside;
   "ui.fill": FillPrompt;

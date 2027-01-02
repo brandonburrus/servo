@@ -180,6 +180,7 @@ fn record() -> HostRecord {
         automation: false,
         no_messages: false,
         waits_for: Vec::new(),
+        wants_browser: false,
         news: None,
     }
 }
@@ -237,6 +238,7 @@ fn beside(session: &Arc<Still>) -> Beside {
         closing: Box::new(move || second.told(|told| told.closing)),
         ended: Arc::new(move |ended| fourth.set(|told| told.kept.push(ended))),
         needs: Box::new(move || third.told(|told| told.need)),
+        browser: BrowserLink::default(),
     }
 }
 
@@ -618,6 +620,7 @@ fn a_question_is_one_line_in_the_file() {
             rerun,
             agent: None,
             shell: None,
+            view: None,
         };
         asks(&Event::committed(3, "2026-01-01T00:00:00.000Z", payload))
     };

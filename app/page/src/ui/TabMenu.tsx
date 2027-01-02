@@ -19,7 +19,7 @@ export function TabMenu({ at, parts }: { at: Conversation; parts: Part[] }) {
   const close = () => setOpen(false);
   return (
     <>
-      <button ref={button} type="button" className="ib" aria-label="Open a tab" title="Open a tab" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} style={{ margin: "0 -4px" }}><Ui of="plus" size={15} /></button>
+      <button ref={button} type="button" className="ib tbp" aria-label="Open a tab" title="Open a tab" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Ui of="plus" size={15} /></button>
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />}
       <div
         {...keys} className={`glass pop tl2 ${isOpen ? "on" : ""}`} role="menu" aria-label="Tabs" inert={!isOpen}

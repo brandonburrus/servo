@@ -102,6 +102,8 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
   /** What the last page was asked for with, and what Servo was told about the project's browser. */
   let cookies = "";
   let told: [string, object][] = [];
+  /** Which files Servo was asked to put away. */
+  let takes: object[] = [];
   let keeps: () => Profiles;
   const shows = vi.fn();
   let last = 0;
@@ -137,6 +139,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
         if (["browser.forget", "browser.clear"].includes(method)) return void told.push([method, it]);
         if (method === "browser.projects") return { projects: [{ ...MINE, cookies: ["localhost"], sites: [{ site: "a.example" }] }] };
         if (method === "browser.keep") return void (kept = it.kept);
+        if (method === "browser.take") takes.push(it);
         if (method === "browser.take") return { path: `/tmp/s/downloads/${(it as unknown as Servo.TakeDownload).name}` };
         admitted.push(it);
         return { address: "127.0.0.1:9", password: "p", profile: it.server ? `session-${it.server}` : "project" };
@@ -145,6 +148,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     } as unknown as Server;
     kept = { names: 0, opened: 0 };
     told = [];
+    takes = [];
     const views = new Views(played, () => server);
     keeps = () => {
       const [main, settings] = [new Set<(said: unknown) => void>(), new Set<(said: unknown) => void>()];
@@ -207,6 +211,65 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect(shown!.download).toMatchObject({ is: "done", name: "invoices.zip", size: 12, path: "/tmp/s/downloads/invoices.zip" });
     browser.dropsDownload(shown!);
     expect(shown!.download).toBeNull();
+  });
+
+  /** Have the page of the owner's tab give its file, as with a click of theirs when `isAskedFor`. */
+  const gives = async (isAskedFor: boolean) => {
+    const leaf = browser.shown!;
+    vi.spyOn(leaf.tab!, "wasTouched").mockReturnValue(isAskedFor);
+    const tab = played.opened.at(-1)!.tab;
+    played.heard({ gives: { tab, id: (gaveLast += 1), name: "price.pdf", address: `http://${own()}/file`, size: 12 } });
+    return leaf;
+  };
+  let gaveLast = 100;
+  /** A tab that Servo opened, and that the owner has taken. */
+  const held = async () => {
+    await run("open", own());
+    browser.shown!.tab!.take();
+  };
+
+  it("has a file that the owner asked for in their Downloads folder, and tells the model nothing", async () => {
+    await held();
+    played.size = 600_000_000;
+    const leaf = await gives(true);
+    await until(() => leaf.download?.is === "done");
+    expect(leaf.download).toMatchObject({ name: "price.pdf", isOwners: true, path: "/tmp/s/downloads/price.pdf" });
+    expect(takes).toEqual([{ file: "d101", name: "price.pdf" }]);
+    expect(asked).toEqual([]);
+  });
+
+  it("asks the owner about a file that a page gives by itself, and about one at a time", async () => {
+    await held();
+    const leaf = await gives(false);
+    await until(() => leaf.download?.is === "asks");
+    await gives(false);
+    expect(played.taken).toEqual([[gaveLast, false]]);
+    browser.dropsDownload(leaf);
+    await until(() => leaf.download === null);
+    expect(played.taken).toEqual([[gaveLast, false], [gaveLast - 1, false]]);
+    expect(takes).toEqual([]);
+
+    await gives(false);
+    await until(() => leaf.download?.is === "asks");
+    leaf.wantsFile!(true);
+    await until(() => leaf.download?.is === "done");
+    expect(takes).toHaveLength(1);
+  });
+
+  it("puts what the owner asks for before a file that waits for them, and says when one stopped", async () => {
+    await held();
+    const leaf = await gives(false);
+    await until(() => leaf.download?.is === "asks");
+    played.writes = (say) => say(6, "stopped");
+    await gives(true);
+    await until(() => leaf.download?.is === "failed");
+    expect(played.taken).toEqual([[gaveLast - 1, false], [gaveLast, true]]);
+
+    played.writes = (say) => say(6, "loading");
+    await gives(true);
+    await until(() => leaf.download?.got === 6);
+    browser.dropsDownload(leaf);
+    await until(() => leaf.download === null);
   });
 
   it("opens the address of a file, which has no page", async () => {

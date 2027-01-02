@@ -2,8 +2,8 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
 use servo_agent_plugin_sdk::{
-    ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
-    ToolBeforeAnswer, ToolBeforeInput,
+    ApprovalBy, AskingView, EventPayload, PermissionAnswer, PermissionDecision, PermissionMode,
+    RegisteredHook, ToolBeforeAnswer, ToolBeforeInput,
 };
 
 use super::super::Session;
@@ -308,6 +308,19 @@ async fn the_owners_rules_hold_for_a_line() {
         bench.answer(1, PermissionAnswer::deny(None))
     );
     assert!(matches!(outcome.expect("held"), LineOutcome::Refused(_)));
+}
+
+#[tokio::test]
+async fn a_question_names_the_view_that_wants_the_line() {
+    let bench = Bench::new(PermissionMode::All, &[("printf *", PermissionVerdict::Ask)]);
+    let view = AskingView::new("Errors", "errors");
+    let line = bench.line("printf x").with_view(Some(view.clone()));
+    tokio::join!(bench.ran(line), bench.answer(0, PermissionAnswer::Once));
+    let asked = bench.log.payloads().into_iter().find_map(|it| match it {
+        EventPayload::PermissionRequested { view, .. } => view,
+        _ => None,
+    });
+    assert_eq!(asked, Some(view));
 }
 
 #[tokio::test]

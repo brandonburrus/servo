@@ -18,6 +18,7 @@ fn main() {
             "drag",
             "open_link",
             "reach_canvas",
+            "reach_sites",
             "reveal",
             "edit",
             "look",

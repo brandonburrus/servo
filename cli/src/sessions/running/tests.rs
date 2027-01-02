@@ -27,6 +27,7 @@ pub(crate) fn host(session: &str, state: HostState) -> HostRecord {
         automation: false,
         no_messages: false,
         waits_for: Vec::new(),
+        wants_browser: false,
         news: None,
     }
 }

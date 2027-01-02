@@ -1120,6 +1120,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What keeps the views of an open session's MCP servers, when one of its plugins does.
+    fn mcp_views(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn crate::SessionMcpViews>> {
+        let _ = session;
+        None
+    }
     /// What knows the background jobs of an open session, when one of its plugins does.
     fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;

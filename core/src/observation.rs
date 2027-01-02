@@ -870,11 +870,13 @@ impl<'a> Observation<'a> {
                 rerun,
                 agent,
                 shell,
+                view,
             } => new("permission.requested", LogLevel::Info)
                 .log("permission_id", permission_id.as_str())
                 .log("call_id", call_id.as_ref().map(CallId::as_str))
                 .log("agent", agent.as_ref().map(|agent| agent.id.as_str()))
                 .log("shell", shell.as_ref().map(|shell| shell.name.as_str()))
+                .log("view", view.as_ref().map(|view| view.server.as_str()))
                 .log("items", items.len() as u64)
                 .log("unreadable", unreadable.is_some().then_some(true))
                 .log("rerun", rerun.then_some(true))

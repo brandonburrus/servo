@@ -3,15 +3,24 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::connection::{BrowserAllowed, BrowserDone, RunBrowser};
 use crate::protocol::{CallId, GrantRequest};
 use crate::session::SessionOps;
 use crate::{Error, Result};
+
+/// An app that runs opens the session within this time. It looks for those that want it every
+/// second.
+const OPENS_WITHIN: Duration = Duration::from_secs(15);
+
+/// Says whether an app runs that has a browser for sessions that it does not have open.
+type Lent = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// A browser that commands can use.
 #[async_trait]
@@ -34,6 +43,12 @@ pub struct BrowserLink(Arc<Mutex<Linked>>);
 #[derive(Default)]
 struct Linked {
     is_offered: bool,
+    /// An app had one there, or started the session, so it opens the session again for it.
+    is_known: bool,
+    lent: Option<Lent>,
+    /// How many commands wait for an app to open the session.
+    waiting: usize,
+    came: Arc<Notify>,
     /// The ones that are there, by number. The last to come is used.
     surfaces: Vec<(u64, Arc<dyn BrowserSurface>)>,
     /// The commands that are at work, by the number of the run.
@@ -59,6 +74,9 @@ pub struct Attached {
     id: u64,
 }
 
+/// A command waits for an app to open the session.
+struct Waits<'a>(&'a BrowserLink);
+
 /// One command, until it is over or given up.
 struct Run<'a> {
     link: &'a BrowserLink,
@@ -74,10 +92,37 @@ impl BrowserLink {
         Self::from(true)
     }
 
-    /// Whether an app has a browser there, or is about to.
+    /// Whether an app has a browser there, is about to, or opens the session once a command
+    /// needs one.
     #[must_use]
     pub fn is_offered(&self) -> bool {
-        self.lock().is_offered
+        self.lock().is_offered || self.can_come()
+    }
+
+    /// Ask `lent` whether an app runs that has a browser for any session. The commands of one
+    /// that [had one before](Self::is_apps) go on while it does.
+    pub fn lent_by(&self, lent: impl Fn() -> bool + Send + Sync + 'static) {
+        self.lock().lent = Some(Arc::new(lent));
+    }
+
+    /// The session was started in an app, which opens it again when a command needs it.
+    pub fn is_apps(&self) {
+        self.lock().is_known = true;
+    }
+
+    /// Whether a command waits for an app to open the session.
+    #[must_use]
+    pub fn is_wanted(&self) -> bool {
+        self.lock().waiting > 0
+    }
+
+    fn can_come(&self) -> bool {
+        let lent = {
+            let linked = self.lock();
+            linked.lent.clone().filter(|_| linked.is_known)
+        };
+        // It looks at the disk, so nothing is held meanwhile.
+        lent.is_some_and(|lent| lent())
     }
 
     /// Have commands use `surface`.
@@ -85,7 +130,8 @@ impl BrowserLink {
         let mut linked = self.lock();
         let id = linked.number();
         linked.surfaces.push((id, surface));
-        linked.is_offered = true;
+        (linked.is_offered, linked.is_known) = (true, true);
+        linked.came.notify_waiters();
         Attached {
             link: self.clone(),
             id,
@@ -101,13 +147,11 @@ impl BrowserLink {
         cwd: &str,
         cancel: CancellationToken,
     ) -> Result<BrowserDone> {
+        let stopped = || Error::Other("the browser command was stopped".to_owned());
+        let there = cancel.run_until_cancelled(self.there()).await;
+        let (at, surface) = there.ok_or_else(stopped)??;
         let mut run = {
             let mut linked = self.lock();
-            let Some((at, surface)) = linked.surfaces.last().cloned() else {
-                return Err(Error::Invalid(
-                    "the browser is in the Servo app for Mac, which is not running".to_owned(),
-                ));
-            };
             let id = linked.number();
             let running = Running {
                 at,
@@ -125,10 +169,41 @@ impl BrowserLink {
         };
         let asked = run.surface.run(RunBrowser::new(run.id, args, cwd));
         let Some(done) = cancel.run_until_cancelled(asked).await else {
-            return Err(Error::Other("the browser command was stopped".to_owned()));
+            return Err(stopped());
         };
         run.is_over = true;
         done
+    }
+
+    /// The browser to use. While no app has the session open, one that runs is waited for.
+    async fn there(&self) -> Result<(u64, Arc<dyn BrowserSurface>)> {
+        let last = || self.lock().surfaces.last().cloned();
+        if let Some(there) = last() {
+            return Ok(there);
+        }
+        if !self.can_come() {
+            return Err(Error::Invalid(
+                "the browser is in the Servo app for Mac, which is not running".to_owned(),
+            ));
+        }
+        let came = Arc::clone(&self.lock().came);
+        let _waits = Waits::of(self);
+        let comes = async {
+            loop {
+                let mut next = std::pin::pin!(came.notified());
+                // From here on none is missed.
+                next.as_mut().enable();
+                if let Some(there) = last() {
+                    return there;
+                }
+                next.await;
+            }
+        };
+        tokio::time::timeout(OPENS_WITHIN, comes)
+            .await
+            .map_err(|_| {
+                Error::Other("the Servo app runs, but did not open this session".to_owned())
+            })
     }
 
     fn lock(&self) -> MutexGuard<'_, Linked> {
@@ -161,6 +236,19 @@ impl Attached {
             let asked = running.session.ask_browser(wants, call_id, &running.cancel);
             asked.await
         }
+    }
+}
+
+impl<'a> Waits<'a> {
+    fn of(link: &'a BrowserLink) -> Self {
+        link.lock().waiting += 1;
+        Self(link)
+    }
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        self.0.lock().waiting -= 1;
     }
 }
 

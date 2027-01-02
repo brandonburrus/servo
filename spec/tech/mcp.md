@@ -661,13 +661,12 @@ person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#
   share the limit. Treat the write protection as defense in depth, not as the
   boundary.
 
-## Panels of a server
+## Views of a server
 
-Planned (`F165`): a server can bring pages for its tools ([MCP
-Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). Today
-the client says nothing about them in its handshake, and does not read `_meta`, which this
-needs. How they are shown, and how a call from one is decided, is in
-[canvases](canvases.md#views-of-mcp-servers-planned).
+A tool can come with a page ([MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). While an app
+that can show it is there, the client says so in its handshake (`extensions`, `io.modelcontextprotocol/ui`), and a call of such a tool hands the page to the
+app. A server that was started without an app is asked for its tools as it is. How views are shown, what they can ask, and how a call from one is decided
+is in [canvases](canvases.md#views-of-mcp-servers).
 
 ## SDK seams
 
