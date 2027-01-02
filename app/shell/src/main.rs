@@ -52,6 +52,12 @@ fn main() {
             commands::copied_files,
             #[cfg(target_os = "macos")]
             mac::files::drag,
+            #[cfg(target_os = "macos")]
+            mac::apps::apps,
+            #[cfg(target_os = "macos")]
+            mac::apps::open_in,
+            #[cfg(target_os = "macos")]
+            mac::apps::choose_app,
             commands::open_link,
             commands::reach_canvas,
             commands::reach_sites,

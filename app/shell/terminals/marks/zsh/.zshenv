@@ -8,7 +8,7 @@ else
 fi
 [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive ]]; then
-  _servo_prompt() { builtin print -n '\e]133;D\a\e]133;A\a' }
+  _servo_prompt() { builtin print -n "\e]133;D;$?\a\e]133;A\a" }
   _servo_runs() { builtin print -n '\e]133;C\a' }
   # At the first prompt every file of the owner's was read, so these come after theirs.
   _servo_first() {

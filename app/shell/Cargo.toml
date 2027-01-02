@@ -44,7 +44,7 @@ mac-usernotifications = { version = "=0.3.1", default-features = false }
 # Tauri has both already. They reach a window's corner, which Tauri has no setting for.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontManager", "NSGraphics", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSURL"] }
 servo-agent-app-object = { path = "object" }
 tauri = { version = "=2.13.1", features = ["macos-private-api", "macos-proxy", "tray-icon"] }
 tauri-plugin-global-shortcut = "=2.4.1"

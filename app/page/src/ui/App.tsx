@@ -184,6 +184,8 @@ export function App({ desk, place, looks, shellAnswered }: {
         browser.marksWith(browser.tool ? null : "element");
         if (browser.tool) panelIs(true, "Browser");
       },
+      "run-script": () => !place.inspector && place.conversation?.launch.isThere && place.conversation.launch.press(),
+      "open-in": () => !place.inspector && void place.conversation?.launch.opensIn(),
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       model: () => place.toMenu("Model"), effort: () => place.toMenu("Effort"), branches: () => place.conversation?.repository && place.toBranches(),
       automations: () => place.toPage({ is: "automations" }), workflows: () => place.toPage({ is: "workflows" }),

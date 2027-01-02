@@ -24,6 +24,45 @@ test("the terminals: one, two of them, what is pointed at, what is selected, and
   await page.press("Escape");
 });
 
+test("the scripts of a project, how they run, and the apps its folder opens in", async () => {
+  await open("scene=files");
+  await showPanel();
+  const scripts = async () => {
+    await click('button[aria-label="Scripts"]');
+    await until("the menu is open", () => !!document.querySelector('.lmenu.on[aria-label="Scripts"] .lscr'));
+  };
+  const point = (name: string) => page.run((name) => {
+    const row = [...document.querySelectorAll<HTMLElement>(".lmenu.on .lscr")].find((it) => it.innerText.startsWith(name))!.getBoundingClientRect();
+    return { x: row.x + 30, y: row.y + row.height / 2 };
+  }, name);
+  await scripts();
+  await isLevel("the scripts", true);
+  await page.move(await point("test:load"));
+  await wait(150);
+  await isLevel("a script under the pointer", true);
+  await click('button[aria-label="Pin test:load"]');
+  await isLevel("a pinned script", true);
+  await page.click(await point("test:load"));
+  await until("it failed", () => !!document.querySelector<HTMLElement>(".lfoot")?.innerText.includes("failed with exit code 1"));
+  await isLevel("a script that failed");
+  await scripts();
+  await page.click(await point("dev"));
+  await until("its page is open", () => !!document.querySelector('button[aria-label="Stop dev"]') && !document.querySelector(".tscr"));
+  await isLevel("a script that runs");
+  await scripts();
+  await isLevel("the scripts while one runs", true);
+  await click(".lmenu.on .opt", "Add a script…");
+  await until("the dialog is open", () => !!document.querySelector("dialog .lcode"));
+  await isLevel("the dialog for a script", true);
+  await page.press("Escape");
+  await click('button[aria-label="More"]');
+  await until("the menu has the other apps", () => !!document.querySelector(".pop.on .lopen"));
+  await isLevel("Open in, in the menu", true);
+  await click(".pop.on .lopen .opt");
+  await until("the apps are there", () => !!document.querySelector('.lmenu.on[aria-label="Open in"]')?.textContent?.includes("Zed"));
+  await isLevel("the other apps", true);
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);

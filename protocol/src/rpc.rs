@@ -45,6 +45,7 @@ mod named;
 mod packages;
 mod pulls;
 mod reflection;
+mod scripts;
 mod settings;
 mod skills;
 mod themes;
@@ -119,6 +120,7 @@ pub use reflection::{
     SuggestionKind, SuggestionMade, SuggestionPlace, SuggestionPlaces, SuggestionPull,
     SuggestionState,
 };
+pub use scripts::{AddressTried, ListScripts, NewScript, Script, Scripts, SetScript, TryAddress};
 pub use settings::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
     ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote,
@@ -290,6 +292,9 @@ methods! {
         WriteFile => "files.write" -> WrittenFile,
         AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
+        ListScripts => "scripts.list" -> Scripts,
+        SetScript => "scripts.set" -> EmptyResult,
+        TryAddress => "scripts.try" -> AddressTried,
         ListSettings => "config.list" -> Settings,
         ReadAppSettings => "config.app" -> AppSettings,
         SetSetting => "config.set" -> ConfigChange,

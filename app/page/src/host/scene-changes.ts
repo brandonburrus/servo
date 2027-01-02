@@ -86,7 +86,7 @@ const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
     path: "tests/limits.rs", status: "added", content: [null, "4"], sizes: [null, 400], counts: { added: 12, removed: 0 },
     causes: [{ at_ms: minutes(4), label: "Write tests/limits.rs", call: "3" }], hunks: [all(TESTS, "after")],
   },
-  ...(new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("mine") ? [{
+  ...(new URLSearchParams(location.search).has("mine") ? [{
     path: "notes.md", status: "added" as const, content: [null, "5"] as [null, string], sizes: [null, 40] as [null, number], counts: { added: 1, removed: 0 },
     causes: [{ at_ms: minutes(0), label: "" }], hunks: [all("Ask Mara about bursts", "after")],
   }] : []),
@@ -108,12 +108,12 @@ export function changes(ask: (method: string, params: object) => void) {
       case "changes":
         return {
           about: "What this session changed.", root: "/Users/sam/api", view: params.view!,
-          files: new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("unchanged") ? [] : FILES.map(({ hunks: _, ...it }) => it),
+          files: new URLSearchParams(location.search).has("unchanged") ? [] : FILES.map(({ hunks: _, ...it }) => it),
         } satisfies Servo.ChangeSet;
       case "workspaces.changes":
         return {
           about: "Since the last commit, “Read the key once”.", root: "/Users/sam/api", view: { kind: "uncommitted" },
-          files: new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("unchanged") ? [] : FILES.slice(1, 2).map(({ hunks: _, causes: __, ...it }) => it),
+          files: new URLSearchParams(location.search).has("unchanged") ? [] : FILES.slice(1, 2).map(({ hunks: _, causes: __, ...it }) => it),
         } satisfies Servo.ChangeSet;
       case "workspaces.file_changes":
         return { kind: "hunks", hunks: params.around ? [WHOLE] : FILES.find((it) => it.path === params.file!.path)!.hunks };

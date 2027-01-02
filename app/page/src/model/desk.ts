@@ -18,6 +18,7 @@ import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server, within } from "./server";
 import { CHATS, CHATS_SPACE, type Item, type Lists, FOOT, type FootPage, NO_CHATS, VIEW, type Own, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, ownLists, ownSpaces, rootOf, wordsOf } from "./sidebar";
+import { type KeptLaunch, Launcher } from "./launch";
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
@@ -86,6 +87,8 @@ export class Desk extends Store implements Listener {
   private drafts: Record<string, string> = {};
   /** What the owner typed into files of a project and did not save. */
   readonly edits = new Edits(() => this.server, () => this.keep("edits"));
+  /** The scripts that the owner has for themselves, and the apps that folders open in. */
+  readonly launcher: Launcher;
   /** The open files of each session, the one that was changed last at the end. */
   private tabs: Record<string, KeptPanel> = {};
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
@@ -112,6 +115,7 @@ export class Desk extends Store implements Listener {
     this.notices = new Notices(this, host);
     this.prompts = new Prompts(this.server);
     this.manage = new Manage(this);
+    this.launcher = new Launcher(this, () => this.keep("launch"));
     this.dictation = new Dictation(this.server, host, (text) => this.manage.tell(text));
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
@@ -148,8 +152,8 @@ export class Desk extends Store implements Listener {
       }
     };
     // All at once, since the window has nothing to show until then.
-    const [drafts, edits, tabs, own, look] = await Promise.all([
-      read("drafts", {}), read("edits", {}), read("tabs", {}), read("workspaces", this.own),
+    const [drafts, edits, tabs, own, launch, look] = await Promise.all([
+      read("drafts", {}), read("edits", {}), read("tabs", {}), read("workspaces", this.own), read<KeptLaunch>("launch", {}),
       this.host.look((it) => {
         this.withTerminal(!!it.terminal);
         this.withBrowser(it.browser !== false);
@@ -160,6 +164,7 @@ export class Desk extends Store implements Listener {
     // Once there were only the files, by themselves.
     this.tabs = Object.fromEntries(Object.entries(tabs as Record<string, KeptPanel | KeptTabs>).map(([id, it]) => [id, "root" in it ? { files: it } : it]));
     this.own = own;
+    this.launcher.load(launch);
     this.showsTerminal = look.terminal ?? false;
     this.withBrowser(look.browser !== false);
     this.dictation.isKnown = !!look.hears;
@@ -260,7 +265,7 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    const writes = () => this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+    const writes = () => this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own, launch: this.launcher.kept }[file]));
     // Two at once could end the other way around, with the older one kept.
     const now = this.writing.get(file)?.then(writes) ?? writes();
     const over = now.catch(() => {}).then(() => {

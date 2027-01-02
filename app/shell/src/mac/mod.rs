@@ -1,6 +1,7 @@
 //! All of the shell that macOS alone has or wants in its own way. `main.rs` names it `system`, and the Linux app has
 //! a module with the same functions.
 
+pub mod apps;
 pub mod brought;
 pub mod browser;
 pub mod files;

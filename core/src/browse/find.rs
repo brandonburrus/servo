@@ -65,6 +65,13 @@ impl Browse {
         ends.iter().map(only).collect()
     }
 
+    /// Every file that git does not ignore, hidden ones too, by its path from the folder on.
+    #[must_use]
+    pub fn files(&self) -> Vec<String> {
+        let names = self.names(true, false);
+        names.own.files().map(str::to_owned).collect()
+    }
+
     fn names(&self, by_name: bool, ignored: bool) -> Arc<Names> {
         let held = || self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let known = held().as_ref().and_then(|(at, names)| {

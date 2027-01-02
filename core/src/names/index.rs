@@ -161,6 +161,11 @@ impl Index {
         found.next().is_none().then_some(first.path.as_str())
     }
 
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let files = self.entries.iter().filter(|entry| !entry.dir);
+        files.map(|entry| entry.path.as_str())
+    }
+
     /// An index of `paths`, whatever they are called.
     pub(crate) fn of(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut entries: Vec<Entry> = paths

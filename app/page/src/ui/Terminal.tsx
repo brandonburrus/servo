@@ -7,7 +7,6 @@ import { Beside, PickedBar } from "./PickedBar";
 import { OpenLink } from "./Rich";
 import { Tabs } from "./Tabs";
 import { Screen } from "./screen";
-import { launch } from "../model/launch";
 import { RunFoot, ScriptIcon } from "./Launch";
 
 export const Runs = ({ name }: { name: string }) => <span role="img" aria-label={name} style={{ display: "flex" }}><Icon of="SPIN" /></span>;
@@ -19,6 +18,7 @@ export function TerminalPane({ at, terminals, look }: {
   look: string;
 }) {
   const { all, shown } = useStore(terminals);
+  const launch = useStore(at.launch);
   const [naming, setNaming] = useState<Terminal | null>(null);
   return (
     <div className="tpane">
@@ -26,7 +26,7 @@ export function TerminalPane({ at, terminals, look }: {
         label="Terminals" all="All terminals" moves={(from, to) => terminals.move(all.find((it) => String(it.id) === from)!, all.find((it) => String(it.id) === to)!)}
         tabs={all.map((it) => ({
           id: String(it.id), name: it.name, isOn: it === shown, tip: `${it.name}\nDouble-click to rename`,
-          icon: launch.runOf(it) ? <ScriptIcon /> : it.runs ? <Runs name="Running" /> : <Ui of="terminal" size={13} color="var(--dim)" />,
+          icon: launch.runOf(it) ? <ScriptIcon isLive={launch.runOf(it)!.isLive} /> : it.runs ? <Runs name="Running" /> : <Ui of="terminal" size={13} color="var(--dim)" />,
           pick: () => terminals.pick(it), close: () => terminals.close(it), keep: () => setNaming(it),
           ...(it === naming ? {
             named: (name: string | null) => {

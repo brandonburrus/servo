@@ -147,7 +147,7 @@ export function sheet(at: number, sheet: Servo.Sheet): Part[] {
 }
 
 /** A session of 10,000 steps, for `&long`. */
-const isLong = new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("long");
+const isLong = new URLSearchParams(location.search).has("long");
 const long = () => [...ROWS, ...Array.from({ length: 10_000 }, (_, n) => ({ ...ROWS[COMPACTED + 2 + (n % 4)]!, under: COMPACTED + 1 }))];
 
 /** What `servo rpc` says of the steps of a session. */

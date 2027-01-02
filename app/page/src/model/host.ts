@@ -107,6 +107,8 @@ export interface Host {
   readonly panel?: PanelHost;
   /** The shells of the owner, where the app runs on their computer. */
   readonly shells?: Shells;
+  /** The other apps of this computer, where the shell can open a folder in them. */
+  readonly apps?: OwnApps;
   /** The window's own buttons, where the page has to draw them. */
   readonly window?: OwnWindow;
   /** Newer versions of the app, where it can install one by itself. */
@@ -121,6 +123,23 @@ export interface OwnUpdates {
   found(): Promise<string | null>;
   /** Have it installed. It says whether the owner went on with it, and fails with a sentence. */
   install(): Promise<boolean>;
+}
+
+/** An app that can open a folder. */
+export interface OwnApp {
+  /** Where it is, which no other app has. */
+  path: string;
+  name: string;
+  /** The address of its icon, if it has one. */
+  icon: string | null;
+}
+export interface OwnApps {
+  /** The ones that people write and run code in, as far as they are installed, and those at `added`. */
+  list(added: string[]): Promise<OwnApp[]>;
+  /** Open `folder` in the app at `path`, or in the `Finder`. It fails with a sentence. */
+  open(path: string, folder: string): Promise<void>;
+  /** Have the owner choose one, which can be none. */
+  choose(): Promise<OwnApp | null>;
 }
 
 export interface OwnWindow {
@@ -157,4 +176,4 @@ export interface Notice {
   acts: NoticeAct[];
 }
 
-export type StoreFile = "drafts" | "edits" | "tabs" | "workspaces";
+export type StoreFile = "drafts" | "edits" | "tabs" | "workspaces" | "launch";

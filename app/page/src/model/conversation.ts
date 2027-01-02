@@ -37,6 +37,7 @@ import { CHATS, rootOf } from "./sidebar";
 import { Slash } from "./slash";
 import { Spoken } from "./spoken";
 import { Store } from "./store";
+import { Launch } from "./launch";
 import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
@@ -223,6 +224,8 @@ export class Conversation extends Store {
   get terminals(): Terminals | null {
     return this.folder === null ? null : this.shells;
   }
+  /** The scripts of its project, and the other apps its folder opens in. */
+  readonly launch: Launch;
   agents: Servo.AgentInfo[] = [];
   /** Whether the open session has said which agents it has, which it does a moment after it opened. */
   hasListed = false;
@@ -407,6 +410,7 @@ export class Conversation extends Store {
         this.showPanel(true, "Pull requests");
       },
     });
+    this.launch = new Launch(this, desk);
     this.shells = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
     this.hasBrowser(desk.hasBrowser);
   }
@@ -1199,6 +1203,7 @@ export class Conversation extends Store {
   }
   private hasMoved() {
     void this.branches.read();
+    void this.launch.read();
     this.files.touch();
     this.spoken.forget();
     if (this.isNew) this.changes.starts();

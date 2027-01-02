@@ -51,6 +51,7 @@ mod relay;
 mod rpc;
 mod run;
 mod sandbox;
+mod scripts;
 mod secrets;
 mod servo_paths;
 mod sessions;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
@@ -9,7 +9,6 @@ import { useBelow } from "./below";
 import { BranchButton } from "./Branch";
 import { Bar, Coming } from "./Coming";
 import { Icon, Ui } from "./icons";
-import { launch } from "../model/launch";
 import { LaunchButtons, OpenInItem, OpenInMenu } from "./Launch";
 import { JobsButton } from "./JobList";
 import { PullOptions, usePullHere } from "./PullEdit";
@@ -19,13 +18,18 @@ import { MenuItem, SessionItems, useMenuKeys } from "./RowMenu";
 export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
   useStore(desk);
   const jobs = useStore(at.jobs);
+  const { launch } = at;
+  const { open: other } = useStore(launch);
   const pull = usePullHere(at);
-  const [open, setOpen] = useState<"more" | "pull" | "apps" | null>(null);
+  const [open, setOpen] = useState<"more" | "pull" | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const group = useRef<HTMLSpanElement>(null);
   const keys = useMenuKeys<HTMLDivElement>(open === "more");
   useBelow(open === "more", () => button.current, keys.ref);
   const { agent, inspector } = place;
   const item = at.isBlank || !at.session ? null : desk.item(at.session);
+  const canOpen = !inspector && !at.isChat && desk.launcher.canOpen;
+  const isApps = canOpen && other === "apps";
   const hasJobs = !inspector && !jobs.isEmpty;
   const branch = agent && (agent.branch ?? at.branch);
   // An agent has no pull request of its own.
@@ -47,12 +51,10 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
     setOpen("more");
   };
   const pick = (does: () => void) => () => { close(); does(); };
-  const { open: shows } = useStore(launch);
-  useEffect(() => { if (shows === "more" || shows === "apps") { launch.put({ open: null }); setOpen(shows); } else if (shows) setOpen(null); }, [shows]);
   return (
     <>
-      {!inspector && !at.isChat && <LaunchButtons at={at} />}
-      <span className="glass cap grp">
+      {!inspector && launch.isThere && <LaunchButtons at={at} />}
+      <span ref={group} className="glass cap grp">
         {hasJobs && <JobsButton at={at} place={place} />}
         {!agent ? <BranchButton at={at} place={place} /> : branch && (
           <span className="ib still" role="img" title={`The branch it works on: ${spelled(branch)}`} aria-label={`Branch ${branch}`}><Ui of="git-branch" size={15} /></span>
@@ -65,7 +67,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
           ><Icon of="MORE" /></button>
         )}
       </span>
-      {(open === "more" || open === "apps") && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={close} />}
+      {(open === "more" || isApps) && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={() => { close(); if (isApps) launch.shows(null); }} />}
       {item && (
         <div
           {...keys} className={`glass pop tr ${open === "more" ? "on" : ""}`} role="menu" aria-label="More" inert={open !== "more"}
@@ -84,7 +86,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
               <div className="sepl" />
             </>
           )}
-          {!inspector && !at.isChat && <><OpenInItem close={close} others={() => setOpen("apps")} /><div className="sepl" /></>}
+          {canOpen && <><OpenInItem at={at} close={close} others={() => { close(); launch.shows("apps"); }} /><div className="sepl" /></>}
           <SessionItems
             {...{ desk, place, item, close }} isHere
             rename={() => {
@@ -95,7 +97,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
           />
         </div>
       )}
-      <OpenInMenu isOn={open === "apps"} button={() => button.current} close={close} back={() => setOpen("more")} />
+      {canOpen && <OpenInMenu at={at} isOn={isApps} button={() => button.current ?? group.current} {...(item ? { back: () => { launch.shows(null); setOpen("more"); } } : {})} />}
       {open === "pull" && own && <PullOptions at={at} pull={own.pull} close={close} under={() => button.current} />}
     </>
   );

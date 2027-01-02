@@ -395,6 +395,8 @@ export class Shell {
       case "look": return this.look;
       case "prefer": return this.prefers(args.change);
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
+      case "apps": return ["Zed", "Terminal"].map((name) => ({ path: `/Applications/${name}.app`, name, icon: [] }));
+      case "choose_app": return null;
       case "pass_on": {
         if (this.holds) return void this.held.push(args.said);
         const [main, ...others] = this.windows;
@@ -411,7 +413,7 @@ export class Shell {
       // The page is drawn, so the window can show itself.
       case "drawn": return void (this.isSeen = true);
       case "settings_opened": return this.settings;
-      case "open_link": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press": case "close_window":
+      case "open_link": case "open_in": case "reach_canvas": case "reach_sites": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide": case "window_press": case "close_window":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

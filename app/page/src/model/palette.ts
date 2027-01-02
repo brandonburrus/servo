@@ -153,6 +153,8 @@ export class Palette extends Store {
         ...(place.canMakeProject ? [{ ...does("make", "Make this chat a project", "Its own folder, with git", "", () => place.makesProject(true)), icon: "folder" } as const] : []),
         ...(own.isChat ? [] : [does("changes", "Show changes", "", hint("changes"))]),
         ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", hint("terminal"))] : []),
+        ...(own.launch.isThere ? [does("run-script", own.launch.verb, own.launch.chosen?.command ?? "From the project’s files", hint("run-script"))] : []),
+        ...(own.launch.launcher.canOpen && !own.isChat ? [does("open-in", own.launch.launcher.last ? `Open in ${own.launch.launcher.last.name}` : "Open in another app…", "", hint("open-in"))] : []),
         ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", hint("pulls"))] : []),
         ...(own.isChat ? [] : [does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo())]),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),

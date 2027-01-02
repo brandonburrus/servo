@@ -23,6 +23,7 @@ import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, 
 import { tree } from "./scene-tree";
 import { owned } from "./scene-owned";
 import { SETTINGS } from "./scene-settings";
+import { apps, scripts } from "./scene-scripts";
 import { shells } from "./scene-shells";
 import { voice } from "./scene-voice";
 import { widgets } from "./scene-widgets";
@@ -37,7 +38,7 @@ interface Asked {
 function ownWindow(layout: string): OwnWindow {
   const [left, right] = layout.split(":").map((it) => it.split(",").filter(Boolean) as Press[]);
   const own: OwnWindow = { left: left!, right: right!, press: (it) => console.info(it), grows: () => {} };
-  return new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search).has("settings") ? closes(own) : own;
+  return new URLSearchParams(location.search).has("settings") ? closes(own) : own;
 }
 
 /**
@@ -46,13 +47,14 @@ function ownWindow(layout: string): OwnWindow {
  */
 export class SceneHost implements Host {
   private heard: (lines: string[]) => void = () => {};
-  private readonly at = new URLSearchParams((globalThis as { SCENE?: string }).SCENE ?? location.search);
+  private readonly at = new URLSearchParams(location.search);
   private readonly scene: Scene;
 
   /** Whoever draws the scene can lend a browser. */
   readonly chromium = this.at.has("linux") ? undefined! : (window as { chromium?: Chromium }).chromium!;
 
   readonly shells = shells;
+  readonly apps = this.at.has("linux") ? undefined! : apps;
 
   readonly frame = this.at.has("linux") ? undefined! : "/frame.html";
   readonly view = this.at.has("linux") ? undefined! : viewAt("/view.html");
@@ -154,6 +156,8 @@ export class SceneHost implements Host {
     if (automated) return automated;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
+    const scripted = scripts(method, params);
+    if (scripted) return scripted;
     const pulled = this.pulls(method, params as { root?: string; number?: number });
     if (pulled) return pulled;
     switch (method) {

@@ -22,13 +22,28 @@ export interface Shells {
 export interface Drawn {
   /** Whether the keyboard is in it. */
   readonly hasFocus: boolean;
+  /** The command that ended last, and what it printed. */
+  readonly last?: string;
   end(): void;
+}
+
+/** Hears how the command goes that the app gave to a terminal. */
+export interface Follower {
+  shows(bytes: Uint8Array): void;
+  /** Something began to run, which is that command or a later one of the owner's. */
+  begins(): void;
+  /** It ended with this code, if the shell says one. */
+  ends(code: number | null): void;
+  /** Its tab is gone, or its shell. */
+  leaves(): void;
 }
 
 /** A shell that ends so soon after it began has something to say about that. */
 const TOO_SOON = 2_000;
 /** So long after its prompt, a shell has said whether it takes pasted text. A slow prompt says it later. */
 const SAYS_SO = 1_500;
+/** The key that takes away what stands at a prompt, in every shell. */
+const CLEARS = "\x15";
 /** So much of what a command printed goes with a message at most, half from its start and half from its end. */
 export const TEXT_MOST = 64 * 1024;
 
@@ -46,6 +61,7 @@ export class Terminal extends Store {
   drawn: Drawn | null = null;
   /** The owner wants to close it, and something runs in it. */
   isAsked = false;
+  follower: Follower | null = null;
   /** Gets what the shell shows. */
   shows: (bytes: Uint8Array) => void = () => {};
   private pty: Pty | null = null;
@@ -79,14 +95,23 @@ export class Terminal extends Store {
 
   private heard(it: Heard) {
     if (this.isEnded) return;
-    if (it instanceof Uint8Array) return this.shows(it);
+    if (it instanceof Uint8Array) {
+      this.shows(it);
+      return this.follower?.shows(it);
+    }
     if ("over" in it) {
       this.isOver = true;
+      this.follower?.leaves();
       this.runs = null;
       this.isBusy = false;
       // What it said last is there to read.
       if (!this.isTypedIn && Date.now() - this.began < TOO_SOON) this.problem = "The shell ended as soon as it began";
-    } else this.runs = it.runs;
+    } else {
+      // A shell without marks says no more than this.
+      if (!this.isMarked && it.runs && !this.runs) this.follower?.begins();
+      if (!this.isMarked && !it.runs && this.runs) this.follower?.ends(null);
+      this.runs = it.runs;
+    }
     this.says();
   }
   private says() {
@@ -96,9 +121,12 @@ export class Terminal extends Store {
   }
 
   /** What the shell shows got to a mark. */
-  marks(is: "A" | "B" | "C" | "D") {
+  marks(is: "A" | "B" | "C" | "D", code: number | null = null) {
+    const wasBusy = this.isBusy;
     this.isBusy = is === "C";
     if (is !== "C" && is !== "D") return;
+    if (this.isBusy) this.follower?.begins();
+    else if (wasBusy) this.follower?.ends(code);
     this.isMarked = true;
     this.takesPaste = false;
     this.hasPut = false;
@@ -118,6 +146,8 @@ export class Terminal extends Store {
   cantTake = false;
   /** What goes to the prompt once there is one. */
   private waiting: string | null = null;
+  /** Whether that is to run as soon as it is there. */
+  private isToRun = false;
   private waits: ReturnType<typeof setTimeout> | undefined;
   /** Whether nothing runs in it, as far as it says. */
   get isIdle() {
@@ -125,6 +155,21 @@ export class Terminal extends Store {
   }
   /** Put `text` at the prompt, where the owner can read and change it. None of it runs before they press Return. */
   puts(text: string) {
+    this.isToRun = false;
+    this.takes(text);
+  }
+  /** Run `text`, which the owner asked for, in place of what stands at the prompt. */
+  runsNow(text: string) {
+    this.isToRun = true;
+    this.waiting = null;
+    this.takes(text);
+  }
+  /** Leave what was to run, as far as it does not yet. */
+  forgets() {
+    this.waiting = null;
+    clearTimeout(this.waits);
+  }
+  private takes(text: string) {
     this.waiting = this.waiting === null ? text : `${this.waiting}\n${text}`;
     this.cantTake = false;
     this.gives();
@@ -134,10 +179,11 @@ export class Terminal extends Store {
   /** Give what waits to the shell, once its prompt reads what is pasted. Before that, a line break would run what is before it. */
   private gives() {
     if (this.waiting === null || !this.pty || this.isBusy || !this.takesPaste) return;
-    this.pty.write(pasted(this.hasPut ? `\n${this.waiting}` : this.waiting));
+    if (this.isToRun) this.pty.write(`${CLEARS}${pasted(this.waiting)}\r`);
+    else this.pty.write(pasted(this.hasPut ? `\n${this.waiting}` : this.waiting));
     clearTimeout(this.waits);
     this.waiting = null;
-    this.hasPut = true;
+    this.hasPut = !this.isToRun;
     if (!this.cantTake) return;
     this.cantTake = false;
     this.says();
@@ -148,7 +194,7 @@ export class Terminal extends Store {
     if (!this.pty) return void (this.waits = setTimeout(this.givesUp, SAYS_SO));
     const line = cleaned(this.waiting);
     if (!line.includes("\n")) {
-      this.pty.write(line.replace(/\t/g, "  "));
+      this.pty.write(`${this.isToRun ? CLEARS : ""}${line.replace(/\t/g, "  ")}${this.isToRun ? "\r" : ""}`);
       this.waiting = null;
     } else {
       this.cantTake = true;
@@ -175,6 +221,7 @@ export class Terminal extends Store {
   }
   end() {
     this.isEnded = true;
+    this.follower?.leaves();
     clearTimeout(this.waits);
     this.pty?.close();
     this.drawn?.end();
@@ -199,8 +246,8 @@ export class Terminals extends Store {
     return this.all.filter((it) => it.runs !== null);
   }
 
-  plus() {
-    const it = new Terminal((this.last += 1), this.folder(), this.shells, this.hears);
+  plus(folder = this.folder()) {
+    const it = new Terminal((this.last += 1), folder, this.shells, this.hears);
     this.all = [...this.all, it];
     this.pick(it);
   }
@@ -279,8 +326,8 @@ export class Marks {
   private head = "";
 
   /** The places right after each mark in `bytes`. */
-  in(bytes: Uint8Array): { at: number; is: Part }[] {
-    const found: { at: number; is: Part }[] = [];
+  in(bytes: Uint8Array): { at: number; is: Part; code?: number }[] {
+    const found: { at: number; is: Part; code?: number }[] = [];
     let { head } = this;
     for (let at = 0; at < bytes.length; at += 1) {
       // Most of it has none.
@@ -298,9 +345,10 @@ export class Marks {
       } else if (PASTES.startsWith(next)) head = next;
       else if (head.length < START.length) head = START.startsWith(next) ? next : "";
       else if (byte === 0x07 || (byte === 0x5c && head.endsWith("\x1b"))) {
-        // What stands after the letter, such as how the command ended, says nothing here.
+        // Of what stands after the letter only the code counts that a command ended with.
         const is = head[START.length] as Part;
-        if ("ABCD".includes(is)) found.push({ at: at + 1, is });
+        const code = is === "D" ? /^;(\d+)/.exec(head.slice(START.length + 1))?.[1] : undefined;
+        if ("ABCD".includes(is)) found.push({ at: at + 1, is, ...(code ? { code: Number(code) } : {}) });
         head = "";
       } else head = head.endsWith("\x1b") || head.length > 200 ? "" : next;
     }

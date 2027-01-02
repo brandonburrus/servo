@@ -1,11 +1,13 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Chromium, Told } from "../model/browser/views";
-import type { Notice, Standing } from "../model/host";
+import type { Notice, OwnApp, OwnApps, Standing } from "../model/host";
 import type { Brought, PanelHost, Shows } from "../model/quick";
 import type { KeyRefusal } from "../model/shortcut";
 import { TauriHost } from "./tauri";
 import { viewAt } from "./view-at";
+
+type FoundApp = Omit<OwnApp, "icon"> & { icon: number[] };
 
 /** The shell on a Mac, which has a Chromium, canvases, the menu bar, and notices. */
 export class MacHost extends TauriHost {
@@ -21,6 +23,20 @@ export class MacHost extends TauriHost {
   drag(path: string) {
     void invoke("drag", { path }).catch(() => {});
   }
+  /** The page takes a picture only from itself, so each icon gets an address here, once. */
+  private readonly icons = new Map<string, string>();
+  private readonly iconed = ({ icon, ...app }: FoundApp): OwnApp => {
+    if (icon.length && !this.icons.has(app.path)) this.icons.set(app.path, URL.createObjectURL(new Blob([new Uint8Array(icon)], { type: "image/png" })));
+    return { ...app, icon: this.icons.get(app.path) ?? null };
+  };
+  readonly apps: OwnApps = {
+    list: async (added) => (await invoke<FoundApp[]>("apps", { added })).map(this.iconed),
+    open: (path, folder) => invoke<void>("open_in", { path, folder }),
+    choose: async () => {
+      const app = await invoke<FoundApp | null>("choose_app");
+      return app && this.iconed(app);
+    },
+  };
   closeWindow() {
     void invoke("close_window");
   }
