@@ -1880,6 +1880,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -2030,6 +2031,7 @@ fn what_a_command_says_is_a_new_revision() {
             furthest: 0,
             force_stop_shown: false,
             answer_top: None,
+            selected: None,
         });
         let built = app.blocks.len();
         add(app);
@@ -2319,6 +2321,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let settled = app.dirty;
     app.spin();
@@ -3259,6 +3262,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta(" and goes on"));
     assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -3285,6 +3289,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta(" and on"));
     assert!(app.follow, "a reader at the bottom follows the reply");
@@ -3315,6 +3320,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
     app.key(key('u'));
@@ -3360,6 +3366,7 @@ fn a_wheel_notch_moves_two_rows() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     let notch = |kind| MouseEvent {
         kind,
@@ -3416,6 +3423,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.apply(delta("the new reply"));
     assert_eq!(
@@ -4262,6 +4270,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -5607,6 +5616,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     key(&mut app, KeyCode::PageUp);
     assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -5665,6 +5675,7 @@ fn an_upward_scroll_after_a_fold_leaves_follow_from_the_live_bottom() {
 #[test]
 fn an_interrupt_stops_the_turn_throws_the_line_or_leaves() {
     let mut app = app();
+    assert_eq!(app.interrupt(), Action::None, "it asks for a second press");
     assert_eq!(
         app.interrupt(),
         Action::Quit,
@@ -6077,6 +6088,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             furthest: 0,
             force_stop_shown: false,
             answer_top: None,
+            selected: None,
         };
         terminal
             .draw(|frame| {
@@ -7570,6 +7582,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -7598,6 +7611,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         furthest: 0,
         force_stop_shown: true,
         answer_top: None,
+        selected: None,
     });
     app.read_the_box();
     assert_eq!(
@@ -8945,7 +8959,7 @@ fn a_long_answer_folds_until_it_is_opened() {
 }
 
 /// Ctrl+C is one rule in every place: it closes what is on top, stops the turn, throws
-/// the line away, and on an idle empty prompt asks to leave.
+/// the line away, and on an idle empty prompt leaves with a second press.
 #[test]
 fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
@@ -8955,7 +8969,20 @@ fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
     assert_eq!(app.key(ctrl_c), Action::Interrupt);
     app.status = Status::Idle;
     app.input.insert("draft");
+    assert_eq!(app.key(ctrl_c), Action::None, "the line is thrown away");
+    assert_eq!(
+        app.key(ctrl_c),
+        Action::None,
+        "a hasty second one only asks"
+    );
+    assert!(drawn(&mut app, 80, 24).contains("Press Ctrl+C again to quit"));
+    // Another key in between means that the person stays.
+    app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.key(ctrl_c), Action::None);
+    // A terminal that reports the modifier itself does not take the press away.
+    app.key(KeyEvent::from(KeyCode::Modifier(
+        ModifierKeyCode::LeftControl,
+    )));
     assert_eq!(app.key(ctrl_c), Action::Quit);
 
     app.leaving = Some(Leaving::new(crate::leaving::Going {
@@ -9328,6 +9355,7 @@ fn answering(app: &mut App) {
         furthest: 0,
         force_stop_shown: false,
         answer_top: Some(15),
+        selected: None,
     });
 }
 

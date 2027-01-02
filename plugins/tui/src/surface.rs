@@ -1001,6 +1001,10 @@ impl Shared {
         let (text, _) = clipboard::plain(&copying.text);
         match self.copy(&text).await {
             Ok(Copied::Tool(_)) => format!("Copied {what}"),
+            // Short, as the first one has to leave room for what it teaches.
+            Ok(Copied::Terminal) if what == crate::selecting::SELECTION => {
+                "Asked the terminal to copy it".to_owned()
+            }
             Ok(Copied::Terminal) => format!("Asked the terminal to copy {what}"),
             Err(error) => format!("Could not copy {what}: {error}"),
         }
