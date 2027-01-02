@@ -147,3 +147,53 @@ fn what_is_asked_each_time_has_no_lasting_answer() {
     let hidden = upload.redacted(|text| text.replace('/', "~"));
     assert_eq!(hidden.detail().as_deref(), Some("~a, ~b"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_runs_is_waited_for_by_a_session_that_had_one() {
+    let link = BrowserLink::default();
+    let runs = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let lent = Arc::clone(&runs);
+    link.lent_by(move || lent.load(Ordering::SeqCst));
+    let cancel = CancellationToken::new();
+    assert!(!link.is_offered(), "no app ever had this one");
+    let error = open(&link, &cancel).await.expect_err("nothing to wait for");
+    assert!(error.to_string().contains("not running"), "{error}");
+
+    let first = link.attach(Arc::new(Screen::default()));
+    drop(first);
+    assert!(link.is_offered() && !link.is_wanted());
+    let (waits, comes) = tokio::join!(open(&link, &cancel), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(link.is_wanted());
+        link.attach(Arc::new(Screen::default()))
+    });
+    assert_eq!(waits.expect("it runs").stdout, "open");
+    assert!(!link.is_wanted());
+    drop(comes);
+
+    let error = open(&link, &cancel).await.expect_err("nobody opens it");
+    assert!(error.to_string().contains("did not open"), "{error}");
+    let (stopped, ()) = tokio::join!(open(&link, &cancel), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        cancel.cancel();
+    });
+    assert!(
+        stopped
+            .expect_err("stopped")
+            .to_string()
+            .contains("stopped")
+    );
+    assert!(!link.is_wanted());
+
+    runs.store(false, Ordering::SeqCst);
+    assert!(!link.is_offered(), "it is gone with the app");
+}
+
+#[test]
+fn a_session_of_an_app_has_it_before_it_was_open_there() {
+    let link = BrowserLink::default();
+    link.lent_by(|| true);
+    assert!(!link.is_offered());
+    link.is_apps();
+    assert!(link.is_offered());
+}

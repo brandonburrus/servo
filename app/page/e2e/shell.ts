@@ -113,7 +113,11 @@ function noPages() {
   Object.assign(window, {
     chromium: {
       start: async (_: object, hears: typeof heard) => void (heard = hears),
-      open: async ({ tab }: { tab: string }) => heard({ opened: { tab } }),
+      open: async ({ tab }: { tab: string }) => {
+        heard({ opened: { tab } });
+        // A file that the page gives by itself.
+        Object.assign(window, { gives: () => heard({ gives: { tab, id: 2, name: "price-list.pdf", address: "http://localhost:5173/price-list.pdf", size: 48e6 } }) });
+      },
       send: (tab: string, all: string[]) => {
         for (const one of all) {
           const { id, method, params } = JSON.parse(one) as { id: number; method: string; params?: { url?: string } };
@@ -137,7 +141,7 @@ function noPages() {
         const writes = (got: number, is: string) => heard({ writes: { tab, id, got, size: 48e6, is, file: "d1" } });
         if (!isTaken) return writes(0, "stopped");
         writes(12e6, "loading");
-        Object.assign(window, { comes: () => writes(48e6, "done") });
+        Object.assign(window, { comes: () => writes(48e6, "done"), breaks: () => writes(12e6, "stopped") });
       },
       /** Where the page is drawn, over the app. */
       place: (_: string, place: object) => Object.assign(window, { places: [...((window as never as { places?: object[] }).places ?? []), place] }), close: () => {},

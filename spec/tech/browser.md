@@ -29,9 +29,6 @@ with the owner on any site, the command, and that the web interface shows only w
 Everything on this page but these is built:
 
 - Updating the app from the mark for an old Chromium. The app cannot update itself yet (`S726`).
-- Offering to clear a project's browser when its last session is deleted.
-- A download in a tab that the owner opened or holds. It is refused, and only a step of the model can ask for one.
-- Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
 - Measuring the [performance targets](#performance-targets) on a Mac.
 
 ## What the owner sees
@@ -70,7 +67,7 @@ Everything on this page but these is built:
   or `New` on its tab. Only `browser hand-over` opens the panel.
 - **A click of the model leaves a ring** at its place for about a second.
 - **A file that is loading has a row of its own**, over the one under the page: how far it is, with `Cancel`, and then `Show in
-  Finder`. It stays until it is closed or the next one comes.
+  Finder`. It stays until it is closed or the next one comes. What the owner gets in a tab of [their own](#files-for-the-owner) is there too.
 - **What a command took a picture of** is small under its step in the conversation, and large after a click.
 - **An out-of-date Chromium has a mark** with its age, which says what that means. The settings and the question about a site say it too.
 
@@ -121,13 +118,16 @@ browser hand-over <why>               let the owner do something, and wait
 
 ### Which sessions have it
 
-**A session has the command while the Mac app has it open.** One that is started or resumed there has it in its prompt.
+**A session has the command while the Mac app has it open, and a session of the app while the app runs.** One that is started or resumed there has it in its prompt.
 One that the app opens later has it from the next request on, without a reload: its prompt stays, with the provider's cache,
 and [a message after the owner's](agent-loop.md#a-command-that-comes-and-goes) tells the model. When the app goes, a
 message says so in the same way. In any other session the command does not exist, and the prompt does not name it.
 
-- **It works while the app runs.** When the app does not have the session open, it [opens
-  it](canvases.md#between-a-session-and-a-surface) as a preview. When the app does not run, the command fails at once:
+- **It works while the app runs, also in a session that the app closed**, such as one that a job or a timer wakes later. This
+  holds for a session that was started in the app, or that had the browser of one before. The app says with
+  [`browser.lend`](rpc.md#the-browser) that it has a browser. A command that finds no app in the session then waits up to 15
+  seconds, with `wants_browser` in the session's row of `sessions.watch`, and the app opens the session as a preview. That
+  does not count as the owner being there, until they look at it. When the app does not run, the command fails at once:
 
   ```
   $ browser open localhost:5173
@@ -226,7 +226,7 @@ everywhere but on the session's own servers:
 | Copying, cutting, and pasting with keys | Refused everywhere, as the clipboard is the owner's |
 | `eval` | Asked each time, with the whole script |
 | `upload` | Asked each time, with the files. Only files that the model could read itself, everywhere |
-| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB. One that a page begins by itself is refused |
+| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB. One that a page begins by itself is refused. In a tab that the owner opened or holds it is [theirs](#files-for-the-owner) |
 | Camera, microphone, location, notifications, the clipboard, USB, a certificate | Refused, also for the owner |
 | A dialog of the page | Shown to both. Whoever answers first |
 
@@ -253,12 +253,20 @@ The question about the site is where that is decided, so it says so.
 - **The model never moves the keyboard's focus** in the app. Its typing goes to the page, wherever the
   owner is typing.
 
+### Files for the owner
+
+- **A page in a tab that the owner opened or holds gives its files to the owner.** They go to `~/Downloads`, marked as
+  downloaded, in any size. The model is not told.
+- **What follows within 10 seconds of a click, a key, or an address of theirs** loads without a question. For any other the
+  row asks, `The page gives you this by itself`, with `No` and `Download`. While one asks or loads, others that nobody
+  asked for are refused.
+
 ### Tabs that rest
 
 - **A tab that nobody looked at or used for 5 minutes stops**, and after 30 its page is closed. It stays in the row with
   its name, and loads again when the owner looks at it or the model uses it.
 - **One that would lose something goes on**: where something was typed and not sent, where something plays, or which the
-  owner took over from the model.
+  owner took over from the model, or whose file asks or loads.
 - **After a restart of the app all tabs are there like that.** `servo rpc` keeps [their addresses](rpc.md#the-browser)
   below `~/.servo/browser`, which no command can read, since the model does not see a tab that was not shared with it.
   They go with the session.
@@ -304,6 +312,8 @@ its own.
 - **Clearing all of a project gives it a new profile**, because Chromium holds the old one until the app quits. The old folder
   is deleted at once, and what Chromium still wrote there before it starts again. Open pages begin again in the new one.
   One site is cleared by Chromium itself, in all of the profile.
+- **Deleting the last session of a project offers to clear it too**, with its size and how many sites have cookies. The switch
+  is off at first. An archived session counts as one that is left.
 - **Which sites have cookies** is read from Chromium's file with macOS's own `sqlite3`. Chromium writes it up to 30 seconds late.
 - **A session in a worktree** uses its project's.
 - **Nothing is taken over from the owner's browser**, and passkeys and extensions do not work in this
@@ -443,6 +453,7 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 | The Mac app is not running, or quits | The command fails and says so. The tabs [come back](#tabs-that-rest) with their addresses, and load when they are shown or used |
 | A page's process crashes | The tab says so with a button, and the step fails. Other tabs go on |
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
+| The app runs and does not open the session in 15 seconds | The command fails and says so |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
 | The server is not up yet | `open` tries for 10 seconds on the session's own servers, then says that nothing listens |
 | A job ends and another program takes its port | The next connection asks, since it is not the session's any more |

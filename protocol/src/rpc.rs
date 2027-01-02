@@ -71,7 +71,7 @@ pub use branches::{
 pub use browser::{
     AdmitBrowser, BrowserAdmitted, BrowserConfigSite, BrowserProject, BrowserProjects,
     BrowserRefusal, BrowserRefused, BrowserSite, BrowserTab, BrowserTabs, ClearBrowser,
-    ForgetBrowserSite, JobPort, KeepBrowserTabs, ReadBrowserProjects, ReadBrowserTabs,
+    ForgetBrowserSite, JobPort, KeepBrowserTabs, LendBrowser, ReadBrowserProjects, ReadBrowserTabs,
     TakeDownload, TakenDownload,
 };
 pub use described::{
@@ -304,6 +304,7 @@ methods! {
         ReadBrowserTabs => "browser.tabs" -> BrowserTabs,
         KeepBrowserTabs => "browser.keep" -> EmptyResult,
         TakeDownload => "browser.take" -> TakenDownload,
+        LendBrowser => "browser.lend" -> EmptyResult,
         ReadBrowserProjects => "browser.projects" -> BrowserProjects,
         ForgetBrowserSite => "browser.forget" -> EmptyResult,
         ClearBrowser => "browser.clear" -> EmptyResult,
@@ -627,6 +628,9 @@ pub struct Now {
     /// The last thing its owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<LastEvent>,
+    /// Whether a command of it waits for an app with a browser to open it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_browser: bool,
 }
 
 impl Now {
@@ -640,6 +644,7 @@ impl Now {
             surfaces: 0,
             attended: false,
             event: None,
+            wants_browser: false,
         }
     }
 
@@ -649,6 +654,7 @@ impl Now {
         with_surfaces => surfaces: u32,
         with_attended => attended: bool,
         with_event => event: Option<LastEvent>,
+        with_wants_browser => wants_browser: bool,
     );
 }
 

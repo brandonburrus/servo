@@ -412,7 +412,8 @@ Planned with sites and notes: `canvas.site`, a question of the kind `site`, `par
 the config with a narrowing check, `DenyOnly`, that lets a project deny and nothing else.
 
 A session that no surface shows cannot reach one. An app that shows canvases is to keep a locked file with the kinds it can
-show in `~/.servo/run/`, as long as it runs, and a session that finds one is to set `wants` in its row of `sessions.watch`.
+show in `~/.servo/run/`, as long as it runs, and a session that finds one is to set `wants` in its row of `sessions.watch`. The
+[browser](browser.md#which-sessions-have-it) works like that already.
 
 ## Failure modes
 
