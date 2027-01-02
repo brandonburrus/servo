@@ -4043,6 +4043,10 @@ main:has(> .not-found-page) {
 
 /* One column: the tabs and the sidebar move into the menu. */
 @media (max-width: 58.75em) {
+  .wordmark {
+    min-height: 44px;
+  }
+
   :root {
     --header-h: 3.5rem;
     --shell-pad: 16px;
