@@ -115,11 +115,17 @@ test("a click or a key shows something at once, however slow Servo is", { timeou
     await times.menu("search", ".pal");
     await times.press("a letter in the search", ".pal", "m");
     await app.page.press("Escape");
-    await times.click("main", "button", "Automations");
-    await times.click("main", "button", "Workflows");
-    for (const name of ["Memory", "Reflection", "Usage"]) {
+    await times.click(".rf-pages", ".rf-grid");
+    await app.hover(".rf-pages .opt", "Workflows");
+    await times.click(".at-foot", '[aria-label="Pin Workflows"]');
+    await app.page.press("Escape");
+    await times.click("main", ".at-foot button", "Workflows");
+    await app.click('.nfind input');
+    await times.press("a letter in the search of the sidebar", ".side1", "m");
+    await app.page.press("Escape");
+    for (const name of ["Automations", "Memory", "Reflection", "Usage"]) {
       await times.click(".rf-pages", ".rf-grid");
-      await times.click("main", ".rf-pages button", name);
+      await times.click("main", ".rf-pages .opt", name);
     }
     await times.click("main", `[data-id="${first}"]`);
     await times.click(".pop", "button", "More");

@@ -44,7 +44,7 @@ test("without menus the page has the keys, and a terminal keeps those that are f
   inApp({ buttons: RIGHT }, async (app) => {
     const { page } = app;
     await page.press("Control", "k");
-    await app.box('[aria-label="Search"]');
+    await app.box('[aria-label="Search everything"]');
     await page.press("Escape");
     await page.press("Control", ",");
     await asks(app, "open_settings");

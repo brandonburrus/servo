@@ -240,3 +240,21 @@ test("the sidebar is dragged to another width, keeps it, and gets its usual one 
     await page.click({ x: (await edge()) + 2, y: 400 }, 2);
     await app.until("it is as at first", (usual) => document.querySelector("main")!.getBoundingClientRect().left === usual, usual);
   }));
+
+test("what is pinned at the bottom of the sidebar is there again after a start, and a search is not", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.click(".rf-grid");
+    await app.hover(".rf-pages .opt", "Usage");
+    await app.click('[aria-label="Pin Usage"]');
+    await app.page.press("Escape");
+    await app.click(".nfind input");
+    await app.page.type("zebra");
+    await app.gone(SIDEBAR);
+    await app.again();
+    await app.box(".at-foot .at-nav", "Usage");
+    await app.box(SIDEBAR);
+    await app.click(".at-foot .at-nav", "Usage");
+    await app.until("its page is there", () => document.querySelector(".hall, .hin, main")!.textContent!.includes("Usage"));
+  }));
