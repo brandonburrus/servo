@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Attached } from "../src/model/attach";
 import { Files, plainPath } from "../src/model/files";
-import { type Mention, mentionOf, piecesOf, placed, saidIn } from "../src/model/mention";
+import { type Mention, aroundLabel, mentionOf, piecesOf, placed, saidIn } from "../src/model/mention";
 import { namesOf } from "../src/model/names";
 import type { Server } from "../src/model/server";
 import { apartFrom } from "../src/model/typed";
@@ -33,6 +33,12 @@ test("a message that was sent names what went with it", () => {
   expect(names.map((it) => it.mention?.held?.id)).toEqual([undefined, "one", "two", undefined, undefined]);
   const own: Attached = { tag: "@shot.png", name: "shot.png", path: "/else/shot.png", is: "picture" };
   expect(said(saidIn("see @shot.png.", [own])[0]!.mention)).toEqual(said(mentionOf(own)));
+});
+
+test("a name that shows another label keeps its own text", () => {
+  expect(aroundLabel('&"Rate limiter"', "Rate limiter")).toEqual(['&"', '"']);
+  expect(aroundLabel("#12", "#12")).toEqual(["", ""]);
+  expect(aroundLabel("https://github.com/acme/api/pull/12", "#12")).toBeNull();
 });
 
 test("words stay apart from a mention, but for the end of a sentence", () => {

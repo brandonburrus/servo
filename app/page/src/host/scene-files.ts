@@ -38,7 +38,28 @@ const NUMBERS = [
   ["377", "Webhooks give up too early", "closed issue", "completed"],
 ] as const;
 
+/** The sessions of `scene-data.ts` that another one can name. */
+const SESSIONS = [
+  ["Rate limiter", "working", "api", "rate"], ["Nightly import", "saved", "api", "night"], ["Fix flaky login test", "saved", "api", "login"],
+  ["Export invoices as CSV", "needs the user", "billing", "bill"], ["Dependency update", "working", "web", "deps"], ["Docs cleanup", "saved", "docs", "docs"],
+] as const;
+
 /** What a stand-in for Servo says of the files, agents, and issues that a message can name. */
+const LIMITS = `# Limits
+
+Each key can make **100 requests** a minute.
+
+## Over the limit
+
+The answer is \`429\`, with \`Retry-After\` in seconds.
+
+- Wait that long, then try again.
+- A new key doesn't help.
+
+## More
+
+Ask for a higher limit in Settings.
+`;
 export function files(method: string, params: Record<string, unknown>): object | null {
   const typed = String(params.typed ?? params.text ?? "").toLowerCase();
   switch (method) {
@@ -46,8 +67,8 @@ export function files(method: string, params: Record<string, unknown>): object |
       const path = String(params.path);
       if (PATHS.includes(path) && path.endsWith("/")) throw new Problem(`${path} is a folder`, undefined, "invalid");
       if (!PATHS.includes(path)) throw new Error(`there is no ${path}`);
-      const picture = { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
-      const content: Servo.FileContent = path.endsWith(".png") ? picture : { bytes: CODE.length, kind: "text", text: CODE };
+      const picture = { bytes: 48_213, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
+      const content: Servo.FileContent = path.endsWith(".png") ? picture : path.endsWith(".md") ? { bytes: LIMITS.length, kind: "text", text: LIMITS } : { bytes: CODE.length, kind: "text", text: CODE };
       return { name: path.split("/").at(-1)!, path, content } satisfies Servo.FileToAttach;
     }
     case "sessions.blob": return { data_b64: btoa(CHART), bytes: CHART.length } satisfies Servo.BlobPart;
@@ -57,6 +78,12 @@ export function files(method: string, params: Record<string, unknown>): object |
       if (params.kind === "file") {
         const agents = AGENTS.filter(([name]) => name.startsWith(typed)).map(([value, detail]) => ({ value, detail, kind: "agent" }) as const);
         return { rows: [...agents, ...RESOURCES.filter((it) => it.value.includes(typed)), ...PATHS.filter((it) => it.toLowerCase().includes(typed)).map((value) => ({ value }))] } satisfies Servo.Completions;
+      }
+      if (params.kind === "session") {
+        const all = SESSIONS.filter(([title]) => title.toLowerCase().includes(typed.replace(/"/g, "")));
+        const rows = all.filter((it) => params.all || it[2] === "api")
+          .map(([title, state, project, short]) => ({ value: `"${title}"`, label: `"${title}"`, detail: [...(params.all ? [project] : []), state, short].join(" · ") }));
+        return { rows: [...rows, ...(params.all || rows.length === all.length ? [] : [{ value: "", detail: `${all.length - rows.length} more`, kind: "elsewhere" } as const])] } satisfies Servo.Completions;
       }
       if (params.kind === "arguments") return null;
       return { rows: NUMBERS.map(([value, title, detail, state]) => ({ value, label: `#${value}: ${title}`, detail, state })) } satisfies Servo.Completions;

@@ -17,7 +17,7 @@ export function AttachedRow({ at }: { at: Conversation }) {
   const { marks } = at;
   return (
     <Grow show={all.length + marks.length > 0}>
-      <ul aria-label="Attached" style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "3px 3px 9px", margin: 0, listStyle: "none" }}>
+      <ul aria-label="Attached" className="atts" style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: 0, listStyle: "none" }}>
         {marks.map((it, n) => (
           <li key={`#${it.tag}`} className="att in" title={spelled(it.name)}>
             <span className="wnum">{n + 1}</span>
