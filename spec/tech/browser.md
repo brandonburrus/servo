@@ -26,10 +26,9 @@ with the owner on any site, the command, and that the web interface shows only w
 
 ## Not built yet
 
-Everything on this page but these is built:
+Everything on this page but this is built:
 
 - Updating the app from the mark for an old Chromium. The app cannot update itself yet (`S726`).
-- Measuring the [performance targets](#performance-targets) on a Mac.
 
 ## What the owner sees
 
@@ -462,18 +461,27 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-Two were measured, on 2026-12-30 with an ordinary Chromium on a Linux machine with 4 processors in the cloud, where
-`SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in `app/page` does it again: a click to its answer takes 120 ms,
-and `read` of 2,000 buttons 331 ms, of which Chromium takes about 290 for its accessibility tree. That is over the target
-there. No Mac was measured yet.
+Measured on 2027-01-02 on GitHub's Mac (`macos-26`), which is slower than an owner's. Three are over their target there. No
+owner's Mac was measured yet.
+
+| What | On GitHub's Mac |
+|---|---|
+| The first tab after the app started | 6.1 s and 2.7 s the first two times Chromium ever started there, then about 1 s, in 5 starts |
+| A click to its answer | p95 284 ms |
+| `read` of 2,000 buttons | p95 367 ms, over the target. On a Linux machine it was 331 ms, about 290 of it Chromium's own accessibility tree |
+| Added by the proxy | p95 1.0 ms, and 74 ms for the first to a local port, half of them within 43 ms |
+| Memory | No process of Chromium without a tab. With one, 7 processes that count about 630 MB together, in which what they share counts more than once |
+
+`app/shell/test/browser_speed.py` and, for a click and `read`, `SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in
+`app/page` do it again, both in the workflow `mac-browser.yml`.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| The first tab after the app started | p95 at most 2 s | Interface test |
-| A click to its answer, on a page that does nothing slow | p95 at most 400 ms | End-to-end test against Chromium |
+| The first tab after the app started | p95 at most 2 s | `browser_speed.py` |
+| A click to its answer, on a page that does nothing slow | p95 at most 400 ms | `app/page/test/browser.test.ts` |
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
-| Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | Criterion bench |
-| Memory with no tab open | None: Chromium is not started | Interface test |
+| Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | `browser_speed.py` |
+| Memory with no tab open | None: Chromium is not started | `browser_speed.py` |
 | A tab that is not in view for 5 minutes | [Frozen, and unloaded after 30](#tabs-that-rest) | Interface test |
 
 At most 8 tabs are open for each session.
