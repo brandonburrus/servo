@@ -18,5 +18,3 @@
 .lfoot{display:flex;align-items:center;gap:8px;flex:none;min-height:32px;padding:0 4px 0 10px;font-size:13px;line-height:18px}.lfoot .ch{flex:none}
 .lbody{display:flex;flex-direction:column;gap:20px;overflow:auto;min-height:0;margin:0 -22px;padding:2px 22px}.lbody h3{margin:0 14px 8px;font-size:13px;line-height:18px;font-weight:600}.lbody .srow{text-align:left}.lbody button.srow:hover{background:var(--hov)}
 .lcode{font-family:var(--code)!important;font-size:12px!important;font-variant-ligatures:none}
-@container (max-width:600px){header .hist:not(.narrow *){display:flex}}
-.wold{display:none!important}
