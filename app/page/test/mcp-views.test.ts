@@ -11,20 +11,27 @@ type Page = Partial<Servo.McpViewPage>;
 function around(page: Page = {}) {
   const ask = vi.fn(async (method: string, _: object): Promise<object> => (method === "mcp_view.get" ? { html: "<p>", arguments: { a: 1 }, result: { content: [] }, ...page } : method === "mcp_view.list" ? { pinned: [] } : { result: { ok: method } }));
   const reachesSites = vi.fn(async () => {});
-  return { ask, reachesSites, puts: vi.fn(), fails: vi.fn(), host: () => ({ reachesSites }) };
+  return { ask, open: vi.fn(async () => {}), reachesSites, puts: vi.fn(), fails: vi.fn(), host: () => ({ reachesSites }) };
 }
 const viewsIn = (it: ReturnType<typeof around>) => new McpViews(it as never);
 
 /** What the window hears, which there is none of here. */
 let hears: ((event: object) => void)[] = [];
+let watches: [string, (event: object) => void][] = [];
+/** What the keyboard does in the window. */
+const happens = (name: string, event: object) => watches.forEach(([one, act]) => one === name && act(event));
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  vi.stubGlobal("window", { addEventListener: (_: string, it: never) => hears.push(it), removeEventListener: (_: string, it: never) => (hears = hears.filter((one) => one !== it)) });
-  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("window", {
+    addEventListener: (name: string, it: never) => (name === "message" ? hears.push(it) : watches.push([name, it])),
+    removeEventListener: (_: string, it: never) => { hears = hears.filter((one) => one !== it); watches = watches.filter(([, one]) => one !== it); },
+  });
+  vi.stubGlobal("document", { activeElement: null, hasFocus: () => true });
   vi.stubGlobal("navigator", { language: "en-US" });
 });
 afterEach(() => {
   hears = [];
+  watches = [];
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -33,7 +40,7 @@ afterEach(() => {
 function plays(seat: Seat) {
   const heard: { id?: number; method?: string; params?: object; result?: unknown; error?: { code: number; message: string } }[] = [];
   const contentWindow = { postMessage: (it: object) => heard.push(it) };
-  const frame = { contentWindow, clientWidth: 800, clientHeight: 300 };
+  const frame = { contentWindow, clientWidth: 800, clientHeight: 300, blur: vi.fn() };
   seat.takes(frame as never, LOOK);
   const says = (data: object, source: object = contentWindow) => hears.forEach((it) => it({ source, data }));
   let last = 0;
@@ -59,7 +66,7 @@ async function shown(to = around(), it = facts("v1")) {
 
 test("a view hears where it is, what its tool was given, and what came of it, and then shows", async () => {
   const { seat, page, begun } = await shown();
-  expect(page.heard[0]).toEqual({ html: "<p>", theme: "dark" });
+  expect(page.heard[0]).toEqual({ html: "<p>", theme: "dark", key: expect.any(String) });
   expect(begun.result).toMatchObject({ protocolVersion: "2026-01-26", hostContext: { theme: "dark", displayMode: "inline", containerDimensions: { width: 800 }, availableDisplayModes: ["inline", "fullscreen"] } });
   expect(page.heard.slice(2).map((it) => [it.method, it.params])).toEqual([["ui/notifications/tool-input", { arguments: { a: 1 } }], ["ui/notifications/tool-result", { content: [] }]]);
   expect([seat.stage, seat.height, seat.canFill]).toEqual(["there", 241, true]);
@@ -70,7 +77,7 @@ test("a view hears where it is, what its tool was given, and what came of it, an
   expect(page.heard.slice(length).map((it) => it.method)).toEqual(["ui/notifications/host-context-changed"]);
   seat.ends();
   expect(page.heard.at(-1)).toMatchObject({ method: "ui/resource-teardown" });
-  expect(hears).toEqual([]);
+  expect([hears, watches]).toEqual([[], []]);
 });
 
 test("only its own frame is heard, and no height is too much", async () => {
@@ -114,17 +121,84 @@ test("what it wants the model to know goes with one message, the last of it", as
   await page.asks("ui/update-model-context", { content: [{ type: "text", text: "one" }] });
   await page.asks("ui/update-model-context", { structuredContent: { chosen: 2 } });
   const all = views.taken();
-  expect(all).toEqual([{ from: "mcp-errors", text: '{"chosen":2}' }]);
+  expect(all.map((it) => it.text)).toEqual([{ from: "mcp-errors", text: '{"chosen":2}' }]);
   expect(views.taken()).toEqual([]);
   // A message that did not go gives it back, unless the view has said more.
   views.back(all);
   expect(views.taken()).toEqual(all);
   await page.asks("ui/update-model-context", { content: [{ type: "text", text: "three" }] });
   views.back(all);
-  expect(views.taken()).toMatchObject([{ text: "three" }]);
+  expect(views.taken()).toMatchObject([{ text: { text: "three" } }]);
   await page.asks("ui/update-model-context", { content: [{ type: "text", text: "four" }] });
   await page.asks("ui/update-model-context", { content: [] });
-  expect(views.taken()).toEqual([]);
+  // That it says nothing more is newer too, and another view of the server has words of its own.
+  views.says(facts("v2", "other"), "five");
+  views.back([...all, { of: "errors other", text: { from: "mcp-errors", text: "older" } }, { of: "errors third", text: { from: "mcp-errors", text: "six" } }]);
+  expect(views.taken().map((it) => it.text.text).sort()).toEqual(["five", "six"]);
+});
+
+test("the keyboard goes back from a view that took it, and stays where the owner went", async () => {
+  const { page, seat } = await shown();
+  const at = document as { activeElement: unknown };
+  const field = { isConnected: true, focus: vi.fn() };
+  const takes = () => {
+    happens("focusout", { target: field });
+    at.activeElement = page.frame;
+    happens("blur", { target: window });
+  };
+  takes();
+  page.says({ pressed: "a guess" });
+  expect((await page.asks("ui/request-display-mode", { mode: "fullscreen" })).result).toEqual({ mode: "inline" });
+  vi.advanceTimersByTime(60);
+  expect(field.focus).toHaveBeenCalledTimes(1);
+  // With a press, which its frame tells.
+  takes();
+  page.says({ pressed: (page.heard[0] as unknown as { key: string }).key });
+  vi.advanceTimersByTime(60);
+  expect(field.focus).toHaveBeenCalledTimes(1);
+  // Later, when the owner was elsewhere, it is taken again.
+  happens("focusin", { target: field });
+  vi.advanceTimersByTime(1000);
+  takes();
+  vi.advanceTimersByTime(60);
+  expect(field.focus).toHaveBeenCalledTimes(2);
+  happens("keydown", { key: "Tab" });
+  takes();
+  vi.advanceTimersByTime(60);
+  expect(field.focus).toHaveBeenCalledTimes(2);
+  happens("focusin", { target: field });
+  vi.advanceTimersByTime(1000);
+  happens("blur", { target: window });
+  vi.advanceTimersByTime(60);
+  expect(page.frame.blur).toHaveBeenCalledTimes(1);
+  // One that goes on with it is stopped.
+  expect(seat.stage).toBe("there");
+  takes();
+  vi.advanceTimersByTime(60);
+  expect(seat.stage).toBe("failed");
+  seat.ends();
+});
+
+test("a view never opens a session, and what the owner does with one does", async () => {
+  const to = around();
+  const views = viewsIn(to);
+  views.presses(facts("v1"));
+  const seat = views.seat(facts("v1"));
+  await seat.begins();
+  expect(to.open).toHaveBeenCalledTimes(1);
+  views.begins();
+  await views.seat(facts("v2")).begins();
+  expect(to.open).toHaveBeenCalledTimes(1);
+  const page = plays(seat);
+  let done = (_: object) => {};
+  to.ask.mockImplementationOnce(() => new Promise((it) => (done = it)));
+  const call = page.asks("tools/call", { name: "resolve" });
+  expect(views.isBusy).toBe(true);
+  done({ result: {} });
+  await call;
+  expect(views.isBusy).toBe(false);
+  views.ends();
+  expect([views.isLive, views.isOpened("v1")]).toEqual([false, false]);
 });
 
 test("a link is a question, one at a time", async () => {
@@ -146,6 +220,8 @@ test("a view gets the whole window only from where the owner is, and gives it ba
   const { page, views, seat } = await shown();
   expect((await page.asks("ui/request-display-mode", { mode: "fullscreen" })).result).toEqual({ mode: "inline" });
   (document as { activeElement: unknown }).activeElement = page.frame;
+  expect((await page.asks("ui/request-display-mode", { mode: "fullscreen" })).result).toEqual({ mode: "inline" });
+  page.says({ pressed: (page.heard[0] as unknown as { key: string }).key });
   expect((await page.asks("ui/request-display-mode", { mode: "fullscreen" })).result).toEqual({ mode: "fullscreen" });
   seat.looks(null, "fullscreen");
   page.tells("ui/notifications/size-changed", { height: 900 });
@@ -218,18 +294,24 @@ test("a pin is there at once, its newest page takes the place, and one that Serv
   expect([views.front?.id, views.isMinimized]).toEqual(["v1", false]);
   views.changes({ pinned: [facts("v3"), facts("v2", "release", "deploy")] });
   expect(views.front?.id).toBe("v3");
+  await vi.waitFor(() => expect(to.ask).toHaveBeenCalledTimes(2));
   to.ask.mockRejectedValueOnce(new Error("no"));
   views.pins(facts("v3"), false);
   expect(views.pinned).toHaveLength(1);
   await vi.waitFor(() => expect(to.fails).toHaveBeenCalledTimes(1));
   expect(views.pinned).toHaveLength(2);
+  // When the session closes they fold, until the owner wants them.
+  views.begins();
+  expect(views.isUp).toBe(true);
   views.ends();
-  expect(views.front).toBeNull();
+  expect([views.front?.id, views.isUp]).toEqual(["v3", false]);
+  views.minimizes(false);
+  expect(views.isUp).toBe(true);
   // An older one opens and folds again.
-  views.presses(facts("v1"));
-  expect(views.isOpened("v1")).toBe(true);
-  views.presses(facts("v1"));
-  expect(views.isOpened("v1")).toBe(false);
+  views.presses(facts("v8", "other"));
+  expect(views.isOpened("v8")).toBe(true);
+  views.folds(facts("v8", "other"));
+  expect(views.isOpened("v8")).toBe(false);
 });
 
 test("the frame of a view has the same policy on the web as in the Mac app, and names its sites", () => {

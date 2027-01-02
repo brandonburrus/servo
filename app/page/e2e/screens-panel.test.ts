@@ -145,7 +145,13 @@ test("a canvas, what went wrong in one, the ones that were closed, and the quest
 
 test("the view of an MCP server, in the whole window, pinned, and what it asks for", async () => {
   const isThere = () => !!document.querySelector(".mvp iframe") && !document.querySelector(".mvc");
-  await open("scene=views");
+  // A session that is only looked at is not open, so its views are lines until one is pressed.
+  const opens = async (scene: string, lines = 1) => {
+    await open(scene);
+    await until("the lines are there", lines === 1 ? () => document.querySelectorAll("button.mvf").length === 1 : () => document.querySelectorAll("button.mvf").length === 2);
+    await page.run(() => [...document.querySelectorAll<HTMLElement>("button.mvf")].at(-1)!.click());
+  };
+  await opens("scene=views");
   await until("the view is drawn", isThere);
   await isLevel("a view");
   await click('.mv button[aria-label="Show in the whole window"]');
@@ -155,22 +161,23 @@ test("the view of an MCP server, in the whole window, pinned, and what it asks f
   await click('button[aria-label="Pin above the message field"]');
   await until("the view is docked", () => !!document.querySelector(".mvd .mvds iframe"));
   await isLevel("a pinned view");
-  await open("scene=viewstwo&pinned=errors,release");
+  await opens("scene=viewstwo&pinned=errors,release", 2);
   await until("the views are drawn", isThere);
   await isLevel("two pinned views");
   await click('.mvd [role="tab"]', "Errors");
   await isLevel("the other pinned view");
   await click('.mvd button[aria-label="Minimize"]');
   await isLevel("pinned views out of the way");
-  await open("scene=viewsagain");
+  await opens("scene=viewsagain", 2);
   await until("the newer view is drawn", isThere);
-  await click("button.mvf");
+  // It is over the part that is in view.
+  await page.run(() => document.querySelector<HTMLElement>("button.mvf")!.click());
   await until("the older one opens", () => document.querySelectorAll(".mvp iframe").length === 2 && !document.querySelector(".mvc"));
   await isLevel("an older view");
   await open("scene=viewsask&pinned=errors");
   await isLevel("a view that wants something done");
-  await open("scene=views&sites");
+  await opens("scene=views&sites");
   await isLevel("a view that wants a site");
-  await open("scene=views&broken");
+  await opens("scene=views&broken");
   await isLevel("a view that did not load");
 });

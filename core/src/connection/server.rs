@@ -1349,10 +1349,15 @@ impl Served {
                     Views::of(&shared.frontend, &session)?.allow_sites(&said)
                 })
             }
-            CallFromMcpView::METHOD => self.run(id, params, |call: CallFromMcpView| async move {
-                let left = shared.ready().await.host;
-                Views::of(&left.frontend, &left.session)?.call(call).await
-            }),
+            // What a server was asked to change is in the log, also when the client has left.
+            CallFromMcpView::METHOD => match parsed::<CallFromMcpView>(params) {
+                Ok(call) => self.own::<CallFromMcpView, _>(id, async move {
+                    let left = shared.ready().await.host;
+                    let made = async { Views::of(&left.frontend, &left.session)?.call(call).await };
+                    made.await.map_err(|error| RpcError::failed(&error))
+                }),
+                Err(error) => Some(answered::<CallFromMcpView>(id, Err(error))),
+            },
             ReadForMcpView::METHOD => self.run(id, params, |asked: ReadForMcpView| async move {
                 Views::of(&shared.frontend, &session)?.fetch(asked).await
             }),

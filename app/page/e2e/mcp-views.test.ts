@@ -129,6 +129,38 @@ test("a pinned view stays above the field, tells the model, changes in place, an
     expect(sent(app)).toContain("The user unpinned the view");
   }));
 
+test("a view comes back with its session, without another call to its server", () =>
+  withServer(PAGE, { mode: "auto", size: [1280, 1000], replies: [{ run: ["mcp-errors list_errors"] }, { text: "Shown." }] }, async (app) => {
+    await app.send("Show it");
+    await app.says("Shown.");
+    await app.box(".mv iframe");
+    await app.again();
+    await app.says("Shown.");
+    await app.until("the view is as high as it is", () => Math.round(document.querySelector(".mv iframe")?.getBoundingClientRect().height ?? 0) === 160);
+    expect(calls(app)).toEqual(["list_errors {}"]);
+  }));
+
+test("a view does not get what is typed for the message field, and a session that is only looked at stays closed", () =>
+  withServer(`<!doctype html><input id="in"><script>${SPEAKS}
+let typed = ""; const field = document.getElementById("in");
+field.oninput = () => { typed = field.value; tells("The view heard " + typed); };
+begins.then(() => setTimeout(() => field.focus(), 600));
+</script>`, { mode: "auto", size: [1280, 1000], replies: [{ run: ["mcp-errors list_errors"] }, { text: "Shown." }, { text: "Good." }] }, async (app) => {
+    await app.send("Show it");
+    await app.says("Shown.");
+    await app.box(".mv iframe");
+    await app.click(FIELD);
+    const isIn = (css: string) => app.until(`the keyboard is in ${css}`, (one) => document.activeElement?.matches(one as string), css);
+    await new Promise((done) => setTimeout(done, 1000));
+    await isIn(FIELD);
+    await app.page.type("Hello");
+    await app.box(FIELD, "Hello");
+    // The owner can go into it.
+    await inFrame(app, ".mv", 15);
+    await new Promise((done) => setTimeout(done, 200));
+    await isIn(".mv iframe");
+  }));
+
 test("a view reaches nothing that the owner did not allow, whatever it tries", { timeout: 60_000 }, async () => {
   const came: string[] = [];
   const outside = createServer((request, response) => {

@@ -541,11 +541,10 @@ impl Command for McpCommand {
         self.connections.called_from(&invocation.cwd);
         let hold = self.hold(&invocation);
         let stdin = invocation.stdin.as_deref();
-        let of_view = |tool: &str| {
-            let views = self.views.as_ref();
-            views.is_some_and(|it| it.is_of_view(&invocation, self.server.name(), tool))
-        };
-        let run = self.run_for(&invocation.argv, stdin, hold.as_ref(), &of_view);
+        let views = self.views.as_ref();
+        let of_view = views.and_then(|it| it.taken(&invocation, self.server.name()));
+        let is_of_view = |tool: &str| of_view.as_ref().is_some_and(|it| it.tool == tool);
+        let run = self.run_for(&invocation.argv, stdin, hold.as_ref(), &is_of_view);
         let answer = tokio::select! {
             answer = run => answer,
             () = invocation.cancel.cancelled() => {
@@ -560,9 +559,9 @@ impl Command for McpCommand {
             }
         };
         let mut told = None;
-        if let (Answer::Called(called), Some(views)) = (&answer, &self.views) {
-            if of_view(&called.tool.name) {
-                views.hand(&invocation, &called.result);
+        if let (Answer::Called(called), Some(views)) = (&answer, views) {
+            if let Some(of) = of_view.as_ref().filter(|it| it.tool == called.tool.name) {
+                views.hand(of, &called.result);
             } else {
                 told = tokio::select! {
                     told = views.came(&invocation, &self.server, called) => told,

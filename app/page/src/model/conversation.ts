@@ -8,7 +8,7 @@ import { type Ask, type Choice, type Question, type Rule, type Step, answerWith,
 import { toldIn } from "./told";
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Canvases } from "./canvases";
-import { McpViews } from "./mcp-views";
+import { McpViews, type Words } from "./mcp-views";
 import { Changes, withoutSession } from "./changes";
 import type { Desk, Handoff } from "./desk";
 import { CommandEdits, callsIn } from "./command-edits";
@@ -77,7 +77,7 @@ interface Letter {
   /** What the owner marked on a page for it. The text says what they said about each. */
   marks: Mark[];
   /** What views of MCP servers want the model to know with it. */
-  views: Servo.OutsideText[];
+  views: Words[];
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
@@ -314,7 +314,11 @@ export class Conversation extends Store {
   });
   /** The views of MCP servers. What an agent of it was shown has only a line. */
   readonly mcpViews: McpViews = new McpViews({
-    ask: this.inSession.ask,
+    ask: async (method, params) => {
+      if (!this.handle) throw new Problem("This session is not open");
+      return this.server.askIn(this.handle, method, params);
+    },
+    open: () => this.open(),
     host: () => this.desk.host,
     puts: (words) => this.puts(words),
     fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
@@ -1182,7 +1186,7 @@ export class Conversation extends Store {
     if ([...this.within.values()].some((it) => it.viewers || it.isSending)) return;
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
-    if (this.browser?.isUsed) return;
+    if (this.browser?.isUsed || this.mcpViews.isBusy) return;
     if (this.asks.length || this.waitsLater.length || this.review || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
@@ -2218,7 +2222,7 @@ export class Conversation extends Store {
       this.pictures.put(`sha256:${taken.sha256}`, it);
     }
     const { beside: marked, pictures } = loadFor(marks);
-    const beside = [...marked, ...printed, ...views];
+    const beside = [...marked, ...printed, ...views.map((it) => it.text)];
     for (const { name, data } of pictures) {
       const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
       attachments.push(taken.attachment_id);

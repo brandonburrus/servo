@@ -90,7 +90,11 @@ export function McpViewCard({ at, block }: { at: Conversation; block: Servo.Bloc
   const isNewest = useNewest(at, facts);
   const host = views.around.host();
   const isPinned = views.isPinned(facts);
-  const isOpen = !at.inside && !!host.view && !isPinned && (isNewest || views.isOpened(facts.id));
+  const canOpen = !at.inside && !!host.view && !isPinned && (isNewest || views.isOpened(facts.id));
+  // One that is there stays when the session closes. Otherwise the owner opens it, and the session with it.
+  const was = useRef(false);
+  const isOpen = canOpen && (views.isLive || was.current || views.isOpened(facts.id));
+  was.current = isOpen;
   const seat = useSeat(views, facts, isOpen);
   const canFill = useCanFill(seat);
   const isWhole = isOpen && views.whole === facts.id;
@@ -100,14 +104,14 @@ export function McpViewCard({ at, block }: { at: Conversation; block: Servo.Bloc
       {!isOpen ? (
         at.inside || !host.view ? <span className="mvf"><Name of={facts} /></span>
         : (
-          <button type="button" className="mvf" title={isPinned ? "It is pinned above the message field" : "Open this older view"} onClick={() => views.presses(facts)}>
+          <button type="button" className="mvf" title={isPinned ? "It is pinned above the message field" : isNewest ? "Open this view" : "Open this older view"} onClick={() => views.presses(facts)}>
             {isPinned ? <Ui of="pin" size={14} color="var(--dim)" /> : <Icon of="CHEV" />}<Name of={facts} />
           </button>
         )
       ) : isWhole ? null : (
         <header>
           <Name of={facts} /><span style={{ flex: 1 }} />
-          {!isNewest && <button type="button" className="ib" aria-label="Fold" title="Fold" onClick={() => views.presses(facts)}><Ui of="chevron-up" size={15} /></button>}
+          {!isNewest && <button type="button" className="ib" aria-label="Fold" title="Fold" onClick={() => { was.current = false; views.folds(facts); }}><Ui of="chevron-up" size={15} /></button>}
           {isNewest && <button type="button" className="ib" aria-label="Pin above the message field" title="Pin above the message field" onClick={() => views.pins(facts, true)}><Ui of="pin" size={15} /></button>}
           {canFill && <Wide press={() => views.fills(facts.id)} />}
         </header>
@@ -153,7 +157,7 @@ export function McpDock({ at, isAsking }: { at: Conversation; isAsking: boolean 
   const views = useStore(at.mcpViews);
   const host = views.around.host();
   const { pinned, front } = views;
-  const isOpen = !views.isMinimized && !isAsking;
+  const isOpen = views.isUp && !isAsking;
   const [canFill, setCanFill] = useState<string | null>(null);
   if (!front || !host.view) return null;
   const wholeOne = pinned.find((it) => it.id === views.whole);

@@ -365,12 +365,15 @@ The `mcp` plugin keeps it (`plugins/mcp/src/views.rs`), and it is no canvas: it 
 | `ui/message` | Puts its text into the message field, at most once in 2 seconds. It starts no turn |
 | `ui/update-model-context` | Sends the last one with the owner's next message, as [text from elsewhere](protocols.md#event-schema) with the server's name |
 | `ui/open-link`, or a click on a link | Shows the whole address, and opens it in the owner's browser after a yes |
-| `ui/request-display-mode` | Gives it the whole window, or takes it back, when the owner last clicked in it. Never a window of its own |
+| `ui/request-display-mode` | Gives it the whole window, or takes it back, when the owner went into it with a press or Tab. Never a window of its own |
 | Camera, microphone, location, clipboard, sampling, downloads, frames inside | Refuses |
 
 It gets what its tool was called with and the whole answer, the app's colors, sizes, and fonts under the standard's names, and word of a change of
 theme, width, or mode. `ui/resource-teardown` is sent when it folds, is pinned, or is unpinned, and its frame stays 400 milliseconds for it. It is not
 sent when the owner leaves the session.
+
+**A view does not get the keyboard by itself**, since it would get what the owner types for the message field. It goes back to where it was after 60
+milliseconds, and a view that takes it a fourth time is stopped.
 
 ### Sites of a view
 
@@ -393,12 +396,17 @@ A view can press its own buttons, so a call from it is worth no more than one fr
 - **While nobody is there** it follows `session.on_ask_detached`.
 - **A call that may change something is in the log**, and the conversation shows it as a line. One that the server tags as read-only is not, because a view can
   refresh itself every few seconds.
-- **A view has 4 calls running at once**, and 60 in a minute. Its arguments are at most 100 KB.
+- **A call goes on when the app leaves**, so the log has what came of it.
+- **A view has 4 calls running at once**, and 60 in a minute. Its arguments are at most 100 KB. Of reads it has 16 at once, and 240 in a minute.
 
 ### What is kept
 
 Each view's page, arguments, and answer are in `<session>/plugins/mcp/views/`, so it comes back with its session without a call to the server. It is at most
-10 MB for a page, 20 MB for a view, and 100 MB for a session, where the oldest go first.
+10 MB for a page, 20 MB for a view, and 100 MB for a session, where the oldest go first. A fork has the conversation and not these, so its older views
+did not load.
+
+**A session that is only looked at is not started for its views.** They are lines until the owner presses one, and the pinned ones are folded. A view
+never opens a session that has closed.
 
 | Call | From | Holds | Answer |
 |---|---|---|---|

@@ -198,7 +198,7 @@ impl Setup {
 
     async fn call(&self, tool: &str, arguments: Value) -> Result<Value> {
         let arguments = arguments.as_object().unwrap().clone();
-        let call = CallFromMcpView::new("v1", tool, arguments);
+        let call = CallFromMcpView::new("s-v1", tool, arguments);
         let answer = self.views.call(self.ctx(), call).await;
         answer.map(|it| it.result)
     }
@@ -217,9 +217,9 @@ async fn a_tool_with_a_page_is_shown_and_the_model_hears_so() {
     let (code, out, err) = it.run("list_errors").await;
     assert_eq!((code, err.as_str()), (0, SEEN));
     assert!(out.starts_with("3 errors\n"), "{out}");
-    let shown = json!({"shown": {"id": "v1", "server": "errors", "tool": "list_errors", "title": "List errors"}});
+    let shown = json!({"shown": {"id": "s-v1", "server": "errors", "tool": "list_errors", "title": "List errors"}});
     assert_eq!(*locked(&it.recorded), [shown]);
-    let page = it.read("v1").await.unwrap();
+    let page = it.read("s-v1").await.unwrap();
     assert_eq!(page.html, "<p>Errors, and [hidden]");
     assert_eq!(page.result["structuredContent"]["by"], "[hidden]");
     assert_eq!(page.tool["name"], "list_errors");
@@ -227,7 +227,7 @@ async fn a_tool_with_a_page_is_shown_and_the_model_hears_so() {
     assert_eq!(page.sites.unwrap().is_allowed, None);
     // A tool without one says nothing more.
     assert_eq!(it.run("echo --text a").await.2, "");
-    assert!(it.read("v2").await.is_err());
+    assert!(it.read("s-v2").await.is_err());
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn a_page_that_does_not_come_can_be_tried_again() {
     assert_eq!((code, err.as_str()), (0, ""));
     assert!(out.starts_with("3 errors"), "{out}");
     assert_eq!(locked(&it.recorded).len(), 1);
-    let why = it.read("v1").await.unwrap_err();
+    let why = it.read("s-v1").await.unwrap_err();
     assert!(why.message().contains("ui://gone"), "{why}");
 }
 
@@ -288,15 +288,65 @@ async fn a_button_runs_a_line_that_the_rules_can_read() {
     );
     assert_eq!(line.view, Some(AskingView::new("List errors", "errors")));
     assert!(!line.own.exists());
+    // A command of the model can see the folder, and never the token by it.
+    assert!(!line.own.ends_with(&line.env[0].1));
     let called = json!({"called": {"title": "List errors", "server": "errors", "tool": "resolve"}});
     assert_eq!(locked(&it.recorded)[1], called);
     // What a view calls shows no view of its own.
     it.call("list_errors", json!({})).await.unwrap();
-    assert!(it.read("v2").await.is_err());
+    assert!(it.read("s-v2").await.is_err());
     // Nobody else can be taken for it.
     let mut other = Invocation::new(vec!["resolve".to_owned()], it.temp.path().to_owned());
     other.env = line.env.into_iter().collect();
-    assert!(!it.views.is_of_view(&other, "errors", "resolve"));
+    assert!(it.views.taken(&other, "errors").is_none());
+}
+
+#[tokio::test]
+async fn one_command_alone_is_taken_for_the_call_of_a_view() {
+    let it = Setup::new();
+    let waiting = Waiting {
+        server: "errors".to_owned(),
+        tool: "resolve".to_owned(),
+        is_taken: false,
+        result: None,
+    };
+    locked(&it.views.calls)
+        .waiting
+        .insert("t".to_owned(), waiting);
+    let mut call = Invocation::new(vec!["resolve".to_owned()], it.temp.path().to_owned());
+    assert!(it.views.taken(&call, "errors").is_none());
+    call.env.insert(CALL_ENV.to_owned(), "t".to_owned());
+    assert!(it.views.taken(&call, "deploy").is_none());
+    assert_eq!(it.views.taken(&call, "errors").unwrap().tool, "resolve");
+    assert!(it.views.taken(&call, "errors").is_none());
+}
+
+#[test]
+fn the_first_page_of_a_view_stays_and_a_fork_names_its_own_otherwise() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = |session: &str| {
+        let folder = temp.path().join(session);
+        Store::open(&SessionId::from(session), folder).unwrap()
+    };
+    let given = Given::default();
+    let facts = || McpViewFacts::new("", "errors", "list_errors", "Errors");
+    let mut first = store("a");
+    let id = first.add(facts(), "ui://errors", &given).unwrap().id;
+    let page = |site: &str| apps::Page {
+        html: site.to_owned(),
+        sites: {
+            let mut sites = McpViewSites::default();
+            sites.connect = vec![site.to_owned()];
+            sites
+        },
+        ..apps::Page::default()
+    };
+    first.paged(&id, page("https://a.example")).unwrap();
+    first.paged(&id, page("https://b.example")).unwrap();
+    assert_eq!(first.get(&id).unwrap().sites.connect, ["https://a.example"]);
+    let mut fork = store("b");
+    fork.add(facts(), "ui://errors", &given).unwrap();
+    assert!(fork.get(&id).is_err());
 }
 
 #[tokio::test]
@@ -322,22 +372,28 @@ async fn a_view_hears_why_its_call_came_to_nothing() {
 #[tokio::test(start_paused = true)]
 async fn a_view_has_a_pace() {
     let it = Setup::new();
-    let view = (SessionId::from("s"), "v1".to_owned());
-    let over = |it: &Setup| locked(&it.views.calls).paces.get_mut(&view).unwrap().1 = 0;
-    for _ in 0..CALLS_AT_ONCE {
-        it.views.pace(&view).unwrap();
+    for (ask, at_once, a_minute, what) in [
+        (Ask::Call, CALLS_AT_ONCE, CALLS_A_MINUTE, "calls"),
+        (Ask::Read, READS_AT_ONCE, READS_A_MINUTE, "reads"),
+    ] {
+        let pace = || {
+            let asker = (SessionId::from("s"), "s-v1".to_owned(), ask);
+            it.views.pace(asker)
+        };
+        let out: Vec<_> = (0..at_once).map(|_| pace().unwrap()).collect();
+        let why = pace().err().unwrap();
+        let most = format!("a view has at most {at_once} {what} at once");
+        assert_eq!(why.message(), most);
+        drop(out);
+        for _ in at_once..a_minute {
+            pace().unwrap();
+        }
+        let why = pace().err().unwrap();
+        let most = format!("a view has at most {a_minute} {what} in a minute");
+        assert_eq!(why.message(), most);
+        tokio::time::advance(Duration::from_secs(61)).await;
+        pace().unwrap();
     }
-    let why = it.views.pace(&view).unwrap_err();
-    assert_eq!(why.message(), "a view has at most 4 calls at once");
-    over(&it);
-    for _ in CALLS_AT_ONCE..CALLS_A_MINUTE {
-        it.views.pace(&view).unwrap();
-        over(&it);
-    }
-    let why = it.views.pace(&view).unwrap_err();
-    assert_eq!(why.message(), "a view has at most 60 calls in a minute");
-    tokio::time::advance(Duration::from_secs(61)).await;
-    it.views.pace(&view).unwrap();
 }
 
 #[tokio::test]
@@ -345,19 +401,19 @@ async fn the_model_hears_of_a_pin_and_it_follows_the_tool() {
     let it = Setup::new();
     it.run("list_errors").await;
     let pin = |is_pinned| {
-        let asked = PinMcpView::new("v1", is_pinned);
+        let asked = PinMcpView::new("s-v1", is_pinned);
         it.views.pin(it.ctx(), &asked).unwrap();
     };
     pin(true);
     pin(true);
     it.run("list_errors").await;
-    assert_eq!(it.views.list(it.ctx()).unwrap().pinned[0].id, "v2");
+    assert_eq!(it.views.list(it.ctx()).unwrap().pinned[0].id, "s-v2");
     pin(false);
     let ids: Vec<Vec<String>> = locked(&it.app.0)
         .iter()
         .map(|views| views.pinned.iter().map(|it| it.id.clone()).collect())
         .collect();
-    assert_eq!(ids, [vec!["v1"], vec!["v2"], vec![]]);
+    assert_eq!(ids, [vec!["s-v1"], vec!["s-v2"], vec![]]);
     let told = locked(&it.session.told);
     let told: Vec<(&str, bool)> = told
         .iter()
@@ -376,17 +432,17 @@ async fn the_sites_of_a_view_are_asked_about_once() {
     let it = Setup::new();
     it.run("list_errors").await;
     let say = |is_allowed| {
-        let said = AllowMcpViewSites::new("v1", is_allowed);
+        let said = AllowMcpViewSites::new("s-v1", is_allowed);
         it.views.allow_sites(it.ctx(), &said).unwrap();
     };
     say(false);
     assert_eq!(
-        it.read("v1").await.unwrap().sites.unwrap().is_allowed,
+        it.read("s-v1").await.unwrap().sites.unwrap().is_allowed,
         Some(false)
     );
     say(true);
     it.run("list_errors").await;
-    let sites = it.read("v2").await.unwrap().sites.unwrap();
+    let sites = it.read("s-v2").await.unwrap().sites.unwrap();
     assert_eq!(sites.is_allowed, Some(true));
     assert_eq!(sites.connect, ["https://errors.example"]);
     assert!(it.temp.path().join("home/mcp/view-sites.json").exists());
@@ -396,7 +452,7 @@ async fn the_sites_of_a_view_are_asked_about_once() {
 async fn a_view_reads_resources_of_its_server() {
     let it = Setup::new();
     it.run("list_errors").await;
-    let fetch = |uri: &str| it.views.fetch(it.ctx(), ReadForMcpView::new("v1", uri));
+    let fetch = |uri: &str| it.views.fetch(it.ctx(), ReadForMcpView::new("s-v1", uri));
     let money = fetch("guide://money").await.unwrap().result;
     assert_eq!(money["contents"][0]["uri"], "guide://money");
     assert!(fetch("guide://none").await.is_err());

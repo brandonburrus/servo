@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_plugin_sdk::helpers::files;
+use servo_agent_plugin_sdk::protocol::SessionId;
 use servo_agent_plugin_sdk::protocol::connection::{McpViewFacts, McpViewSites, McpViews};
 use servo_agent_plugin_sdk::{Error, Result};
 use sha2::{Digest as _, Sha256};
@@ -65,6 +66,9 @@ struct Listed {
 /// The views of one session, oldest first.
 #[derive(Debug)]
 pub(super) struct Store {
+    /// The session it is of. A fork has the log of another one, whose views it does not have, so
+    /// the names of its own are others.
+    session: SessionId,
     folder: PathBuf,
     all: Listed,
 }
@@ -76,11 +80,16 @@ fn cannot(what: &str) -> impl Fn(io::Error) -> Error {
 const NOT_KEPT: &str = "the view cannot be kept";
 
 impl Store {
-    pub(super) fn open(folder: PathBuf) -> Result<Self> {
+    pub(super) fn open(session: &SessionId, folder: PathBuf) -> Result<Self> {
         let all = files::read_json(&folder.join("views.json"), LIST_MOST)
             .map_err(cannot("the views of this session cannot be read"))?;
         let all = all.unwrap_or_default();
-        Ok(Self { folder, all })
+        let session = session.clone();
+        Ok(Self {
+            session,
+            folder,
+            all,
+        })
     }
 
     pub(super) fn get(&self, id: &str) -> Result<&Kept> {
@@ -118,7 +127,7 @@ impl Store {
         }
         let mut all = self.all.clone();
         all.last += 1;
-        facts.id = format!("v{}", all.last);
+        facts.id = format!("{}-v{}", self.session, all.last);
         files::private_dir(&self.folder).map_err(cannot(NOT_KEPT))?;
         files::replace(&self.given_file(&facts.id), &text).map_err(cannot(NOT_KEPT))?;
         all.views.push(Kept {
@@ -132,9 +141,12 @@ impl Store {
         Ok(facts)
     }
 
-    /// Keep the page of the view `id`.
+    /// Keep the page of the view `id`. The first one stays, since the owner may have been asked
+    /// about the sites of it already.
     pub(super) fn paged(&mut self, id: &str, page: Page) -> Result<()> {
-        self.get(id)?;
+        if self.get(id)?.page.is_some() {
+            return Ok(());
+        }
         let digest = Sha256::digest(&page.html);
         let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         let file = self.page_file(&digest);
@@ -251,6 +263,10 @@ mod tests {
 
     use super::*;
 
+    fn opened(folder: PathBuf) -> Result<Store> {
+        Store::open(&SessionId::from("s"), folder)
+    }
+
     fn facts(server: &str, tool: &str) -> McpViewFacts {
         McpViewFacts::new("", server, tool, "Errors")
     }
@@ -272,25 +288,31 @@ mod tests {
     #[test]
     fn views_stay_and_calls_share_a_page() {
         let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path().join("views")).unwrap();
+        let mut store = opened(temp.path().join("views")).unwrap();
         for text in ["a", "b"] {
             let view = store
                 .add(facts("errors", "list"), "ui://e", &given(text))
                 .unwrap();
             store.paged(&view.id, page("<p>")).unwrap();
         }
-        let again = Store::open(temp.path().join("views")).unwrap();
-        let kept = again.get("v2").unwrap();
+        let again = opened(temp.path().join("views")).unwrap();
+        let kept = again.get("s-v2").unwrap();
         assert_eq!(again.html(kept.page.as_ref().unwrap()).unwrap(), "<p>");
-        assert_eq!(again.given("v1").unwrap(), given("a"));
+        assert_eq!(again.given("s-v1").unwrap(), given("a"));
         assert_eq!(fs::read_dir(temp.path().join("views")).unwrap().count(), 4);
-        assert!(again.get("v3").unwrap_err().message().contains("any more"));
+        assert!(
+            again
+                .get("s-v3")
+                .unwrap_err()
+                .message()
+                .contains("any more")
+        );
     }
 
     #[test]
     fn the_oldest_views_go_with_what_only_they_had() {
         let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path().to_owned()).unwrap();
+        let mut store = opened(temp.path().to_owned()).unwrap();
         let large = "a".repeat(15 * 1024 * 1024);
         for number in 0..8 {
             let view = store
@@ -298,8 +320,8 @@ mod tests {
                 .unwrap();
             store.paged(&view.id, page(&number.to_string())).unwrap();
         }
-        assert!(store.get("v2").is_err());
-        assert!(store.get("v3").is_ok());
+        assert!(store.get("s-v2").is_err());
+        assert!(store.get("s-v3").is_ok());
         // The list, and a page and what it was given for each of six.
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 13);
         let much = given(&"a".repeat(GIVEN_MOST as usize));
@@ -309,28 +331,28 @@ mod tests {
     #[test]
     fn a_pin_counts_for_the_tool() {
         let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path().to_owned()).unwrap();
+        let mut store = opened(temp.path().to_owned()).unwrap();
         for (server, tool) in [("e", "list"), ("e", "one"), ("e", "list")] {
             store
                 .add(facts(server, tool), "ui://e", &given(""))
                 .unwrap();
         }
-        assert!(store.pin("v1", true).unwrap().is_some());
-        assert!(store.pin("v3", true).unwrap().is_none());
-        store.pin("v2", true).unwrap();
+        assert!(store.pin("s-v1", true).unwrap().is_some());
+        assert!(store.pin("s-v3", true).unwrap().is_none());
+        store.pin("s-v2", true).unwrap();
         let ids = |store: &Store| -> Vec<String> {
             let pinned = store.pinned().pinned;
             pinned.into_iter().map(|it| it.id).collect()
         };
-        assert_eq!(ids(&store), ["v3", "v2"]);
-        assert!(store.pin("v3", false).unwrap().is_some());
-        assert_eq!(ids(&Store::open(temp.path().to_owned()).unwrap()), ["v2"]);
+        assert_eq!(ids(&store), ["s-v3", "s-v2"]);
+        assert!(store.pin("s-v3", false).unwrap().is_some());
+        assert_eq!(ids(&opened(temp.path().to_owned()).unwrap()), ["s-v2"]);
     }
 
     #[test]
     fn a_no_holds_until_another_site_is_wanted() {
         let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path().to_owned()).unwrap();
+        let mut store = opened(temp.path().to_owned()).unwrap();
         let [a, b] = ["https://a.example", "https://b.example"].map(str::to_owned);
         assert!(!store.is_refused("e", std::slice::from_ref(&a)));
         store.refuse("e", std::slice::from_ref(&a), true).unwrap();

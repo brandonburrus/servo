@@ -19,6 +19,10 @@ const MOST = 2000;
 export const USUAL = 160;
 /** What a view says for the model, and for the message field. */
 const SAID = 20_000;
+/** So long after the keyboard went to a view the app waits to hear why, and so long Tab is why. */
+const WHY = 60;
+/** A page that takes the keyboard more often than this is stopped. Many take it once, as they begin. */
+const TAKES = 3;
 /** A view can put words into the message field only so often. */
 const PUTS = 2000;
 
@@ -64,7 +68,15 @@ export class Seat extends Store {
   private saysHeight = false;
   /** Whether it began to speak as the standard says. */
   private speaks = false;
-  private isOver = false;
+  isOver = false;
+  /** What only the frame knows, and not the page in it. */
+  private key = "";
+  /** The owner went into it, with a press or Tab. A script can take the keyboard as well. */
+  private isOwners = false;
+  private tabAt = -Infinity;
+  private takings = 0;
+  /** What had the keyboard before, and when it lost it. */
+  private had: { it: unknown; at: number } | null = null;
   private timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(readonly facts: Servo.McpViewFacts, private readonly of: McpViews) {
@@ -77,6 +89,7 @@ export class Seat extends Store {
     const { round } = this;
     this.isOver = false;
     try {
+      await this.of.ready();
       const page = await this.of.around.ask("mcp_view.get", { id: this.facts.id });
       if (this.isOver || round !== this.round) return;
       const { sites } = page;
@@ -103,7 +116,7 @@ export class Seat extends Store {
     this.page = null;
     this.stage = "coming";
     this.told = "";
-    this.loads = 0;
+    this.loads = this.takings = 0;
     this.canFill = this.saysHeight = this.speaks = false;
     this.changed();
     void this.begins();
@@ -119,6 +132,8 @@ export class Seat extends Store {
     // A view can save something, where its frame stays for a moment.
     if (this.frame && this.stage === "there") this.post({ id: "ends", method: "ui/resource-teardown", params: { reason: "It is not shown here any more" } });
     window.removeEventListener("message", this.heard);
+    for (const [name, act] of this.watched) window.removeEventListener(name, act, true);
+    this.isOwners = false;
     this.frame = null;
   }
   private later(ms: number, act: () => void) {
@@ -155,10 +170,35 @@ export class Seat extends Store {
     if (this.frame) return;
     this.frame = frame;
     this.look = look;
+    this.key = crypto.randomUUID();
     window.addEventListener("message", this.heard);
+    for (const [name, act] of this.watched) window.addEventListener(name, act, true);
     // It has no origin that could be named. Only the document that the app put there is listening.
-    frame.contentWindow?.postMessage({ html: this.page.html, theme: look.theme }, "*");
+    frame.contentWindow?.postMessage({ html: this.page.html, theme: look.theme, key: this.key }, "*");
   }
+
+  /**
+   * A page that takes the keyboard by itself does not keep it, since what the owner types for the message field would go to
+   * it. What the app sees is only that its window lost the keyboard to the frame.
+   */
+  private readonly watched: [string, (event: Event) => void][] = [
+    ["keydown", (it) => (it as KeyboardEvent).key === "Tab" && (this.tabAt = performance.now())],
+    ["focusin", (it) => it.target !== this.frame && (this.isOwners = false)],
+    ["focus", (it) => it.target !== this.frame && (this.isOwners = false)],
+    ["focusout", (it) => (this.had = { it: it.target, at: performance.now() })],
+    ["blur", (it) => {
+      if (it.target !== window || document.activeElement !== this.frame) return;
+      if (performance.now() - this.tabAt < 4 * WHY) this.isOwners = true;
+      const from = this.had && performance.now() - this.had.at < WHY ? (this.had.it as HTMLElement) : null;
+      this.later(WHY, () => {
+        if (this.isOwners || document.activeElement !== this.frame || !document.hasFocus()) return;
+        if (from?.isConnected) from.focus({ preventScroll: true });
+        else this.frame?.blur();
+        this.takings += 1;
+        if (this.takings > TAKES) this.fails();
+      });
+    }],
+  ];
 
   /** How it looks or how much room it has is not what it was. */
   looks(look: Look | null, mode: Mode) {
@@ -190,6 +230,7 @@ export class Seat extends Store {
     if (it.jsonrpc !== "2.0") {
       // What the frame itself says.
       if (typeof it.height === "number") this.isHigh(it.height, false);
+      else if (it.pressed === this.key) this.isOwners = true;
       else if (typeof it.opens === "string") void this.of.links(it.opens);
       return;
     }
@@ -260,7 +301,7 @@ export class Seat extends Store {
       }
       case "tools/call": {
         if (typeof params.name !== "string") throw new Refused(-32602, "This names no tool");
-        return (await ask("mcp_view.call", { id, tool: params.name, arguments: (isObject(params.arguments) ? params.arguments : {}) as never })).result;
+        return (await this.of.during(ask("mcp_view.call", { id, tool: params.name, arguments: (isObject(params.arguments) ? params.arguments : {}) as never }))).result;
       }
       case "resources/read": {
         if (typeof params.uri !== "string") throw new Refused(-32602, "This names no resource");
@@ -281,7 +322,7 @@ export class Seat extends Store {
       }
       case "ui/request-display-mode": {
         // Only where the owner just was in it, as a page could take the window by itself otherwise.
-        if (params.mode === "fullscreen" && this.canFill && document.activeElement === this.frame) this.of.fills(this.facts.id);
+        if (params.mode === "fullscreen" && this.canFill && this.isOwners && document.activeElement === this.frame) this.of.fills(this.facts.id);
         else if (params.mode === "inline" && this.mode === "fullscreen") this.of.fills(null);
         return { mode: this.of.whole === this.facts.id ? "fullscreen" : "inline" };
       }
@@ -293,9 +334,14 @@ export class Seat extends Store {
 /** What a view wants to load from elsewhere, as it is asked. */
 export interface Asks { title: string; why: string; sites: string[] }
 
+/** What a view says for the model. */
+export interface Words { of: string; text: Servo.OutsideText }
+
 export interface Around {
-  /** Ask the session, while it is open. */
+  /** Ask the session, while it is open. A view never opens one. */
   ask<M extends keyof Servo.SessionCalls>(method: M, params: Servo.SessionCalls[M]["params"]): Promise<Servo.SessionCalls[M]["reply"]>;
+  /** Open the session, as the owner wants something of it. */
+  open(): Promise<unknown>;
   host(): Host;
   /** Put words into the message field. */
   puts(words: string): void;
@@ -319,7 +365,12 @@ export class McpViews extends Store {
   /** Those that wait for the owner, with what they ask. */
   private waiting = new Map<Seat, Servo.McpViewSites>();
   /** What each view last said for the model, until a message goes. */
-  private words = new Map<string, Servo.OutsideText>();
+  private words = new Map<string, Words | null>();
+  /** Whether the session is open. Looking at one that is not does not open it, so its views are lines. */
+  isLive = false;
+  /** The owner wants to see the pinned ones of a session that is not open. */
+  private isWanted = false;
+  private calls = 0;
   private putAt = -Infinity;
 
   constructor(readonly around: Around) {
@@ -327,15 +378,33 @@ export class McpViews extends Store {
   }
 
   begins() {
+    this.isLive = true;
+    this.changed();
     this.around.ask("mcp_view.list", {}).then((it) => this.changes(it), () => {});
   }
   ends() {
     this.link = this.whole = null;
     this.linked?.(false);
     this.linked = null;
-    this.words.clear();
-    this.pinned = [];
+    this.opened.clear();
+    this.isLive = this.isWanted = false;
     this.changed();
+  }
+  /** Once the session is open. */
+  async ready() {
+    if (!this.isLive) await this.around.open();
+  }
+  /** Whether one of them waits for its server. */
+  get isBusy() {
+    return this.calls > 0;
+  }
+  async during<T>(call: Promise<T>): Promise<T> {
+    this.calls += 1;
+    try {
+      return await call;
+    } finally {
+      this.calls -= 1;
+    }
   }
 
   seat = (facts: Servo.McpViewFacts) => new Seat(facts, this);
@@ -352,7 +421,11 @@ export class McpViews extends Store {
   /** Open or fold an older one, or bring a pinned one forward. */
   presses(it: Servo.McpViewFacts) {
     if (this.isPinned(it)) return this.goes(it);
-    if (!this.opened.delete(it.id)) this.opened.add(it.id);
+    this.opened.add(it.id);
+    this.changed();
+  }
+  folds(it: Servo.McpViewFacts) {
+    this.opened.delete(it.id);
     this.changed();
   }
   fills(id: string | null) {
@@ -372,11 +445,15 @@ export class McpViews extends Store {
   }
   goes(it: Servo.McpViewFacts) {
     this.at = keyOf(it);
-    this.isMinimized = false;
-    this.changed();
+    this.minimizes(false);
+  }
+  /** Whether the pinned ones show more than their names. */
+  get isUp() {
+    return !this.isMinimized && (this.isLive || this.isWanted);
   }
   minimizes(is: boolean) {
     this.isMinimized = is;
+    this.isWanted = !is;
     this.changed();
   }
   changes({ pinned }: Servo.McpViews) {
@@ -390,7 +467,7 @@ export class McpViews extends Store {
     this.pinned = is ? [...others, it] : others;
     if (is) this.goes(it);
     else this.changed();
-    this.around.ask("mcp_view.pin", { id: it.id, is_pinned: is }).catch((error: unknown) => {
+    this.ready().then(() => this.around.ask("mcp_view.pin", { id: it.id, is_pinned: is })).catch((error: unknown) => {
       this.pinned = was;
       this.changed();
       this.around.fails(Problem.of(error));
@@ -422,7 +499,7 @@ export class McpViews extends Store {
     this.waiting.clear();
     this.changed();
     this.around.ask("mcp_view.sites", { id: first.facts.id, is_allowed: isAllowed }).catch((error: unknown) => this.around.fails(Problem.of(error))).finally(() => {
-      for (const it of all) it.again();
+      for (const it of all) if (!it.isOver) it.again();
     });
   }
 
@@ -448,17 +525,17 @@ export class McpViews extends Store {
     return true;
   }
   says(it: Servo.McpViewFacts, words: string) {
-    if (words) this.words.set(keyOf(it), { from: `mcp-${it.server}`, text: words.slice(0, SAID) });
-    else this.words.delete(keyOf(it));
+    const of = keyOf(it);
+    this.words.set(of, words ? { of, text: { from: `mcp-${it.server}`, text: words.slice(0, SAID) } } : null);
   }
   /** What goes along with the next message of the owner. */
-  taken(): Servo.OutsideText[] {
-    const all = [...this.words.values()];
+  taken(): Words[] {
+    const all = [...this.words.values()].filter((it) => it !== null);
     this.words.clear();
     return all;
   }
-  /** That message did not go. What was said since is newer. */
-  back(all: Servo.OutsideText[]) {
-    for (const it of all) if (![...this.words.values()].some((one) => one.from === it.from)) this.words.set(it.from, it);
+  /** That message did not go. What a view said since is newer, also when that was nothing. */
+  back(all: Words[]) {
+    for (const it of all) if (!this.words.has(it.of)) this.words.set(it.of, it);
   }
 }

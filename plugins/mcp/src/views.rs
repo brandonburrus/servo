@@ -44,6 +44,10 @@ const PAGE_WITHIN: Duration = Duration::from_secs(5);
 const CALLS_AT_ONCE: usize = 4;
 const CALLS_A_MINUTE: usize = 60;
 
+/// The same for what it reads, which asks nobody.
+const READS_AT_ONCE: usize = 16;
+const READS_A_MINUTE: usize = 240;
+
 /// The most bytes that a view gives one call. They are on a command line.
 const ARGUMENTS_MOST: usize = 100 * 1024;
 
@@ -60,14 +64,32 @@ const TITLE_MOST: usize = 60;
 struct Waiting {
     server: String,
     tool: String,
+    /// Its command has begun. No other one is taken for it.
+    is_taken: bool,
     result: Option<CallToolResult>,
 }
+
+/// The command that makes the call of a view.
+pub(crate) struct OfView {
+    token: String,
+    pub(crate) tool: String,
+}
+
+/// What a view asks for, each at its own pace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Ask {
+    Call,
+    Read,
+}
+
+/// Which view of which session asks.
+type Asker = (SessionId, String, Ask);
 
 #[derive(Default)]
 struct Calls {
     waiting: HashMap<String, Waiting>,
-    /// When each view had its calls of the last minute, and how many are out.
-    paces: HashMap<(SessionId, String), (VecDeque<Instant>, usize)>,
+    /// When each view asked in the last minute, and how much of it is not answered yet.
+    paces: HashMap<Asker, (VecDeque<Instant>, usize)>,
 }
 
 /// The views of the sessions of this plugin. It stays when a reload registers the rest again.
@@ -139,21 +161,31 @@ fn redacted(ctx: &SessionCtx, value: Value) -> Value {
     }
 }
 
-/// Gives back what a view's call held, also when whoever waited for it is gone.
+/// One thing that a view asked for, until it is answered or nobody waits for it any more.
 struct Out<'a> {
     views: &'a Views,
-    token: String,
-    view: (SessionId, String),
-    own: PathBuf,
+    asker: Asker,
 }
 
 impl Drop for Out<'_> {
     fn drop(&mut self) {
         let mut calls = locked(&self.views.calls);
-        calls.waiting.remove(&self.token);
-        if let Some((_, out)) = calls.paces.get_mut(&self.view) {
+        if let Some((_, out)) = calls.paces.get_mut(&self.asker) {
             *out -= 1;
         }
+    }
+}
+
+/// What the call of a view holds while it is made.
+struct Holds<'a> {
+    views: &'a Views,
+    token: String,
+    own: PathBuf,
+}
+
+impl Drop for Holds<'_> {
+    fn drop(&mut self) {
+        locked(&self.views.calls).waiting.remove(&self.token);
         let _ = std::fs::remove_dir_all(&self.own);
     }
 }
@@ -175,7 +207,8 @@ impl Views {
             return Ok(Arc::clone(store));
         }
         let none = || Error::Invalid("this session keeps nothing, so it has no views".to_owned());
-        let store = Store::open(ctx.plugin_dir().ok_or_else(none)?.join("views"))?;
+        let folder = ctx.plugin_dir().ok_or_else(none)?.join("views");
+        let store = Store::open(ctx.session_id(), folder)?;
         let store = Arc::new(Mutex::new(store));
         stores.insert(ctx.session_id().clone(), Arc::clone(&store));
         Ok(store)
@@ -195,20 +228,22 @@ impl Views {
         server.ok_or_else(|| Error::Invalid(format!("the MCP server {name} is not there")))
     }
 
-    /// Whether `invocation` is the call of a view to this `tool`.
-    pub(crate) fn is_of_view(&self, invocation: &Invocation, server: &str, tool: &str) -> bool {
-        invocation.env.get(CALL_ENV).is_some_and(|token| {
-            let calls = locked(&self.calls);
-            let waiting = calls.waiting.get(token);
-            waiting.is_some_and(|it| it.server == server && it.tool == tool)
+    /// What `invocation` calls of `server` for a view, when it is the one command that does.
+    pub(crate) fn taken(&self, invocation: &Invocation, server: &str) -> Option<OfView> {
+        let token = invocation.env.get(CALL_ENV)?;
+        let mut calls = locked(&self.calls);
+        let waiting = calls.waiting.get_mut(token);
+        let waiting = waiting.filter(|it| it.server == server && !it.is_taken)?;
+        waiting.is_taken = true;
+        Some(OfView {
+            token: token.clone(),
+            tool: waiting.tool.clone(),
         })
     }
 
     /// Hand `result` to the view that waits for it.
-    pub(crate) fn hand(&self, invocation: &Invocation, result: &CallToolResult) {
-        let token = invocation.env.get(CALL_ENV);
-        let mut calls = locked(&self.calls);
-        if let Some(waiting) = token.and_then(|token| calls.waiting.get_mut(token)) {
+    pub(crate) fn hand(&self, of: &OfView, result: &CallToolResult) {
+        if let Some(waiting) = locked(&self.calls).waiting.get_mut(&of.token) {
             waiting.result = Some(result.clone());
         }
     }
@@ -304,27 +339,31 @@ impl Views {
         sites
     }
 
-    /// Let the view `id` make one more call, or say why not.
-    fn pace(&self, view: &(SessionId, String)) -> Result<()> {
+    /// Let a view ask once more, or say why not.
+    fn pace(&self, asker: Asker) -> Result<Out<'_>> {
+        let (at_once, a_minute, what) = match asker.2 {
+            Ask::Call => (CALLS_AT_ONCE, CALLS_A_MINUTE, "calls"),
+            Ask::Read => (READS_AT_ONCE, READS_A_MINUTE, "reads"),
+        };
         let mut calls = locked(&self.calls);
-        let (times, out) = calls.paces.entry(view.clone()).or_default();
+        let (times, out) = calls.paces.entry(asker.clone()).or_default();
         while times
             .front()
             .is_some_and(|it| it.elapsed() > Duration::from_secs(60))
         {
             times.pop_front();
         }
-        if *out >= CALLS_AT_ONCE {
-            let why = format!("a view has at most {CALLS_AT_ONCE} calls at once");
+        if *out >= at_once {
+            let why = format!("a view has at most {at_once} {what} at once");
             return Err(Error::Invalid(why));
         }
-        if times.len() >= CALLS_A_MINUTE {
-            let why = format!("a view has at most {CALLS_A_MINUTE} calls in a minute");
+        if times.len() >= a_minute {
+            let why = format!("a view has at most {a_minute} {what} in a minute");
             return Err(Error::Invalid(why));
         }
         times.push_back(Instant::now());
         *out += 1;
-        Ok(())
+        Ok(Out { views: self, asker })
     }
 
     /// Run `line` as the owner's rules let it, and give what the server answered.
@@ -349,8 +388,8 @@ impl Views {
             waiting.and_then(|it| it.result.take())
         };
         match (result, ran) {
+            (_, LineOutcome::Refused(why)) => Err(Error::Invalid(why)),
             (Some(result), _) => Ok(result),
-            (None, LineOutcome::Refused(why)) => Err(Error::Invalid(why)),
             (None, LineOutcome::Ran(ran)) => {
                 let said = ran.stderr.lines().next().unwrap_or_default();
                 let said = said.strip_prefix("error: ").unwrap_or(said);
@@ -454,23 +493,24 @@ impl SessionMcpViews for Views {
             }
             line = format!("{line} --json {}", quoted(&arguments));
         }
-        let paced = (ctx.session_id().clone(), view.id.clone());
-        self.pace(&paced)?;
+        let asker = (ctx.session_id().clone(), view.id.clone(), Ask::Call);
+        let out = self.pace(asker)?;
         let token = token();
+        // Commands can see the name of this folder, so it is not the token.
         let own = ctx
             .plugin_dir()
             .unwrap_or_default()
             .join("calls")
-            .join(&token);
-        let out = Out {
+            .join(self::token());
+        let holds = Holds {
             views: self,
             token: token.clone(),
-            view: paced,
             own: own.clone(),
         };
         let waiting = Waiting {
             server: view.server.clone(),
             tool: call.tool.clone(),
+            is_taken: false,
             result: None,
         };
         locked(&self.calls).waiting.insert(token.clone(), waiting);
@@ -482,10 +522,10 @@ impl SessionMcpViews for Views {
                 let limit = server.entry().def.call_timeout() + AROUND_A_CALL;
                 PluginLine::new(crate::ID, line, about, own, limit)
             })
-            .map(|line| (line, out))
-            .map(|(line, out)| async move {
+            .map(|line| (line, holds, out))
+            .map(|(line, holds, out)| async move {
                 let made = self.made(ctx, &view, &call, line, &token).await;
-                drop(out);
+                drop((holds, out));
                 // One that only reads can come every few seconds, and changes nothing.
                 if crate::command::may_change(tool) {
                     let problem = made.as_ref().err().map(|it| it.message().to_owned());
@@ -510,6 +550,8 @@ impl SessionMcpViews for Views {
             let store = locked(&store);
             store.get(&asked.id)?.facts.server.clone()
         };
+        let asker = (ctx.session_id().clone(), asked.id, Ask::Read);
+        let _out = self.pace(asker)?;
         let answer = self.server(&server)?.read(&asked.uri).await;
         let answer = serde_json::to_value(answer.map_err(|error| told(&error))?);
         let answer = answer.map_err(|error| Error::Other(error.to_string()))?;
