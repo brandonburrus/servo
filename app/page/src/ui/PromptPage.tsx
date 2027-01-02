@@ -54,14 +54,21 @@ interface PageProps {
 export function PromptPage(props: PageProps) {
   const own = useRef<HTMLDivElement>(null);
   const [layout] = useState(layoutNow);
-  const [place] = useState((): CSSProperties => {
+  const placed = (): CSSProperties => {
     const all = document.querySelector(".sv")!.getBoundingClientRect();
     const field = props.from.current!.getBoundingClientRect();
     if (layout === "sheet") return {};
     if (layout === "grown") return { left: field.left - all.left, width: field.width, top: 56, bottom: all.bottom - field.bottom };
     const side = document.querySelector(".side")?.getBoundingClientRect();
     return { left: side && side.width > 60 && side.right > 60 ? side.right - all.left : 0, right: 0, top: 0, bottom: 0 };
-  });
+  };
+  const [place, setPlace] = useState(placed);
+  // The side panel, the sidebar and the window can change while it is open, and the field moves with them.
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(() => setPlace(placed()));
+    for (let it: Element | null = props.from.current; it && !it.matches(".sv"); it = it.parentElement) watch.observe(it);
+    return () => watch.disconnect();
+  }, []);
   const [on, setOn] = useState<Format[]>([]);
   const [isPlain, setPlain] = useState(false);
   const [isOpen, setOpen] = useState(false);
