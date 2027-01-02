@@ -560,7 +560,15 @@ How these pages work:
 - **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
-- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. No letter moves sideways when a style begins or ends, and code looks like code from its first mark on. What is sent is what was typed.
+- **Markdown looks like what it will be while it is typed**, as in an editor for rich text and without any buttons. What is sent is the plain text with its marks, and copying gives it too.
+  - **Marks around words are seen only while the caret is at those words**, dimmed: bold, italic, struck, code, and links, which show their name alone. Selecting, and a click until the button is let go, moves no text. Bold text and code look so from their first mark on.
+  - **Marks that begin a line go as soon as they are typed.** Titles are larger, items have a dot or their number, tasks have a box that a click checks, and a quote has a line beside it. The caret is never in such a mark. `⌫` at the start of the text takes the style away, or brings an item one step out.
+  - **A code fence is a box** with its language and the colors of code, and its marks are seen while the caret is on their line. `---` is a line.
+  - **A new line goes on with its list or quote**, with the next number or an empty box, and an empty item ends it. `Tab` and `⇧Tab` move items in and out.
+  - **`⌘B`, `⌘I`, `⌘E`, and `⇧⌘X`** make what is selected bold, italic, code, or struck, and take it back. `*`, `_`, and a backtick go around what is selected, and an address that is pasted on words makes them a link.
+  - **Names of code stay as they are**: `*.ts`, `src/**/*.ts`, and `__init__` are no styles. Tables stay text. A text of more than 20,000 characters has no styles.
+  - **A sent message looks the same**, without the marks and with links that open. Copying gives the text as it was typed, and the search finds it. A message that waits has the styles of words alone, on its one line.
+  - The field grows up to 320 points or 42% of the window, then it scrolls.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
   Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
@@ -581,7 +589,7 @@ How these pages work:
 - **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
   wrote, the arrows move through its lines first, and only on from the first or the last one. A recalled prompt that is unchanged counts as
   one line where it only wraps. One that was changed is a new text, which the arrows bring back like any other. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
-- **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
+- **What is typed stays where it is.** A letter moves only when a mark before it comes or goes, and macOS suggests nothing inline.
 
 
 ### Commands in the conversation

@@ -400,7 +400,7 @@ export function Message({ text: whole, sent = [], block, order, pictures, undo, 
       <div className="mec">
         {sent.filter((it) => it.is === "picture" && it.data).map((it) => <Picture key={it.tag} name={spelled(it.name)} url={urlOf(it)} />)}
         {pictures && images.map((it, n) => <StoredPicture key={n} file={it} pictures={pictures} />)}
-        {began ? <BeganCard it={began} at={at} order={order} words={(text || notes.length > 0 || rest.length > 0) && words} /> : <div className="me">{words}</div>}
+        {began ? <BeganCard it={began} at={at} order={order} words={(text || notes.length > 0 || rest.length > 0) && words} /> : <div className="me mkd">{words}</div>}
       </div>
     </div>
   );
