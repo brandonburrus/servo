@@ -757,8 +757,8 @@ recognized, a level, and the time. Nothing is sent by it: `Return` and the send 
 - **The first use names the download** and asks, in a dialog that shows how far it is. The dialog can be closed, and a ring around
   the microphone goes on showing it.
 - **Without the plugin there is no microphone**, and none in [`servo web`](web.md), whose owner can be at another computer.
-- **Not built yet**: a release signed with the hardened runtime needs the entitlement `com.apple.security.device.audio-input`.
-  Without it macOS refuses the microphone and does not ask.
+- **The app and the `servo` inside it are signed with the entitlement** `com.apple.security.device.audio-input`. Under the
+  hardened runtime macOS refuses the microphone without it, and does not ask.
 
 ## Being asked
 
