@@ -257,6 +257,9 @@ test("a long conversation is at its end as soon as it shows", () =>
       expect(last.bottom, how).toBeGreaterThan(field.top - 200);
     };
     const seen = await watch(app, "Elsewhere.");
+    // The new session's row comes in above the other one, and a click before that would reach the new one.
+    await app.box(`${row}[aria-current="true"]`);
+    await app.frames(15);
     await app.click(`${row}[aria-current="false"]`);
     await isAtEnd("another session", seen);
     let again: Awaited<ReturnType<typeof watch>>;
