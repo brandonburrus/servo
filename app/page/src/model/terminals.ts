@@ -42,6 +42,9 @@ export interface Follower {
 const TOO_SOON = 2_000;
 /** So long after its prompt, a shell has said whether it takes pasted text. A slow prompt says it later. */
 const SAYS_SO = 1_500;
+/** The shells that the app has say where a command begins, and how often to wait that long for the first of it. */
+const MARKED = ["bash", "zsh", "fish"];
+const LOOKS_MOST = 10;
 /** The key that takes away what stands at a prompt, in every shell. */
 const CLEARS = "\x15";
 /** So much of what a command printed goes with a message at most, half from its start and half from its end. */
@@ -123,16 +126,24 @@ export class Terminal extends Store {
   /** What the shell shows got to a mark. */
   marks(is: "A" | "B" | "C" | "D", code: number | null = null) {
     const wasBusy = this.isBusy;
+    // A shell runs a line that it can't read without saying that it began.
+    const wasGiven = this.isGiven && this.isMarked;
     this.isBusy = is === "C";
     if (is !== "C" && is !== "D") return;
     // What runs before the shell got the command is something else.
-    if (this.isBusy) void (this.waiting === null && this.follower?.begins());
-    else if (wasBusy) this.follower?.ends(code);
+    // Several lines that were given at once each begin, and end as one.
+    if (this.isBusy && !wasBusy) this.isAfter = this.waiting === null;
+    if (this.isBusy) void (!wasBusy && this.isAfter && this.follower?.begins());
+    else if (wasBusy ? this.isAfter : wasGiven) this.follower?.ends(code);
+    this.isGiven = false;
     this.isMarked = true;
     this.takesPaste = false;
     this.hasPut = false;
+    this.hasTyped = false;
     if (this.isBusy) this.cantTake = false;
   }
+  /** Whether what runs began after all that was to run went to the shell. */
+  private isAfter = true;
   /** The shell said whether it takes text as pasted, which runs none of it. What ran before can have left the terminal so, and doesn't count. */
   pastes(is: boolean) {
     this.takesPaste = is && this.isMarked;
@@ -154,21 +165,40 @@ export class Terminal extends Store {
   get isIdle() {
     return this.runs === null && !this.isBusy && !this.isOver && !this.problem;
   }
+  /** Whether nothing stands at its prompt either, as far as the app knows. A command there would run together with what is given to it. */
+  get isClean() {
+    return this.isIdle && !this.hasPut && !this.hasTyped && this.waiting === null;
+  }
+  private hasTyped = false;
+  /** Whether what was to run went to the shell, which did not say yet that it began. */
+  private isGiven = false;
+  /** The owner pressed a key in it. */
+  typed() {
+    this.isTypedIn = true;
+    this.hasTyped = true;
+  }
   /** Put `text` at the prompt, where the owner can read and change it. None of it runs before they press Return. */
   puts(text: string) {
     this.isToRun = false;
     this.takes(text);
   }
-  /** Run `text`, which the owner asked for, in place of what stands at the prompt. */
+  /** Run `text`, which the owner asked for, in a terminal that `isClean`. */
   runsNow(text: string) {
     this.isToRun = true;
+    this.looks = 0;
     this.waiting = null;
     this.takes(text);
   }
-  /** Leave what was to run, as far as it does not yet. */
-  forgets() {
-    this.waiting = null;
+  /** Stop what runs or was to run. */
+  stops() {
     clearTimeout(this.waits);
+    if (this.waiting === null) this.write("\x03");
+    this.waiting = null;
+  }
+  private looks = 0;
+  /** Whether its shell may still be reading the owner's own files, where a program could take what is typed. */
+  private get isStarting() {
+    return this.isToRun && !this.isMarked && (this.runs !== null || (MARKED.includes(this.shells.shell) && (this.looks += 1) < LOOKS_MOST));
   }
   private takes(text: string) {
     this.waiting = this.waiting === null ? text : `${this.waiting}\n${text}`;
@@ -183,6 +213,7 @@ export class Terminal extends Store {
     const text = this.waiting;
     clearTimeout(this.waits);
     this.waiting = null;
+    this.isGiven = this.isToRun;
     if (this.isToRun) this.pty.write(`${CLEARS}${pasted(text)}\r`);
     else this.pty.write(pasted(this.hasPut ? `\n${text}` : text));
     this.hasPut = !this.isToRun;
@@ -193,10 +224,11 @@ export class Terminal extends Store {
   /** The shell said nothing of pasted text. One line can't run without Return, and more wait until it does. */
   private givesUp = () => {
     if (this.waiting === null || this.isBusy || this.isOver || this.problem) return;
-    if (!this.pty) return void (this.waits = setTimeout(this.givesUp, SAYS_SO));
+    if (!this.pty || this.isStarting) return void (this.waits = setTimeout(this.givesUp, SAYS_SO));
     const line = cleaned(this.waiting);
     if (!line.includes("\n")) {
       this.waiting = null;
+      this.isGiven = this.isToRun;
       this.pty.write(`${this.isToRun ? CLEARS : ""}${line.replace(/\t/g, "  ")}${this.isToRun ? "\r" : ""}`);
     } else {
       this.cantTake = true;
@@ -352,7 +384,9 @@ export class Marks {
         const code = is === "D" ? /^;(\d+)/.exec(head.slice(START.length + 1))?.[1] : undefined;
         if ("ABCD".includes(is)) found.push({ at: at + 1, is, ...(code ? { code: Number(code) } : {}) });
         head = "";
-      } else head = head.endsWith("\x1b") || head.length > 200 ? "" : next;
+      } else if (head.endsWith("\x1b")) head = "";
+      // Some shells put the whole command behind the letter, and nothing that far back counts.
+      else if (head.length < 200) head = next;
     }
     this.head = head;
     return found;

@@ -6,7 +6,7 @@ import { isOfApp } from "../src/model/keys";
 function shells() {
   const calls: string[] = [];
   const says: ((it: Heard) => void)[] = [];
-  const of: Shells = {
+  const of: Shells & { shell: string } = {
     shell: "zsh",
     open: async (folder, columns, rows, heard) => {
       const n = says.push(heard);
@@ -15,7 +15,7 @@ function shells() {
       return { write: (text) => void calls.push(`${n} gets ${text}`), taken: told("taken"), resize: told("resize"), close: told("closes") };
     },
   };
-  return { calls, says, all: new Terminals(of, () => "/work") };
+  return { calls, says, of, all: new Terminals(of, () => "/work") };
 }
 async function begun(count: number) {
   const it = shells();
@@ -138,6 +138,11 @@ describe("what a shell shows", () => {
     expect([codeOf("\x1b]133;D;130\x07"), codeOf("\x1b]133;D\x07"), codeOf("\x1b]133;D;no\x07")]).toEqual([130, undefined, undefined]);
   });
 
+  it("has a mark with a long command behind it", () => {
+    const long = new TextEncoder().encode(`\x1b]133;C;cmdline_url=${"x".repeat(5_000)}\x07a`);
+    expect(new Marks().in(long)).toEqual([{ at: long.length - 1, is: "C" }]);
+  });
+
   it("is shortened in its middle", () => {
     const lineAt = (n: number) => `line ${n}`;
     expect(shortened(3, lineAt)).toBe("line 0\nline 1\nline 2");
@@ -233,9 +238,28 @@ describe("a command that the owner asked for", () => {
     expect(heard).toEqual(["begins", "ready", "ends 3", "leaves"]);
   });
 
-  it("runs in a shell without marks, which only says what runs", async () => {
+  it("waits while the shell still reads the owner's own files", async () => {
     vi.useFakeTimers();
     const { all, calls, says } = await begun(1);
+    says[0]!({ runs: "brew" });
+    all.shown!.runsNow("make");
+    vi.advanceTimersByTime(60_000);
+    says[0]!({ runs: null });
+    vi.advanceTimersByTime(5_000);
+    expect(calls).toHaveLength(1);
+    const heard: string[] = [];
+    all.shown!.follower = { shows: () => {}, begins: () => heard.push("begins"), ends: () => heard.push("ends"), leaves: () => {} };
+    all.shown!.marks("C");
+    all.shown!.marks("D", 0);
+    expect(heard).toEqual([]);
+    all.shown!.pastes(true);
+    expect(calls.at(-1)).toContain("make");
+  });
+
+  it("runs in a shell without marks, which only says what runs", async () => {
+    vi.useFakeTimers();
+    const { all, calls, says, of } = await begun(1);
+    of.shell = "sh";
     const heard: string[] = [];
     all.shown!.follower = { shows: () => {}, begins: () => heard.push("begins"), ends: (code) => heard.push(`ends ${code}`), leaves: () => {} };
     all.shown!.runsNow("make");

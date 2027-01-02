@@ -110,6 +110,8 @@ const GIVES_UP = 120_000;
 const ASKS_AGAIN = 4_000;
 /** So much of what was printed can still have the start of an address in it. */
 const TAIL = 2_000;
+/** So much is kept while an address settles. */
+const MOST = 64_000;
 
 /** One script that runs or ran, in the terminal that it has. */
 export class Run implements Follower {
@@ -136,7 +138,7 @@ export class Run implements Follower {
     this.heard("changed");
   }
   ends(code: number | null) {
-    if (this.is !== "running") return;
+    if (!this.isLive) return;
     clearTimeout(this.settling);
     // That is how a shell says that it was Control-C.
     if (this.isStopped || code === 130) return this.leaves();
@@ -151,8 +153,9 @@ export class Run implements Follower {
   }
   shows(bytes: Uint8Array) {
     if (this.is !== "running" || !this.isSought) return;
-    this.said = (this.said + this.text.decode(bytes, { stream: true })).slice(-TAIL);
-    clearTimeout(this.settling);
+    if (this.said.length < MOST) this.said += this.text.decode(bytes, { stream: true });
+    if (this.settling !== undefined) return;
+    if (!addressIn(this.said)) return void (this.said = this.said.slice(-TAIL));
     this.settling = setTimeout(() => {
       const address = addressIn(this.said);
       if (!address || this.is !== "running") return;
@@ -195,6 +198,10 @@ export class Launch extends Store {
   /** Whether other apps get the worktree, or the project's own folder. */
   isTree = true;
   private reading = 0;
+  /** The folder that it was read for. */
+  private readFor: string | null = null;
+  /** The terminal that each script had last. */
+  private readonly had = new Map<string, Terminal>();
 
   constructor(private readonly at: Conversation, private readonly desk: Desk) {
     super();
@@ -238,6 +245,12 @@ export class Launch extends Store {
   async read() {
     if (!this.isThere) return;
     const mine = (this.reading += 1);
+    if (this.readFor !== this.at.cwd) {
+      // Nothing of the folder before may run in this one, or be written there.
+      this.readFor = this.at.cwd;
+      this.found = this.place = this.problem = null;
+      this.changed();
+    }
     try {
       const { root } = (await this.at.branches.read()) ?? { root: this.at.cwd };
       const { scripts } = await this.desk.server.ask("scripts.list", { root });
@@ -288,8 +301,8 @@ export class Launch extends Store {
     const top = this.place ?? this.at.cwd;
     if (!terminals || this.isLive(script.id)) return;
     const folder = script.folder ? `${top}/${script.folder}` : top;
-    const before = this.runs.get(script.id)?.terminal;
-    if (before?.isIdle && before.folder === folder && terminals.all.includes(before)) terminals.pick(before);
+    const before = this.had.get(script.id);
+    if (before?.isClean && before.folder === folder && terminals.all.includes(before)) terminals.pick(before);
     else {
       terminals.plus(folder);
       terminals.shown!.rename(script.name);
@@ -301,6 +314,7 @@ export class Launch extends Store {
       this.changed();
     }, (address) => void this.waitsFor(run, address));
     terminal.follower = run;
+    this.had.set(script.id, terminal);
     this.runs.set(script.id, run);
     this.open = null;
     this.launcher.set(this.at.root, { last: script.id });
@@ -329,11 +343,9 @@ export class Launch extends Store {
     const run = this.runs.get(id);
     if (!run?.isLive) return;
     run.isStopped = true;
-    if (run.is === "starting") {
-      run.terminal.forgets();
-      return run.leaves();
-    }
-    run.terminal.write("\x03");
+    const isBegun = run.is === "running";
+    run.terminal.stops();
+    if (!isBegun) return run.leaves();
     setTimeout(() => run.is === "running" && this.runs.get(id) === run && run.terminal.write("\x03"), ASKS_AGAIN);
   }
   page(id: string) {

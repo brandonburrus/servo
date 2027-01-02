@@ -177,6 +177,65 @@ describe("the scripts of a project", () => {
     expect(launch.runs.size).toBe(0);
   });
 
+  it("take the same tab after a stop, but none where something waits at the prompt", async () => {
+    const { launch, terminals, starts } = session();
+    await launch.read();
+    const it = await starts("dev");
+    launch.press();
+    it.marks("D", 130);
+    it.marks("A");
+    expect(await starts("dev")).toBe(it);
+    it.marks("D", 0);
+    terminals.puts("rm -r a\nrm -r b");
+    it.pastes(true);
+    expect(await starts("dev")).not.toBe(it);
+    terminals.shown!.marks("D", 0);
+    terminals.shown!.typed();
+    await starts("dev");
+    expect(terminals.all).toHaveLength(3);
+  });
+
+  it("go on through several lines, and end when the shell can't read them", async () => {
+    const { launch, starts, terminals, calls, named } = session();
+    await launch.read();
+    const it = await starts("dev");
+    it.marks("C");
+    it.marks("C");
+    expect(launch.runOf(it)!.is).toBe("running");
+    it.marks("D", 0);
+    it.pastes(true);
+    launch.start(named("dev"));
+    expect(calls.at(-1)).toContain("npm run dev");
+    expect(launch.runOf(it)!.is).toBe("starting");
+    it.marks("D", 2);
+    expect(launch.runOf(it)!.is).toBe("failed");
+    it.pastes(true);
+    launch.start(named("dev"));
+    launch.stop("package.json dev");
+    expect([calls.at(-1), terminals.all.length, launch.runs.size]).toEqual(["1: \x03", 1, 0]);
+  });
+
+  it("have their page also when they print a lot", async () => {
+    const { launch, calls, prints, starts } = session();
+    await launch.read();
+    await starts("dev");
+    prints(`http://localhost:5173/\n${"GET /\n".repeat(1_000)}`);
+    for (let n = 0; n < 10; n += 1) {
+      prints("GET /\n");
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(calls).toContain('scripts.try {"address":"http://localhost:5173/"}');
+  });
+
+  it("are not those of the folder before once the session moved", async () => {
+    const { launch, at } = session();
+    await launch.read();
+    at.cwd = "/other";
+    at.branches.read = async () => { throw new Error("gone"); };
+    await launch.read();
+    expect([launch.scripts, launch.folder]).toEqual([[], "/other"]);
+  });
+
   it("are left once the owner closes their tab or runs something else in it", async () => {
     const { launch, starts, terminals } = session();
     await launch.read();

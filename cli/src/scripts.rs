@@ -278,7 +278,7 @@ fn is_fit(found: &Found) -> bool {
     let is_plain = |text: &str| {
         !text
             .chars()
-            .any(|it| it.is_control() && !"\n\t".contains(it))
+            .any(|it| (it.is_control() && !"\n\t".contains(it)) || is_unseen(it))
     };
     !found.name.trim().is_empty()
         && found.name.chars().count() <= DOES_MOST
@@ -287,6 +287,14 @@ fn is_fit(found: &Found) -> bool {
         && found.command.len() <= COMMAND_MOST
         && is_plain(&found.name)
         && is_plain(&found.command)
+        && is_plain(&found.folder)
+}
+
+/// Whether it takes no room or turns the order of what is shown, so that something else would run
+/// than what a person reads.
+fn is_unseen(it: char) -> bool {
+    matches!(it, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 fn first_line(text: &str) -> &str {

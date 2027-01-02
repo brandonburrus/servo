@@ -173,7 +173,7 @@ export class Screen extends Store implements Drawn {
       }
       return false;
     }
-    this.of.isTypedIn = true;
+    this.of.typed();
     const typed = typedBy(event, IS_MAC);
     if (typed === null) return true;
     event.preventDefault();

@@ -156,11 +156,15 @@ fn editor(
         }
         before.push_str(&format!("{key}={} ", quoted(&filled(value.as_str()?)?)));
     }
-    let mut found = raw(name, &command)?;
     if !before.is_empty() {
-        found.does.clone_from(&found.command);
-        found.command.insert_str(0, &before);
+        // In front of several commands it would be for the first one alone, and too late for a `$`.
+        let is_one = !command.contains([';', '&', '|', '\n', '(', ')', '{', '`', '$', '<', '>']);
+        command = match is_one {
+            true => format!("{before}{command}"),
+            false => format!("env {before}sh -c {}", quoted(&command)),
+        };
     }
+    let mut found = raw(name, &command)?;
     folder.clone_into(&mut found.folder);
     Some(found)
 }

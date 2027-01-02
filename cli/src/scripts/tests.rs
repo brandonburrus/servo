@@ -317,8 +317,16 @@ fn a_task_of_an_editor_runs_when_it_needs_no_editor() {
         all[0].command,
         "PORT='80 80' ../../bin/serve --name 'my app'"
     );
-    assert_eq!(all[0].does, "../../bin/serve --name 'my app'");
+    assert_eq!(all[0].does, all[0].command);
     assert_eq!(all[0].folder, "web/app");
+
+    let text = r#"[
+        {"label": "Two", "command": "cd web && make", "env": {"A": "b c"}},
+        {"label": "Turned", "command": "make \u202e x"},
+    ]"#;
+    let all = scripts(&[(".zed/tasks.json", text)]);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].command, "env A='b c' sh -c 'cd web && make'");
 
     let text = r#"[
         {"label": "Check", "command": "cargo check", "args": ["--all"], "cwd": "$ZED_WORKTREE_ROOT/core"},

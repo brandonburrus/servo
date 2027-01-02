@@ -20,6 +20,8 @@ const Play = ({ size = 15 }: { size?: number }) => <Line d={PLAY} size={size} />
 const Square = ({ size = 15 }: { size?: number }) => <Line d={SQUARE} size={size} />;
 const AppIcon = ({ of, size = 18 }: { of: OwnApp; size?: number }) =>
   of.icon ? <img src={of.icon} alt="" width={size} height={size} /> : <Ui of="app-window" size={size - 3} color="var(--dim)" />;
+/** All of what runs, and where, which its file can change after the owner last saw it. */
+const told = ({ command, folder }: Script) => (folder ? `${command}\nIn ${folder}` : command);
 /** So many scripts are seen at once, and need no field that finds one. */
 const AT_ONCE = 8;
 
@@ -35,7 +37,7 @@ export function LaunchButtons({ at }: { at: Conversation }) {
   return (
     <>
       <span className="glass cap grp lnch">
-        <button type="button" className={`ib ${isLive ? "live" : ""}`} aria-label={name} title={withHint(name, "run-script")} onClick={() => it.press()}>
+        <button type="button" className={`ib ${isLive ? "live" : ""}`} aria-label={name} title={[withHint(name, "run-script"), ...(script && !isLive ? [told(script)] : [])].join("\n")} onClick={() => it.press()}>
           {isLive ? <Square /> : <Play />}
         </button>
         <button ref={more} type="button" className="ib dn" aria-label="Scripts" title="Scripts" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => it.shows(isOpen ? null : "scripts")}><Icon of="DOWN" /></button>
@@ -74,7 +76,7 @@ function Scripts({ at }: { at: Conversation }) {
     const says = run?.is === "running" ? (run.address ? spokenAddress(run.address) : "Running") : run?.is === "starting" ? "Starting" : run?.is === "failed" ? "Failed" : null;
     return (
       <div key={one.id} className={`lscr ${isLive ? "lrun" : ""}`}>
-        <button type="button" className="opt" role="menuitem" title={one.command} onClick={() => (isLive || run?.is === "failed" ? it.log(one.id) : it.start(one))}>
+        <button type="button" className="opt" role="menuitem" title={told(one)} onClick={() => (isLive || run?.is === "failed" ? it.log(one.id) : it.start(one))}>
           <span className="lic">{isLive ? <span role="img" aria-label="Running" style={{ color: "var(--ok)", display: "flex" }}><Play /></span> : run?.is === "failed" ? <span style={{ color: "var(--bad)", display: "flex" }}><Icon of="CROSS" /></span> : <Play />}</span>
           <span className="cut lnm">{one.name}</span>
           {says ? <span className="v lsr cut">{says}</span> : isPin && one.from ? <span className="v lsr cut">{one.from}</span> : <code className="v lsr cut">{one.does}</code>}
