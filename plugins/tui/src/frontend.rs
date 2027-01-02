@@ -1372,6 +1372,7 @@ impl Attended<'_> {
                 });
                 self.dirty = true;
             }
+            Action::Suspend => self.shared.suspends(),
             Action::CyclePermissions => {
                 self.next_mode();
                 self.dirty = true;

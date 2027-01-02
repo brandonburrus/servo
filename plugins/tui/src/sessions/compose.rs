@@ -122,6 +122,7 @@ impl Compose {
             return Did::Stay;
         };
         match keymap.focus(key) {
+            Some(KeyAction::Submit) if self.app.input.continues() => Did::Stay,
             Some(KeyAction::Submit) => self.submit(key, false),
             Some(KeyAction::SubmitAlternate) => self.submit(key, true),
             Some(KeyAction::Cancel | KeyAction::Interrupt) => Did::Back,
@@ -134,11 +135,15 @@ impl Compose {
                 | KeyAction::CursorDown
                 | KeyAction::CursorLeft
                 | KeyAction::CursorRight
+                | KeyAction::WordLeft
+                | KeyAction::WordRight
                 | KeyAction::LineStart
                 | KeyAction::LineEnd
                 | KeyAction::DeleteBackward
                 | KeyAction::DeleteForward
-                | KeyAction::DeleteWord,
+                | KeyAction::DeleteWord
+                | KeyAction::DeleteToEnd
+                | KeyAction::Undo,
             ) => {
                 self.app.route(keymap, key);
                 Did::Stay

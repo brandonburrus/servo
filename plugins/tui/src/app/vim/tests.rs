@@ -62,7 +62,7 @@ fn off_a_letter_is_text_and_escape_is_what_it_was() {
     chord(&mut app, KeyCode::Char('j'), KeyModifiers::ALT);
     app.status = Status::Thinking;
     assert_eq!(esc(&mut app), Action::Interrupt);
-    assert_eq!(app.input.text(), "ddj");
+    assert_eq!(app.input.text(), "dd");
     assert_eq!((app.editing_label(), app.caret()), (None, None));
 }
 

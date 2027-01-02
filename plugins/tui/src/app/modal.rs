@@ -331,7 +331,7 @@ impl App {
     }
 
     /// Whether a key read now was typed with the modal on screen, when one is up.
-    pub(super) fn modal_seen(&self) -> Option<bool> {
+    pub(crate) fn modal_seen(&self) -> Option<bool> {
         self.modal.as_ref().map(|up| {
             // A page that opened with a question was only ever on screen with it.
             let question = match &up.shown {

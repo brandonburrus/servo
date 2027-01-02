@@ -244,11 +244,15 @@ actions! {
     CursorDown, Prompt, "cursor_down", "Cursor down", ["down"], false;
     CursorLeft, Prompt, "cursor_left", "Cursor left", ["left"], false;
     CursorRight, Prompt, "cursor_right", "Cursor right", ["right"], false;
+    WordLeft, Prompt, "word_left", "Word left", ["alt+left", "ctrl+left", "alt+b"], false;
+    WordRight, Prompt, "word_right", "Word right", ["alt+right", "ctrl+right", "alt+f"], false;
     LineStart, Prompt, "line_start", "Start of line", ["home", "ctrl+a"], false;
     LineEnd, Prompt, "line_end", "End of line", ["end"], false;
     DeleteBackward, Prompt, "delete_backward", "Delete backward", ["backspace"], false;
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
-    DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
+    DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w", "alt+backspace", "ctrl+backspace"], false;
+    DeleteToEnd, Prompt, "delete_to_end", "Delete to the end of the line", ["ctrl+k"], false;
+    Undo, Prompt, "undo", "Undo", ["ctrl+/", "ctrl+_", "ctrl+7"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
     AttachClipboard, Prompt, "attach_clipboard", "Attach clipboard image", ["ctrl+v"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
@@ -257,6 +261,7 @@ actions! {
     SearchPrompts, Prompt, "search_prompts", "Earlier prompts", ["ctrl+r"], false;
     Spelling, Prompt, "spelling", "Spelling", ["ctrl+s"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer what waits for you", ["ctrl+y"], false;
+    Suspend, Prompt, "suspend", "Go back to the shell until fg", ["ctrl+z"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
     EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
@@ -509,6 +514,21 @@ impl Key {
         }
     }
 
+    /// The character that a key types in a field where nothing is bound to it.
+    ///
+    /// None with Ctrl held, and no letter with Alt held: that is a shortcut of some other
+    /// program, and the letter would end up in the line without anyone meaning it. Alt
+    /// writes signs on some keyboards, such as `@`, and those are typed.
+    pub(crate) fn typed(event: &KeyEvent) -> Option<char> {
+        let KeyCode::Char(ch) = event.code else {
+            return None;
+        };
+        let held = event.modifiers;
+        let is_shortcut = held.contains(KeyModifiers::CONTROL)
+            || held.contains(KeyModifiers::ALT) && ch.is_ascii_alphabetic();
+        (!is_shortcut).then_some(ch)
+    }
+
     /// A character with nothing held that changes it: what typing is made of.
     pub(crate) fn is_typing(self) -> bool {
         matches!(self.code, KeyCode::Char(_))
@@ -537,7 +557,7 @@ impl Key {
     /// The forms of this key to look for when nothing is bound to it as pressed,
     /// nearest first: without the modifiers a binding cannot carry, then without
     /// Alt, then Shift, then Ctrl. `Alt+Shift+Up` is the `Shift+Up` it holds, and
-    /// `Ctrl+Shift+Home` the `Ctrl+Home`; `Alt+Left` is `Left`.
+    /// `Ctrl+Shift+Home` the `Ctrl+Home`; `Alt+Home` is `Home`.
     ///
     /// `strict` is the field's rule: Enter has no weaker form, because each
     /// modifier held with it is a different key, and a character keeps its Ctrl,
@@ -845,6 +865,11 @@ impl Keymap {
         &self.keys[action as usize]
     }
 
+    /// Whether `event` runs something in `context`.
+    pub(crate) fn runs(&self, context: Context, event: &KeyEvent) -> bool {
+        self.find(&[context], Key::of(event)).is_some()
+    }
+
     /// The other action of `action`'s set that already runs `key`, when one does.
     pub(crate) fn holder(&self, action: KeyAction, key: Key) -> Option<KeyAction> {
         DEFS.iter()
@@ -879,8 +904,8 @@ impl Keymap {
     /// What a key does to the field and the transcript.
     ///
     /// A key is looked up as it was pressed. When nothing is bound to it, the
-    /// nearest weaker form of it is (see [`Key::weaker`]): `Alt+Left` moves the
-    /// cursor like `Left`, and `Ctrl+Alt+C` interrupts like `Ctrl+C`. Enter does
+    /// nearest weaker form of it is (see [`Key::weaker`]): `Alt+Home` moves the
+    /// cursor like `Home`, and `Ctrl+Alt+C` interrupts like `Ctrl+C`. Enter does
     /// not fall back, since each modifier held with it is a key of its own.
     pub(crate) fn focus(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(
@@ -981,11 +1006,15 @@ impl Keymap {
                         | KeyAction::CursorDown
                         | KeyAction::CursorLeft
                         | KeyAction::CursorRight
+                        | KeyAction::WordLeft
+                        | KeyAction::WordRight
                         | KeyAction::LineStart
                         | KeyAction::LineEnd
                         | KeyAction::DeleteBackward
                         | KeyAction::DeleteForward
                         | KeyAction::DeleteWord
+                        | KeyAction::DeleteToEnd
+                        | KeyAction::Undo
                         | KeyAction::Interrupt
                 )
             })

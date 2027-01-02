@@ -41,7 +41,27 @@ async fn a_session_is_renamed_while_a_turn_is_running() {
     assert_eq!(session.renames(), vec!["mid turn".to_owned()]);
 }
 
-/// Nothing after the command is a usage line, and nothing is renamed.
+/// Nothing after the command puts the name there is in the prompt, to change.
+#[tokio::test]
+async fn rename_with_no_name_has_the_person_change_the_one_there_is() {
+    let mut surface = Said::over(Arc::new(Manager::opening(&[])));
+    surface.filled = Some(Default::default());
+    let commands = builtins(PriceTable::default());
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::ready();
+    *session.title.lock().expect("held") = Some("parser rewrite".to_owned());
+
+    let ran = command.run("", &surface, session.clone()).await;
+    ran.expect("a missing name is not an error");
+
+    assert!(session.renames().is_empty());
+    assert!(surface.said().is_empty());
+    let filled = surface.filled.expect("it has a prompt");
+    let filled = filled.into_inner().expect("held");
+    assert_eq!(filled, ["/rename parser rewrite"]);
+}
+
+/// Nothing after the command is a usage line where there is no prompt, and nothing is renamed.
 #[tokio::test]
 async fn rename_with_no_name_says_how_it_is_used() {
     let surface = Said::over(Arc::new(Manager::opening(&[])));

@@ -271,6 +271,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         diff: None,
         behind: None,
         sessions: None,
+        listed_keys: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,

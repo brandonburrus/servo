@@ -290,10 +290,11 @@ impl Attended<'_> {
         }
         let Some(command) = self.shared.find(&name) else {
             let mut app = self.shared.app();
-            app.command_failed(
-                format!("there is no /{name}"),
-                "/help lists what this build has",
-            );
+            let hint = match crate::menu::meant(&app.candidates, &name) {
+                Some(meant) => format!("did you mean /{meant}?"),
+                None => "/help lists what this build has".to_owned(),
+            };
+            app.command_failed(format!("there is no /{name}"), hint);
             app.give_back_after(Work::Command, Ending::Failed);
             return;
         };
