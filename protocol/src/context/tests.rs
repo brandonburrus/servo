@@ -9,6 +9,7 @@ fn a_full_context_report_round_trips() {
             role: String::from("assistant").into(),
             bytes: 12,
             output_bytes: 5,
+            mcp_bytes: 3,
             steered: false,
             tool_calls: true,
         }],
@@ -30,7 +31,7 @@ fn a_full_context_report_round_trips() {
 
     assert_eq!(
         wire["entries"][0],
-        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "output_bytes": 5, "steered": false, "tool_calls": true})
+        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "output_bytes": 5, "mcp_bytes": 3, "steered": false, "tool_calls": true})
     );
     assert_eq!(serde_json::from_value::<ContextInfo>(wire).unwrap(), info);
 }

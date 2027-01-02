@@ -31,9 +31,9 @@ use crate::protocol::Standing;
 use crate::protocol::{
     AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ChildSpawnSpec, CommandFilter,
     ContextEdit, ContextInfo, ContextPart, ContextUse, DEFAULT_MAX_DEPTH, ForkTake, GrantDecision,
-    GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply,
-    QuestionRequest, QueueId, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, TurnId,
-    prompt_shares,
+    GrantId, MCP_SERVERS, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId,
+    QuestionReply, QuestionRequest, QueueId, ReasoningEffort, SessionId, SessionSnapshot,
+    SpendLimits, TurnId, prompt_shares,
 };
 use crate::protocol::{AgentInfo, AgentLoad};
 use crate::protocol::{SpendingReport, SpendingTotals};
@@ -1910,8 +1910,19 @@ pub trait SessionDriver: SessionOps {
         if let Some(all) = used.used {
             let begins: u64 = parts.iter().map(|part| part.tokens).sum();
             let conversation = all.saturating_sub(begins);
-            let output = crate::context::output_tokens(&context).min(conversation);
-            parts.push(ContextPart::new("Conversation", conversation - output));
+            let (mcp, output) = crate::context::output_tokens(&context);
+            let mcp = mcp.min(conversation);
+            let output = output.min(conversation - mcp);
+            if mcp > 0 {
+                match parts.iter_mut().find(|part| part.name == MCP_SERVERS) {
+                    Some(part) => part.tokens += mcp,
+                    None => parts.push(ContextPart::new(MCP_SERVERS, mcp)),
+                }
+            }
+            parts.push(ContextPart::new(
+                "Conversation",
+                conversation - mcp - output,
+            ));
             if output > 0 {
                 parts.push(ContextPart::new("Command output", output));
             }
