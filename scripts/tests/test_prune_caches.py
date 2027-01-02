@@ -33,8 +33,8 @@ class PruneTest(unittest.TestCase):
             ("fuzz-corpus-sse_parser-52-1", "fuzz-corpus-sse_parser-53-1"),
             ("setup-uv-2-x-3.14.4-" + "a" * 64, "setup-uv-2-x-3.14.4-" + "b" * 64),
             (
-                f"packages-webkit-ubuntu24-20261220.14.1-{OLD}",
-                f"packages-webkit-ubuntu24-20270103.2.1-{OLD}",
+                f"packages-webkit-ubuntu24-{OLD}-20261220.14.1",
+                f"packages-webkit-ubuntu24-{OLD}-20270103.2.1",
             ),
         ):
             with self.subTest(old):
