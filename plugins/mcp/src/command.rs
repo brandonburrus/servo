@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ReadResourceResult, Tool};
+use serde_json::{Map, Value};
 use servo_agent_plugin_sdk::helpers::flags;
 use servo_agent_plugin_sdk::{
     Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
@@ -17,6 +18,7 @@ use crate::pictures::{self, Seen, Sent};
 use crate::preview::Reads;
 use crate::render;
 use crate::resources;
+use crate::views::{Views, apps};
 
 /// What a run printed and how it ended.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -49,8 +51,15 @@ impl Outcome {
 pub(crate) enum Answer {
     /// Something Servo says, which has none.
     Said(Outcome),
-    Called(Box<CallToolResult>),
+    Called(Box<Called>),
     Read(ReadResourceResult),
+}
+
+/// A call that the server answered.
+pub(crate) struct Called {
+    pub(crate) tool: Tool,
+    pub(crate) arguments: Map<String, Value>,
+    pub(crate) result: CallToolResult,
 }
 
 impl From<Outcome> for Answer {
@@ -63,7 +72,7 @@ impl Answer {
     fn pictures(&self) -> Vec<Sent<'_>> {
         match self {
             Self::Said(_) => Vec::new(),
-            Self::Called(result) => pictures::of_result(result),
+            Self::Called(called) => pictures::of_result(&called.result),
             Self::Read(answer) => pictures::of_contents(&answer.contents),
         }
     }
@@ -72,8 +81,8 @@ impl Answer {
     pub(crate) fn printed(self, seen: &[Seen]) -> Outcome {
         match self {
             Self::Said(outcome) => outcome,
-            Self::Called(result) => {
-                let rendered = render::result(&result, seen);
+            Self::Called(called) => {
+                let rendered = render::result(&called.result, seen);
                 Outcome {
                     stdout: rendered.stdout,
                     stderr: rendered.stderr,
@@ -136,6 +145,11 @@ fn unfit(tool: &Tool) -> Option<Unfit> {
         (None, _) => Some(Unfit::Untagged),
         (Some(true), _) => None,
     }
+}
+
+/// Whether a call of `tool` can change something, by its tags.
+pub(crate) fn may_change(tool: &Tool) -> bool {
+    unfit(tool).is_some()
 }
 
 /// What a read-only session goes by: the tags, and the entries of its owner.
@@ -206,6 +220,8 @@ pub(crate) struct McpCommand {
     connections: Arc<Connections>,
     /// What a session with only this command has read of the items it may change.
     reads: Reads,
+    /// What keeps the pages that come with its tools, where an app can show them.
+    views: Option<Arc<Views>>,
 }
 
 impl McpCommand {
@@ -214,7 +230,13 @@ impl McpCommand {
             server,
             connections,
             reads: Reads::default(),
+            views: None,
         }
+    }
+
+    pub(crate) fn with_views(mut self, views: Option<Arc<Views>>) -> Self {
+        self.views = views;
+        self
     }
 
     /// What holds `invocation` back, when it comes from a read-only session.
@@ -250,6 +272,12 @@ impl McpCommand {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
+        // Those that are only for a page are nothing that the model can call.
+        let tools: Vec<Tool> = tools
+            .iter()
+            .filter(|tool| apps::is_for_model(tool))
+            .cloned()
+            .collect();
         // The first time it is not known yet, and the tools are no less for it.
         if self.server.unknown() {
             let _ = self.server.current_offers().await;
@@ -344,12 +372,24 @@ impl McpCommand {
         })
     }
 
-    /// Run the command line, returning what came rather than printing it.
+    /// Run the command line of the model, returning what came rather than printing it.
+    #[cfg(test)]
     pub(crate) async fn run(
         &self,
         argv: &[String],
         stdin: Option<&[u8]>,
         hold: Option<&Hold>,
+    ) -> Answer {
+        self.run_for(argv, stdin, hold, &|_| false).await
+    }
+
+    /// The same, for a page of this server when `is_of_view` says so of the tool.
+    async fn run_for(
+        &self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        hold: Option<&Hold>,
+        is_of_view: &(dyn Fn(&str) -> bool + Sync),
     ) -> Answer {
         let (name, arguments) = match self.read(argv) {
             Ok(Request::List(narrow)) => return self.listing(hold, false, narrow).await.into(),
@@ -369,6 +409,14 @@ impl McpCommand {
             ))
             .into();
         };
+        if !apps::is_for_model(tool) && !is_of_view(name) {
+            let server = self.server.name();
+            return Outcome::failed(&McpError::usage(
+                format!("{name} is only for the view that the {server} server shows the user"),
+                format!("run mcp-{server} to list the tools that you can call"),
+            ))
+            .into();
+        }
         let Some(arguments) = arguments else {
             return Outcome::ok(render::tool_help(self.server.name(), tool)).into();
         };
@@ -382,12 +430,17 @@ impl McpCommand {
                 Ok(arguments) => arguments,
                 Err(error) => return Outcome::failed(&error).into(),
             };
+        let given = arguments.clone();
         let called = match checked_on {
-            Some(connection) => self.server.call_checked(connection, name, arguments).await,
-            None => self.server.call(name, arguments).await,
+            Some(connection) => self.server.call_checked(connection, name, given).await,
+            None => self.server.call(name, given).await,
         };
         match called {
-            Ok(result) => Answer::Called(Box::new(result)),
+            Ok(result) => Answer::Called(Box::new(Called {
+                tool: tool.clone(),
+                arguments,
+                result,
+            })),
             Err(error) => Outcome::failed(&error).into(),
         }
     }
@@ -488,7 +541,10 @@ impl Command for McpCommand {
         self.connections.called_from(&invocation.cwd);
         let hold = self.hold(&invocation);
         let stdin = invocation.stdin.as_deref();
-        let run = self.run(&invocation.argv, stdin, hold.as_ref());
+        let views = self.views.as_ref();
+        let of_view = views.and_then(|it| it.taken(&invocation, self.server.name()));
+        let is_of_view = |tool: &str| of_view.as_ref().is_some_and(|it| it.tool == tool);
+        let run = self.run_for(&invocation.argv, stdin, hold.as_ref(), &is_of_view);
         let answer = tokio::select! {
             answer = run => answer,
             () = invocation.cancel.cancelled() => {
@@ -502,7 +558,19 @@ impl Command for McpCommand {
                 return Err(Error::Other("the call was cancelled".to_owned()));
             }
         };
-        let outcome = answer.printed(&seen);
+        let mut told = None;
+        if let (Answer::Called(called), Some(views)) = (&answer, views) {
+            if let Some(of) = of_view.as_ref().filter(|it| it.tool == called.tool.name) {
+                views.hand(of, &called.result);
+            } else {
+                told = tokio::select! {
+                    told = views.came(&invocation, &self.server, called) => told,
+                    () = invocation.cancel.cancelled() => None,
+                };
+            }
+        }
+        let mut outcome = answer.printed(&seen);
+        outcome.stderr.extend(told);
         let session = invocation.session.as_ref();
         if outcome.exit_code == 0 && session.is_some_and(|it| it.only_command().is_some()) {
             self.reads.note(&invocation.argv, &outcome.stdout);

@@ -260,7 +260,8 @@ function permission(
 ): Ask {
   const items = it.items ?? [];
   const said = call?.description ? spelled(call.description) : null;
-  const ask = empty(it.order, said ?? (it.rerun ? "Run the command again" : "Run a command"));
+  const view = it.view && `Let the “${spelled(it.view.title)}” view run this?`;
+  const ask = empty(it.order, view ?? said ?? (it.rerun ? "Run the command again" : "Run a command"));
   const places = items.flatMap(({ start, end }) =>
     start != null && end != null && start <= end ? [{ from: start, to: end }] : [],
   );

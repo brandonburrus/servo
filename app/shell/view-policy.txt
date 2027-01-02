@@ -1,0 +1,1 @@
+default-src 'none'; script-src 'unsafe-inline' blob: RESOURCES; worker-src 'none'; style-src 'unsafe-inline' RESOURCES; img-src data: blob: RESOURCES; font-src data: RESOURCES; media-src data: blob: RESOURCES; connect-src CONNECT; form-action 'none'; base-uri 'none'; sandbox allow-scripts

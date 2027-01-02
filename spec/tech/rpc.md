@@ -588,7 +588,7 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`. One that can set up a provider also answers `ui.provider`.
 
 A surface that shows [canvases](canvases.md#between-a-session-and-a-surface) says `canvases` when it opens a session, and answers
-`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`.
+`canvas.draw` and `canvas.look`. A note about one has its name in `canvas`. It can show the [views of MCP servers](canvases.md#what-is-kept) too, which a note has as `mcp_view`.
 
 ## Over SSH
 
