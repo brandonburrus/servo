@@ -69,6 +69,8 @@ test("closing the window asks only when a terminal still runs something", () =>
   inApp({ buttons: RIGHT }, async (app) => {
     await app.page.press("Control", "`");
     await expect.poll(() => app.shell.printed.join("")).toContain("$ ");
+    // The keyboard is in it once the page has drawn the prompt.
+    await app.frames(3);
     await app.page.type("sleep 50");
     await app.page.press("Enter");
     await app.box('[aria-label="Something runs in it"]');

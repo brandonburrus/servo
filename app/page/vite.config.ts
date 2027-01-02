@@ -8,6 +8,12 @@ export default defineConfig({
   plugins: [
     react(),
     {
+      // Each of its letters comes in three forms, and WebKit needs only the first.
+      name: "formula-letters",
+      enforce: "pre",
+      transform: (code, id) => (/katex[\\/]dist[\\/]katex(?:\.min)?\.css/.test(id) ? { code: code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\([^)]*\)/g, ""), map: null } : null),
+    },
+    {
       // highlight.js as its makers bundle it: a plain script, so it exports nothing.
       name: "highlighter",
       transform: (code, id) =>

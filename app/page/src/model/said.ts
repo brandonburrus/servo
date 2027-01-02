@@ -1,8 +1,10 @@
 import type * as Servo from "servo-protocol";
 import type { Nodes } from "mdast";
 import { isShown, typedIn } from "./rows";
+import { wordsIn } from "./blocks";
 import { parse } from "./rich";
 import { output, spelled } from "./seen";
+import { fenceOf } from "./spoken";
 
 /** Between two parts of a text that stand apart on the page, so that nothing is found across them. */
 export const APART = "\0";
@@ -28,7 +30,9 @@ export function wordsOf(markdown: string): string {
   let out = "";
   const add = (it: Nodes) => {
     if (it.type === "break") out += "\n";
-    else if (it.type === "definition") return;
+    // What draws a formula has no words in it.
+    else if (it.type === "definition" || it.type === "formula" || it.type === "formulaBlock") return;
+    else if (it.type === "code") out += APART + wordsIn(it, fenceOf(it).language, APART) + APART;
     else if (it.type === "image" || it.type === "imageReference") out += it.alt ?? "";
     else {
       const isInline = INLINE.includes(it.type) || (it.type === "tag" && PHRASES.includes(it.name));

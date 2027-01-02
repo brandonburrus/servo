@@ -466,7 +466,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
         <span className="glass cap hist">
           <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-          <button ref={plus} type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="COMPOSE" /></button>
+          <button ref={plus} type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
         </span>
         {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
         <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} button={() => plus.current} side="left" />

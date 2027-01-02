@@ -238,7 +238,7 @@ export function Sidebar({ desk, place, hide, search }: {
           ref={plus} type="button" className={`ib nnew ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
           aria-haspopup="menu" aria-expanded={menu === "new"} onClick={() => { hover.hide(); setMenu(menu === "new" ? null : "new"); }}
         >
-          <Icon of="COMPOSE" />
+          <Icon of="PLUS" />
         </button>
       </div>
       <button type="button" className="nfind" aria-label="Search" title={keyed("Search everything  ⌘K")} onClick={search}><Icon of="FINDS" />Search</button>
