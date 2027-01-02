@@ -154,7 +154,7 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
     surface.wait_for("Permissions › Mode › Auto");
     surface.type_at("\r");
     surface.wait_for("jev/jev-1.13, from model.permissions");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     world.leave(surface);
 }
 

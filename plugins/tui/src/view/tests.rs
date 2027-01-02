@@ -187,6 +187,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         passing: Box::leak(Box::default()),
         flash: None,
         hover: None,
+        selection: None,
         since: None,
         lights: (
             Default::default(),
@@ -866,6 +867,7 @@ fn the_draw_reports_where_the_transcript_settled() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view))
@@ -1103,6 +1105,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -1254,6 +1257,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         furthest: 0,
         force_stop_shown: false,
         answer_top: None,
+        selected: None,
     };
     let mut chosen = 0;
     for scroll in 0..40 {

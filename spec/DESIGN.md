@@ -634,6 +634,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 [The keys](tech/surfaces.md#transcript-cursor) are the `browse` context of the keymap.
 
+### Selected text
+
+What the mouse selects has a third of `ACCENT` laid over its ground, as what was just copied
+has, and only under its words: not the margin, the mark at the left, or a frame. With 16
+colors or `NO_COLOR` the colors are turned around. It stays until the next key or press.
+[How it is selected](tech/surfaces.md#mouse).
+
 ### Your turn
 
 - **Shape:** the full width — one cell of band, then `◆` and the words. The mark

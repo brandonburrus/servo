@@ -672,7 +672,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
     let id = only_session(&home);
     let mut surface = Surface::start_in(&typed, &home, &["session", "resume", &id], &mock);
     surface.wait_until_ready();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(
         surface.wait_for_exit(),
         0,
@@ -781,7 +781,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
     surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     surface.wait_for("Resume with: servo session resume ");
 }
@@ -806,7 +806,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     surface.type_at("\u{3}");
     surface.wait_until_gone(&alternate_key());
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
@@ -837,7 +837,7 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
     surface.wait_until_gone("Still running");
     surface.wait_for("Background Jobs: 1");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     surface.wait_for("Still running: 1 job");
     // The second row is the one that stays.
     surface.mark("j", "Cancel");
@@ -846,7 +846,7 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
 
     let alive = || process_of(&scratch.path().join("job.pid")).is_some();
     assert!(alive(), "a cancelled question stopped nothing");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     surface.wait_for("Still running: 1 job");
     assert_eq!(surface.stop_and_leave(), 0);
     assert!(!alive(), "the job went with the session");
@@ -883,7 +883,7 @@ fn the_agents_screen_opens_over_a_session_without_agents() {
     surface.wait_for("No agents yet.");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "looking spends no turn");
 }
@@ -1131,7 +1131,7 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
         "{words:?}"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -1593,7 +1593,7 @@ fn a_line_sent_before_the_project_is_settled_waits_and_is_sent_once() {
     assert_eq!(mock.received(), 2, "each line was sent once");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let log = session_log(scratch.path());
     for line in ["the first question", "a draft of the second"] {
@@ -1631,7 +1631,7 @@ fn a_sentence_the_trust_question_comes_up_in_grants_nothing_and_is_kept() {
     assert_eq!(mock.received(), 0, "it was not sent");
     surface.type_at("\u{3}");
     surface.wait_until_gone("fix the json parser");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -1674,7 +1674,7 @@ fn what_is_typed_before_the_surface_is_up_is_in_the_prompt() {
     surface.type_at("typed blind");
     surface.wait_until_ready();
     surface.wait_for("typed blind");
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -1703,7 +1703,7 @@ fn a_terminal_that_never_answers_is_drawn_on_and_left_all_the_same() {
         surface.screen.text()
     );
     surface.wait_for("still here");
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let mut surface = silent();
@@ -1868,7 +1868,7 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
     }
 
     surface.wait_until_gone(&alternate_key());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
     assert_eq!(mock.received(), 2, "neither turn asked the model again");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -1996,7 +1996,7 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
     }
 
     // Leaving ends the session; its status is not what this test is about.
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     resumed.wait_for_exit();
     assert_eq!(mock.received(), 2, "neither session asked the model again");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -2060,7 +2060,7 @@ fn a_keybinds_file_moves_a_key_and_the_status_row_teaches_the_new_one() {
         last_message(&mock.requests()[0]),
         ("user".to_owned(), "first\nsecond".to_owned())
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2092,7 +2092,7 @@ fn a_keybinds_conflict_is_said_on_opening_and_the_surface_still_works() {
     surface.type_at("say hello\r");
     surface.wait_for("still here");
     surface.wait_until_idle();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2117,7 +2117,7 @@ fn a_keybinds_file_that_cannot_be_read_leaves_the_default_keys() {
     surface.type_at("say hello\r");
     surface.wait_for("the defaults held");
     surface.wait_until_idle();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2173,14 +2173,14 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
         last_message(&mock.requests()[0]),
         ("user".to_owned(), "first\nsecond".to_owned())
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     // And a new session starts from the file.
     let again = Mock::start(Vec::new());
     let mut next = Surface::start(scratch.path(), &again);
     next.wait_for(&format!("{}+J Newline", alt()));
-    next.type_at("\u{3}");
+    next.type_at("\u{3}\u{3}");
     assert_eq!(next.wait_for_exit(), 0);
 }
 
@@ -2231,7 +2231,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
         last_message(&mock.requests()[0]),
         ("user".to_owned(), "aXb".to_owned())
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2326,7 +2326,7 @@ fn a_line_typed_over_a_running_turn_steers_it_by_default() {
         ("user".to_owned(), "use the v2 api".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2378,7 +2378,7 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
         ("user".to_owned(), "then update the docs".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2448,7 +2448,7 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
     resumed.wait_for("picked up");
     resumed.wait_until_idle();
     resumed.wait_for("Not sent: then update the docs");
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -2533,7 +2533,7 @@ fn messages_that_wait_can_be_changed_before_the_model_reads_them() {
         ]
     );
     surface.wait_for("\u{2502} a draft");
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2574,14 +2574,14 @@ fn a_message_that_waited_at_the_quit_can_be_sent_after_a_resume() {
         last_message(&mock.requests()[1]),
         ("user".to_owned(), "write the docs".to_owned())
     );
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 
     let mut again = resume();
     again.wait_until_ready();
     again.wait_for("documented");
     assert!(!again.screen.text().contains("Not sent"));
-    again.type_at("\u{3}");
+    again.type_at("\u{3}\u{3}");
     assert_eq!(again.wait_for_exit(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
@@ -2648,7 +2648,7 @@ fn vim_editing_has_two_modes_and_shows_which() {
     surface.wait_until_idle();
 
     surface.raw.clear();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
     surface.settle(Duration::from_millis(200));
     let last = [BLOCK, BAR, OWN]
@@ -2700,7 +2700,7 @@ fn the_editor_has_the_terminals_own_cursor_and_the_mode_is_kept() {
     surface.wait_for("a draft");
     surface.type_at("\u{3}");
     surface.wait_until_gone("a draft");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2724,10 +2724,11 @@ fn vim_editing_is_off_until_the_config_turns_it_on() {
     );
     surface.type_at("\u{3}");
     surface.wait_until_gone("onexi");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     surface.settle(Duration::from_millis(200));
-    assert!(!surface.raw.contains(" q"), "no shape: {:?}", surface.raw);
+    let shape = (0..=6).find(|shape| surface.raw.contains(&format!("\u{1b}[{shape} q")));
+    assert_eq!(shape, None, "no shape: {:?}", surface.raw);
 }
 
 /// How a person types is not a project's to set, and only the two modes are one.
@@ -2804,7 +2805,7 @@ fn alt_enter_queues_a_line_when_enter_steers() {
         ("user".to_owned(), "then update the docs".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2861,7 +2862,7 @@ fn the_arrow_follows_the_held_modifier_where_the_terminal_reports_it() {
         ("user".to_owned(), "then update the docs".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2881,7 +2882,7 @@ fn a_shifted_character_still_types_where_the_terminal_reports_every_key() {
     surface.wait_for("hello!A");
 
     surface.type_at("\u{3}");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2903,7 +2904,7 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
         "a slash command is not sent to the model"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -2981,7 +2982,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     assert!(user.contains("Full skill path: "), "{user}");
     assert!(user.contains("ARGUMENTS: fix the bug"), "{user}");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3038,7 +3039,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
         "neither the skill's text nor the command that printed it:\n{shown}"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3122,7 +3123,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
         "and not the one held back from it: {sent}"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3176,7 +3177,7 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
     );
     surface.wait_until_idle();
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3212,7 +3213,7 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
 
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3246,7 +3247,7 @@ fn a_panic_and_the_end_turn_the_reports_of_focus_off() {
     assert!(!surface.raw.contains("\u{1b}[6n"), "{:?}", surface.raw);
 
     surface.raw.clear();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     surface.printed();
     assert!(surface.raw.contains(NO_FOCUS), "{:?}", surface.raw);
@@ -3281,7 +3282,7 @@ fn a_warning_from_a_command_is_drawn_as_a_warning() {
         "the warning has its hint below it:\n{screen}"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -3307,7 +3308,7 @@ fn a_skill_named_like_a_command_does_not_take_its_name() {
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "/help is still the help command");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4068,7 +4069,7 @@ fn a_link_in_a_reply_is_written_as_a_terminal_link() {
     // An address written out is one too, in bold as well.
     surface.wait_for_paint(";https://example.com/pull/271\u{1b}\\h\u{1b}]8;;\u{1b}\\");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4100,7 +4101,7 @@ fn the_wheel_moves_a_page_and_a_picker() {
         .expect("the theme was saved");
     assert!(config.contains("\"light\""), "{config}");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4127,7 +4128,7 @@ fn a_turn_to_fork_is_chosen_from_the_list_under_the_prompt() {
     surface.wait_for("Forked at turn 1. This is the copy");
     surface.wait_until_idle();
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
@@ -4153,7 +4154,7 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     surface.wait_for("Names this session for");
     surface.wait_for(SETTLED);
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "completing asks the model nothing");
 }
@@ -4221,7 +4222,7 @@ fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     surface.wait_until_gone("Inspect · 1 message");
     assert_eq!(mock.received(), spent, "a page spends no turn");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4261,7 +4262,7 @@ fn changelog_has_every_release_and_finds_a_change_in_any() {
     surface.wait_until_gone("Changelog ›");
     assert_eq!(mock.received(), 0, "a page spends no turn");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4316,7 +4317,7 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
     surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4378,7 +4379,7 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     // The first takes the line away, and the second leaves.
     surface.type_at("\u{3}");
     surface.wait_until_gone("/agents start");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4425,7 +4426,7 @@ fn help_explains_a_skill_and_a_nested_command_by_path() {
     surface.wait_for("Stops the job with the given id.");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4457,7 +4458,7 @@ fn a_switched_surface_still_completes() {
     surface.press_until_gone("\u{1b}", "Background work");
     surface.wait_for(SETTLED);
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4527,7 +4528,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
     );
     surface.trust_the_project();
     surface.wait_until_ready();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
@@ -4572,7 +4573,7 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.trust_the_project();
     surface.wait_until_ready();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
@@ -4614,7 +4615,7 @@ fn trusting_a_project_does_not_leave_the_alternate_screen() {
         switches,
         "the surface left and re-entered the alternate screen between the question and the session"
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4634,7 +4635,7 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_without_config() {
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.trust_the_project();
     surface.wait_until_ready();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4744,7 +4745,7 @@ fn keys_typed_before_a_slow_terminal_is_read_grant_nothing() {
         surface.trust_the_project();
         surface.wait_until_ready();
         assert!(home.join(".servo/trust.json").exists());
-        surface.type_at("\u{3}");
+        surface.type_at("\u{3}\u{3}");
         assert_eq!(surface.wait_for_exit(), 0);
     }
 }
@@ -4778,7 +4779,7 @@ fn the_trust_question_takes_no_letter_a_person_gave_the_picker() {
     surface.wait_until_ready();
     assert!(home.join(".servo/trust.json").exists());
     // The first takes the letter out of the prompt, where it went, and the second leaves.
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4809,7 +4810,7 @@ fn a_declined_project_with_no_config_starts_and_names_the_skipped_keys() {
     surface.wait_until_ready();
     surface.wait_for("skipped config");
     surface.wait_for("run servo trust grant");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(
         !home.join(".servo/trust.json").exists(),
@@ -4863,7 +4864,7 @@ fn lines_sent_before_a_project_is_declined_come_back_and_nothing_runs() {
     assert!(!project.join("ran-unasked").exists(), "recalled, not run");
     assert_eq!(mock.received(), 1);
 
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4986,7 +4987,7 @@ const TWO_KEPT: &str = "2 commands were not run";
 /// Leave a surface whose prompt is empty or holds a line, which exits as its last turn
 /// ended: `code`.
 fn leave_from(surface: &mut Surface, code: i32) {
-    surface.type_at("\u{3}\u{3}");
+    surface.type_at("\u{3}\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), code);
 }
 
@@ -5321,7 +5322,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
     surface.wait_until_idle();
     assert_eq!(mock.received(), 3, "the child ran its own turn");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(!home.join(".servo/trust.json").exists());
 }
@@ -5380,7 +5381,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     surface.type_at("say hello\r");
     surface.wait_for("first reply");
     finished(&mut surface);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     drop(surface);
 
@@ -5393,7 +5394,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     finished(&mut resumed);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 2, "slash commands are not turns");
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
@@ -5456,7 +5457,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
     surface.wait_for("second reply");
     finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -5475,7 +5476,7 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
 
     surface.type_at("\u{3}");
     surface.wait_until_gone(&alternate_key());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }
 
@@ -5655,7 +5656,7 @@ fn the_title_line_says_how_full_the_context_is() {
     surface.wait_until_ready();
     turn(&mut surface, "a question", "an answer");
     surface.wait_for("50% context");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -5696,7 +5697,7 @@ fn a_session_near_its_window_compacts_before_its_next_turn() {
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 4);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let log = session_log(scratch.path());
     assert!(log.contains(r#""type":"context.edit""#), "{log}");
@@ -5761,7 +5762,7 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     turn(&mut surface, "fifth question", "fifth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -5836,7 +5837,7 @@ fn cancelling_compact_with(cancel: &str) {
     turn(&mut surface, "fourth question", "fourth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -5869,7 +5870,7 @@ fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
         "nothing was cancelled"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -5914,7 +5915,7 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
 
     turn(&mut surface, "third question", "third answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let log = session_log(scratch.path());
     assert!(!log.contains("context.edit"));
@@ -5951,7 +5952,7 @@ fn inspect_says_why_a_turn_ended_early() {
     assert!(!surface.screen.text().contains("▲"), "one row says it");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("ended it here");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     // The last turn failed, and so does the program.
     assert_eq!(surface.wait_for_exit(), 1);
 }
@@ -6035,7 +6036,7 @@ fn compact_keeps_the_conversation_and_summarizes_the_work_between() {
     }
 
     turn(&mut surface, "third question", "third answer");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let sessions: Vec<_> = std::fs::read_dir(scratch.path().join(".servo/sessions"))
         .expect("the session store")
@@ -6062,7 +6063,7 @@ fn compact_keeps_the_conversation_and_summarizes_the_work_between() {
     resumed.wait_for("third answer");
     turn(&mut resumed, "fourth question", "fourth answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
@@ -6109,7 +6110,7 @@ fn compact_messages_then_compact_full_leaves_one_summary() {
     surface.type_at("/compact everything\r");
     surface.wait_for("usage: /compact");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -6165,7 +6166,7 @@ fn compact_auto_is_saved_and_applies_from_the_next_turn() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 6);
     assert!(session_log(&home).contains(r#""op":"summarize""#));
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -6195,7 +6196,7 @@ fn a_session_with_compaction_disabled_never_compacts() {
     surface.wait_for("there is no /compact");
     assert_eq!(mock.received(), 3, "nothing summarized anything");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(!session_log(scratch.path()).contains("context.edit"));
 }
@@ -6591,7 +6592,7 @@ fn a_refused_command_is_answered_at_the_surface() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     surface.wait_for(SETTLED);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let mut resumed = Surface::start_with(
@@ -6611,7 +6612,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         "an answered request is not asked again:\n{}",
         resumed.screen.text()
     );
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
@@ -6650,7 +6651,7 @@ fn a_failed_command_does_not_ask_to_leave_the_sandbox() {
     surface.wait_for(SETTLED);
     surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -6706,7 +6707,7 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     surface.wait_for(SETTLED);
     surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -6793,7 +6794,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
     surface.trust_the_project();
     surface.wait_until_ready();
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(worktrees_of(&home).is_empty(), "{:?}", worktrees_of(&home));
 
@@ -6957,7 +6958,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
@@ -7000,7 +7001,7 @@ fn mcp_ls_and_tools_in_the_surface_report_the_configured_server() {
         0,
         "a slash command is not sent to the model"
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7047,7 +7048,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
         0,
         "slash commands are not sent to the model"
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7065,7 +7066,7 @@ fn a_rename_is_kept_in_the_log_and_survives_a_resume() {
     surface.type_at("/rename parser rewrite\r");
     surface.wait_for("The session is now named");
     surface.wait_for(SETTLED);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let dir = scratch.path().join(".servo/sessions").join(&session);
@@ -7085,7 +7086,7 @@ fn a_rename_is_kept_in_the_log_and_survives_a_resume() {
     );
     resumed.wait_until_ready();
     turn(&mut resumed, "second question", "second answer");
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
     let meta = std::fs::read_to_string(dir.join("meta.json")).expect("the index");
     assert!(
@@ -7131,7 +7132,7 @@ fn a_session_is_renamed_while_a_turn_is_running() {
     surface.wait_for(&alternate_key());
     surface.type_at("\u{3}");
     surface.wait_until_gone(&alternate_key());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 
     let session = only_session(scratch.path());
@@ -7179,7 +7180,7 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
     surface.wait_for(SETTLED);
     turn(&mut surface, "another way", "the fork's answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let root = scratch.path().join(".servo/sessions");
@@ -7257,7 +7258,7 @@ fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
         ("user".to_owned(), rows.join("\n"))
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7291,7 +7292,7 @@ fn one_list_completes_files_and_commands_and_names_where_its_rows_come_from() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("\u{3}");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7346,7 +7347,7 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
         ("user".to_owned(), "and @missing.txt".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7397,7 +7398,7 @@ fn a_line_sends_the_model_the_skill_and_the_file_it_names() {
         "use /demo on @src/main.rs now\n\n<file path=\"src/main.rs\">\nfn main() {}\n\n</file>"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7419,7 +7420,7 @@ fn clear_starts_over_and_keeps_the_session_it_leaves() {
     let screen = surface.screen.text();
     assert!(!screen.contains(&kept), "{screen}");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     assert_eq!(only_session(scratch.path()), kept);
@@ -7557,7 +7558,7 @@ fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
         |_| {},
     );
     resumed.wait_for(SETTLED);
-    resumed.type_at("\u{3}");
+    resumed.type_at("\u{3}\u{3}");
     let deadline = Instant::now() + PATIENCE;
     while resumed.screen.alternate() {
         assert!(Instant::now() < deadline, "the terminal was not given back");
@@ -7598,7 +7599,7 @@ fn guard_below(dir: &Path) -> Option<std::path::PathBuf> {
 /// the process still there.
 fn leave_with_work_under_way(surface: &mut Surface) {
     surface.wait_for(SETTLED);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     let deadline = Instant::now() + PATIENCE;
     while surface.screen.alternate() {
         assert!(Instant::now() < deadline, "the terminal was not given back");
@@ -7815,13 +7816,75 @@ fn copy_pipes_the_reply_as_it_was_written_to_the_clipboard_tool() {
 
     surface.type_at("/copy 3\r");
     surface.wait_for("there are only 2 replies to copy");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// Over `ssh` a tool on this machine would fill the wrong clipboard, so the
 /// terminal is asked instead, with the reply in base64 in an OSC 52 escape, and
 /// the surface says it can only have asked.
+/// A line that the screen had to break is copied as the one line it is, and the
+/// key that copies in other programs does not stop or quit anything here.
+#[test]
+fn a_drag_copies_what_it_goes_over() {
+    use base64::Engine as _;
+
+    let said = "Every request goes through the same door, and the door counts how many \
+                came in during the last minute before it lets one more in.";
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying(said)]);
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("SSH_TTY", "/dev/pts/9");
+        },
+    );
+    surface.wait_until_ready();
+    surface.type_at("greet\r");
+    surface.wait_for("one more in.");
+    finished(&mut surface);
+
+    let shown = surface.screen.text();
+    let place = |words: &str| {
+        let (row, line) = shown
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(words))
+            .expect("the words are on the screen");
+        let before = &line[..line.find(words).expect("the words")];
+        (before.chars().count() + 1, row + 1)
+    };
+    let (left, top) = place("Every");
+    let (right, bottom) = place("more in.");
+    assert_ne!(top, bottom, "the line is broken: {shown}");
+    let right = right + "more in.".len() - 1;
+    surface.type_at(&format!("\u{1b}[<0;{left};{top}M"));
+    surface.type_at(&format!("\u{1b}[<32;{right};{bottom}M"));
+    surface.type_at(&format!("\u{1b}[<0;{right};{bottom}m"));
+    surface.wait_for("Hold Shift");
+    let asked = format!(
+        "\u{1b}]52;c;{}\u{7}",
+        base64::engine::general_purpose::STANDARD.encode(said)
+    );
+    assert_eq!(surface.raw.matches(&asked).count(), 1, "{:?}", surface.raw);
+
+    surface.type_at("\u{3}");
+    surface.settle(Duration::from_millis(300));
+    assert_eq!(surface.raw.matches(&asked).count(), 2, "{:?}", surface.raw);
+    assert!(!surface.screen.text().contains("again to quit"));
+
+    surface.type_at("\u{1b}");
+    surface.settle(Duration::from_millis(100));
+    surface.type_at("\u{3}");
+    surface.wait_for("Press Ctrl+C again to quit");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 #[test]
 fn copy_asks_the_terminal_over_ssh() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -7857,7 +7920,7 @@ fn copy_asks_the_terminal_over_ssh() {
         "the escape went to the terminal"
     );
     assert!(!copied.exists(), "the tool on this machine was not used");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7914,7 +7977,7 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     );
     assert_eq!(said[2], "what did that print");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -7956,7 +8019,7 @@ fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
         ("user".to_owned(), "written in\nthe editor".to_owned())
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8003,7 +8066,7 @@ fn a_stopped_surface_gives_the_terminal_back_until_it_goes_on() {
     surface.wait_for("a draft goes on");
     surface.type_at("\u{3}");
     surface.wait_until_gone("a draft goes on");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8031,7 +8094,7 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     // The first Ctrl+C throws the draft away, and the second leaves.
     surface.type_at("\u{3}");
     surface.wait_until_gone("keep this line");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -8041,7 +8104,7 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     surface.wait_for("neither $VISUAL nor $EDITOR names an editor");
     surface.wait_for("set one, such as EDITOR=vi");
     surface.type_at("\u{3}");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8068,7 +8131,7 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     surface.wait_until_ready();
     surface.type_at("/worktree new fix\r");
     surface.wait_for("Opened a new session in");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let worktree = home.join(".servo/worktrees/proj/agents/fix");
@@ -8085,7 +8148,7 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     // The surface writes this one itself.
     surface.type_at("/theme light\r");
     surface.wait_for("The theme is now light");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8124,7 +8187,7 @@ fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
     surface.wait_for_row("this one", &["Session"]);
     surface.wait_for_row("make it", &["Session"]);
     surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     run.kill();
 }
@@ -8167,7 +8230,7 @@ fn a_long_removal_report_opens_on_a_page_before_the_list() {
     surface.press_until_gone("\r", "Remove worktree");
     surface.wait_for("Nothing was removed");
     assert!(worktree.join("note-0").exists());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8217,7 +8280,7 @@ fn the_files_of_the_prompt_that_moves_a_session_are_the_ones_the_person_sees() {
             "once more @README please\n\n<file path=\"README\">\nas committed\n\n</file>",
         ]
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8256,7 +8319,7 @@ fn an_automatic_worktree_that_is_not_trusted_says_why() {
     turn(&mut surface, "hello", "answered in the worktree");
     // One word of the warning, which no wrap can split.
     surface.wait_for("differs");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8307,7 +8370,7 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
     surface.wait_for("answered after the command");
     surface.wait_until_idle();
     assert_eq!(worktrees_of(&home).len(), 1, "one session, one worktree");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8325,7 +8388,7 @@ fn a_session_of_only_commands_exits_cleanly_and_can_be_cleared() {
     // Finished, not just printing: Ctrl+C stops a command that is still running.
     surface.wait_for("\u{2713}");
     finished(&mut surface);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0, "a command is not a failed turn");
     assert_eq!(mock.received(), 0);
 
@@ -8337,7 +8400,7 @@ fn a_session_of_only_commands_exits_cleanly_and_can_be_cleared() {
     finished(&mut surface);
     surface.type_at("/clear\r");
     surface.wait_until_gone("againnow");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8442,7 +8505,7 @@ fn a_resumed_session_shows_the_files_its_turn_carried() {
     surface.wait_for("describe both");
     surface.wait_for("Image · shot.png");
     surface.wait_for("PDF · spec.pdf");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8487,7 +8550,7 @@ fn a_refused_for_length_turn_is_named_by_the_next_tool_result() {
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(mock.received(), 3);
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let log = session_log(scratch.path());
     assert!(log.contains(r#""error_kind":"context_length""#), "{log}");
@@ -8572,7 +8635,7 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
         "the next turn is the conversation plus its own line, and nothing of the side question"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let logs = session_log_with_children(scratch.path());
     assert!(
@@ -8644,7 +8707,7 @@ fn a_side_question_asked_over_a_running_turn_leaves_the_turn_alone() {
         "the side question is not in the turn's request"
     );
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8709,7 +8772,7 @@ fn ctrl_c_before_the_answer_arrives_cancels_the_question() {
         "the answer that was cancelled is never shown"
     );
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(!session_log_with_children(scratch.path()).contains("is it flaky"));
 }
@@ -8727,7 +8790,7 @@ fn a_side_question_before_any_message_says_there_is_nothing_to_ask_about() {
     surface.wait_for("nothing to fork");
     assert_eq!(mock.received(), 0, "nothing was asked of the model");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8750,7 +8813,7 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     surface.wait_for("there is no /btw");
     assert_eq!(mock.received(), 1, "nothing was asked of the model");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8774,7 +8837,7 @@ fn a_session_with_the_commands_plugin_disabled_keeps_the_terminals_commands() {
     surface.type_at("/help theme\r");
     surface.wait_for("/theme [name]");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8805,7 +8868,7 @@ fn a_theme_chosen_by_name_repaints_the_page_and_is_saved() {
     let saved: serde_json::Value = serde_json::from_str(&saved).expect("the config parses");
     assert_eq!(saved["theme"], "light-high-contrast");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8819,7 +8882,7 @@ fn a_terminal_without_24_bit_colour_is_never_given_a_page() {
     surface.wait_until_ready();
     surface.type_at("/theme light\r");
     surface.wait_for("The theme is now light");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     let printed = surface.raw.clone();
     assert!(
@@ -8842,7 +8905,7 @@ fn an_unknown_theme_name_is_refused_and_nothing_is_written() {
     surface.type_at("/theme solarized\r");
     surface.wait_for("No theme is named solarized");
     surface.wait_for("light-high-contrast");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     surface.printed();
     assert!(
@@ -8878,7 +8941,7 @@ fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
         !scratch.path().join(".servo/config.json").exists(),
         "backing out wrote the config"
     );
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -8893,14 +8956,14 @@ fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
     surface.wait_for("Enter Choose");
     surface.type_at("jj");
     surface.take_the_row("The theme is now light");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     drop(surface);
 
     let mut again = start_truecolor(scratch.path(), &mock);
     again.wait_for(SETTLED);
     again.wait_for_paint("48;2;253;246;227");
-    again.type_at("\u{3}");
+    again.type_at("\u{3}\u{3}");
     assert_eq!(again.wait_for_exit(), 0);
 }
 
@@ -8943,7 +9006,7 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
 
     surface.type_at("/theme broken\r");
     surface.wait_for("The theme broken cannot be used");
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -9044,7 +9107,7 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
         .count();
     assert_eq!(kept, 1, "the session kept its shadow repository");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -9156,7 +9219,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     assert!(!repo.join("other.txt").exists());
     assert_eq!(git_in(&repo, &["rev-list", "--count", "HEAD"]).trim(), "1");
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -9323,6 +9386,6 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     assert!(resolved.iter().all(|event| event["outcome"] == "answered"));
     assert!(resolved.iter().all(|event| event.get("answer").is_none()));
 
-    surface.type_at("\u{3}");
+    surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

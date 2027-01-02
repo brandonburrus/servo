@@ -19,6 +19,7 @@ pub(crate) mod fade;
 pub(crate) mod permission;
 pub(crate) mod run;
 mod scroll;
+pub(crate) mod selected;
 mod steps;
 
 use std::borrow::Cow;
@@ -36,6 +37,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
+
+use self::selected::{Place, Selected};
 
 use crate::ansi;
 use crate::app::editing::Open;
@@ -66,6 +69,7 @@ use crate::pictures;
 use crate::queue::{End, Labelled};
 use crate::readout::script::Printed;
 use crate::readout::{Facts, Filled, Item, Which, Word};
+use crate::selecting::Selection;
 use crate::widgets::Lines as WidgetLines;
 use servo_agent_plugin_sdk::AgentState;
 use servo_agent_plugin_sdk::CommandLevel;
@@ -138,6 +142,7 @@ pub(crate) struct View<'a> {
     pub(crate) passing: &'a crate::passing::Passing,
     pub(crate) flash: Option<Flash>,
     pub(crate) hover: Option<Hover>,
+    pub(crate) selection: Option<&'a Selection>,
     pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt, and which.
     pub(crate) lights: (crate::lights::Lights, PromptLights),
@@ -648,6 +653,7 @@ impl<'a> From<&'a App> for View<'a> {
             passing: &app.passing,
             flash: app.flash(),
             hover: app.hover,
+            selection: app.selection.as_ref(),
             since: app.since,
             lights: (app.lights, app.look.prompt_lights),
             holds: app.look.motion,
@@ -870,6 +876,17 @@ pub(crate) struct Settled {
     /// The first row of the box that took the field's place to be answered, which
     /// is where the wheel starts moving that box rather than the transcript.
     pub(crate) answer_top: Option<u16>,
+    /// What came of the selection, when there is one.
+    pub(crate) selected: Option<Selected>,
+}
+
+impl Settled {
+    /// Light up what is selected of the conversation that was drawn.
+    fn lights_up(&self, frame: &mut Frame<'_>, palette: &Palette) {
+        if let Some(selected) = &self.selected {
+            selected::paint(frame.buffer_mut(), &selected.lit, palette);
+        }
+    }
 }
 
 /// What a row of the transcript is of, for a click.
@@ -906,6 +923,8 @@ pub(crate) struct Hits {
     area: Rect,
     rows: Vec<Option<Hit>>,
     codes: Vec<(Rect, Hit)>,
+    /// What each row is, none for one that is no row of the transcript.
+    anchors: Vec<Option<Anchor>>,
 }
 
 impl Hits {
@@ -928,6 +947,16 @@ impl Hits {
                 ..self.area
             })
             .collect()
+    }
+
+    /// The cells the transcript has.
+    pub(crate) fn area(&self) -> Rect {
+        self.area
+    }
+
+    /// The place in the transcript that is at a cell of the screen, or the nearest one.
+    pub(crate) fn place(&self, x: u16, y: u16) -> Option<Place> {
+        selected::place(&self.anchors, self.area, (x, y))
     }
 
     /// What is at a cell of the screen.
@@ -963,6 +992,7 @@ impl Default for Settled {
             furthest: 0,
             force_stop_shown: false,
             answer_top: None,
+            selected: None,
         }
     }
 }
@@ -1021,12 +1051,17 @@ fn inset(area: Rect) -> Rect {
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
-    let settled = draw_all(frame, view);
+    let mut settled = draw_all(frame, view);
     if let Some(rows) = &view.listed_keys {
         crate::page_keys::draw(frame, frame.area(), rows, view.palette);
     }
     if let Some(hover) = view.hover {
         hover.paint(frame, &settled.hits, view.palette);
+    }
+    if let Some(selection) = view.selection {
+        settled.selected = settled
+            .selected
+            .or_else(|| selected::cells(frame.buffer_mut(), selection, view.palette));
     }
     settled
 }
@@ -1230,6 +1265,8 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             frame.buffer_mut()[(x, y)].set_bg(bg);
         }
     }
+    // After the margin took the ground beside it, which a selection is none of.
+    settled.lights_up(frame, view.palette);
     if let Some(open) = over {
         draw_list(frame, list_area, view, open);
     } else if let Some(open) = &menu {
@@ -2879,8 +2916,9 @@ fn place<'a>(
         }
     }
     let width = rendered.width();
-    // While the cursor is in the transcript nothing moves under it.
-    let holds = view.spot.is_some();
+    // While the cursor is in the transcript, or the mouse selects there, nothing moves
+    // under it.
+    let holds = view.spot.is_some() || view.selection.is_some_and(Selection::holds);
     let mut live = Sheet {
         rendered,
         blocks: view.blocks,
@@ -3008,9 +3046,10 @@ fn window_rows(
     visible: &mut Vec<Line<'static>>,
     sheet: &mut Sheet<'_>,
     window: &Window<'_>,
-) -> Vec<Option<Hit>> {
+) -> (Vec<Option<Hit>>, Vec<Option<Anchor>>) {
     let &Window { view, top, content } = window;
     let mut rows = Vec::with_capacity(content);
+    let mut anchors = Vec::with_capacity(content);
     // While something is looked for it is marked wherever it is.
     let finds = view.browse.is_some_and(|browse| browse.find.is_some());
     let (mut index, mut skip, mut used) = (top.unit, top.row, 0);
@@ -3023,6 +3062,7 @@ fn window_rows(
         let shown = visible.len();
         visible.extend(block[from..to].iter().cloned());
         rows.extend((from..to).map(|row| block.hit(row)));
+        anchors.extend((from..to).map(|row| sheet.anchor(Pos { unit: index, row })));
         if let Some(aimed) = view.aimed
             && (finds
                 || (sheet.start(index).is_some_and(|start| start <= aimed.block)
@@ -3050,7 +3090,7 @@ fn window_rows(
     if index == sheet.len() && used < content {
         visible.push(Line::default());
     }
-    rows
+    (rows, anchors)
 }
 
 /// The reply that is being written, or was last, with how many rows its words take.
@@ -3201,7 +3241,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         visible.push(row.map_or_else(|| marker_row(view, at_first, width), |(row, _)| row));
     }
     let window = Window { view, top, content };
-    let mut rows = window_rows(&mut visible, &mut sheet, &window);
+    let (mut rows, mut anchors) = window_rows(&mut visible, &mut sheet, &window);
     if kept.is_some() && !busy {
         // They are from when the turn ran, and nothing would ever settle their marks.
         visible.iter_mut().for_each(pictures::spinner::still);
@@ -3217,6 +3257,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             message = *hit;
         }
         rows.insert(0, message);
+        anchors.insert(0, None);
     }
     if unseen > 0
         && let Some(row) = height.checked_sub(1)
@@ -3225,7 +3266,15 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         rows[row] = Some(Hit::Newest);
     }
     let codes = codes_in(&mut visible, area, &rows);
-    let hits = Hits { area, rows, codes };
+    let hits = Hits {
+        area,
+        rows,
+        codes,
+        anchors,
+    };
+    let selected = view
+        .selection
+        .and_then(|selection| selected::rows(&mut sheet, selection, &hits, &visible));
     let now = Instant::now();
     let written = view
         .fades
@@ -3328,6 +3377,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         furthest,
         force_stop_shown: false,
         answer_top: None,
+        selected,
     }
 }
 
@@ -4538,6 +4588,7 @@ pub(crate) fn draw_agent(
     };
     frame.render_widget(Paragraph::new(top), layout[0]);
     let settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.lights_up(frame, view.palette);
     match said {
         Some(said) => {
             let mut row = inside(layout[2]);
@@ -4652,6 +4703,7 @@ pub(crate) fn draw_preview(
     };
     frame.render_widget(Paragraph::new(top), layout[0]);
     let mut settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.lights_up(frame, view.palette);
     settled.answer_top = modal.then_some(layout[5].y);
     if dock > 0 {
         draw_dock(frame, inside(layout[2]), &view);
@@ -7254,9 +7306,17 @@ fn user_lines(
     };
     let room = width.saturating_sub(gutter()).max(1);
     let rows = prompt_lines(text, room);
-    for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
+    let offsets = prompt_offsets(text, room);
+    for (at, (row, &offset)) in rows.iter().zip(&offsets).enumerate() {
         let words = marked_each(row, offset, marks);
-        out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
+        let mut line = turned((at == 0).then_some("◆"), words, width, ink, mark);
+        // A line break of the person's own takes a byte between two rows.
+        if let Some(next) = rows.get(at + 1)
+            && offsets[at + 1] == offset + row.len()
+        {
+            line.push_span(crate::rows::goes_on_to(row, next));
+        }
+        out.push(line);
     }
     // The files sit under the words they were sent with, off the band: the
     // band is the turn's own words and nothing else, and a file is something
@@ -8418,9 +8478,11 @@ fn printed_rows(
         let lines: Vec<&str> = tool.output.lines().collect();
         for line in lines {
             let cells = painter.paint(line);
-            for row in wrap_styled(&cells, room) {
-                let mut spans = vec![Span::raw(" ".repeat(indent))];
+            let mut rows = wrap_styled(&cells, room).into_iter().peekable();
+            while let Some(row) = rows.next() {
+                let mut spans = vec![Span::raw(" ".repeat(indent)), crate::rows::begins()];
                 spans.extend(runs(&row));
+                spans.extend(rows.peek().map(|next| goes_on_to(&row, next)));
                 out.push(Line::from(spans));
             }
         }
@@ -8441,7 +8503,7 @@ fn printed_rows(
             lines.first().copied().unwrap_or("")
         };
         let painted = painter.paint(head);
-        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        let mut spans = vec![Span::raw(" ".repeat(indent)), crate::rows::begins()];
         spans.extend(with_more(&painted, room, total.saturating_sub(1), ink));
         out.push(Line::from(spans));
         return;
@@ -8470,7 +8532,7 @@ fn printed_rows(
         if at < skip {
             continue;
         }
-        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        let mut spans = vec![Span::raw(" ".repeat(indent)), crate::rows::begins()];
         spans.extend(runs(&clamp_styled(&cells, room)));
         out.push(Line::from(spans));
     }
@@ -8684,6 +8746,12 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 /// order, so the rows join back to the input.
 pub(crate) fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
     wrap_cells_guarded(cells, width, 0)
+}
+
+/// The mark of a row whose line goes on in `next`.
+fn goes_on_to(row: &[(char, Style)], next: &[(char, Style)]) -> Span<'static> {
+    let text = |cells: &[(char, Style)]| cells.iter().map(|(ch, _)| *ch).collect::<String>();
+    crate::rows::goes_on_to(&text(row), &text(next))
 }
 
 fn wrap_cells_guarded<T: Copy>(
