@@ -116,6 +116,8 @@ export class Conversation extends Store {
   stage: Stage = { is: "new" };
   /** Something the owner should know, above the field until they close it. */
   notice: Problem | null = null;
+  /** Opens what the notice is about, where the app can. */
+  noticeSettings: (() => void) | null = null;
 
   readonly transcript = new Transcript();
   isLoaded = false;
@@ -560,8 +562,10 @@ export class Conversation extends Store {
     this.desk.keepDraft(this.desk.draftKey(this), kept.attachments.forDisk(kept.draft));
   }
 
-  say(notice: Problem | null) {
+  /** Say what the owner should know, until they close it. With `settings`, a button opens the place that can change it. */
+  say(notice: Problem | null, settings?: () => void) {
     this.notice = notice;
+    this.noticeSettings = settings ?? null;
     this.changed();
   }
 
@@ -1088,7 +1092,7 @@ export class Conversation extends Store {
       ? new Problem(ended.problem.message, ended.problem.hint || undefined)
       : null;
     if (ended.how === "crashed") return this.stands({ is: "crashed", problem });
-    if (problem) this.notice = problem;
+    if (problem) [this.notice, this.noticeSettings] = [problem, null];
     this.stands({ is: "stored" });
   }
 
@@ -1631,6 +1635,8 @@ export class Conversation extends Store {
   putsNames: ((names: string) => void) | null = null;
   /** Go on in the field, for as long as there is one. What was attached is mostly followed by words about it. */
   toField: (() => void) | null = null;
+  /** Turns the microphone in the field on or off. */
+  dictates: (() => void) | null = null;
   private looking: ReturnType<typeof setTimeout> | undefined;
 
   private noneYet() {

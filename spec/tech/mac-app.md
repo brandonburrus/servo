@@ -49,7 +49,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, new sessions that start from one, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
-| 5, outside the window | Approving a command from a notification, and dictation |
+| 5, outside the window | Approving a command from a notification |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, other apps (`S729`, built) | [Folders of the Finder and selected text](#from-other-apps) in the quick window, and files that are dragged out of `Changes` |
@@ -742,15 +742,23 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
 [voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
-records for as long as it is held when `voice.record` is `hold`. The field shows words as they are
-recognized, a level, and the time. Nothing is sent by it.
+records for as long as it is held when `voice.record` is `hold`. The shortcut is `⌃T`, as in the terminal, and
+`/voice` does the same as a click. The field shows words as they are
+recognized, a level, and the time. Nothing is sent by it: `Return` and the send button only stop a recording.
 
 - **It works through [`servo rpc`](rpc.md#voice)**, since the app links none of Servo.
+- **Words go to where the caret was.** What can still change is dim and not yet part of the text. `Esc` takes back what the
+  recording added. Typing stops it, and so do a card, another session, a page over the conversation, and a hidden window. The last
+  words still come, into the draft of the session they were said in.
 - **macOS asks for the microphone in the app's name**, at the first use. A command that a session runs
-  outside the sandbox could then record as well, as in a terminal, and the app says so before the
+  outside the sandbox could then record as well, as in a terminal, and the app says so once, before the
   first recording.
-- **The first use names the download** and asks, in a sheet that shows how far it is.
-- **Without the plugin there is no microphone.**
+- **A refused microphone gives only silence**, and the app then offers the page of System Settings that changes it.
+- **The first use names the download** and asks, in a dialog that shows how far it is. The dialog can be closed, and a ring around
+  the microphone goes on showing it.
+- **Without the plugin there is no microphone**, and none in [`servo web`](web.md), whose owner can be at another computer.
+- **The app and the `servo` inside it are signed with the entitlement** `com.apple.security.device.audio-input`. Under the
+  hardened runtime macOS refuses the microphone without it, and does not ask.
 
 ## Being asked
 

@@ -1,0 +1,9 @@
+/* The microphone in the message field, what is said there, and the dialog before the first recording. */
+.mic{position:relative;color:var(--dim)}.mic:hover{color:var(--ink)}.sv .mic.rec,.sv .mic.rec:hover{color:var(--bad);background:color-mix(in srgb,var(--bad) 20%,transparent)}.mic.ending{opacity:.5}
+.hearing{display:flex;align-items:center;gap:8px;height:34px;flex:none;padding:0 2px 0 6px;color:var(--bad);font-size:13px}.sv .hearing .num{color:inherit;min-width:28px;text-align:right}
+.mload{color:var(--dim);white-space:nowrap}
+.wave{display:flex;align-items:center;gap:3px;height:34px;--lv:0}.wave i{width:3px;height:20px;border-radius:2px;background:currentColor;transform:scaleY(calc(.18 + var(--lv)*var(--b)*.82));transition:transform calc(var(--t)*90ms) linear}
+.mic .ring{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--p)*360deg),var(--fill) 0);-webkit-mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px))}
+.spk{color:var(--dim)}
+.dict p{margin:0;font-size:14px;line-height:21px}.dict .dnote{display:flex;gap:10px;font-size:13px;line-height:19px;color:var(--dim)}.dict .dnote svg{flex:none;margin-top:2px}.sv .dict footer{margin-top:2px}
+.dload{display:flex;flex-direction:column;gap:8px}.dload .track{overflow:hidden}.dload .track i{width:100%;transform-origin:left;background:var(--accent);transition:transform calc(var(--t)*250ms) linear}.sv .dload p{font-size:13px;color:var(--dim)}

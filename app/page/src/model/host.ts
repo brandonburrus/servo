@@ -80,6 +80,8 @@ export interface Host {
   allowNotices(): Promise<Standing | null>;
   /** Open the place where macOS keeps that. */
   noticeSettings(): void;
+  /** Open the place where macOS keeps which apps may use the microphone. */
+  microphoneSettings?(): void;
   /** Show a notice, outside of the window. */
   notify(notice: Notice): void;
   withdraw(id: string): void;
