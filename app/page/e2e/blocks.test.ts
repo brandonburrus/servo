@@ -34,8 +34,10 @@ test("the search finds as many places in special blocks as it counted, and opens
     }
   }));
 
-test("commands wait at the prompt of a terminal until Return is pressed", () =>
+// The second prompt says that it waits long before the shell reads what is pasted.
+test.each(["$ ", "$(sleep 2)$ "])("commands wait at the prompt %j of a terminal until Return is pressed", (prompt) =>
   inApp({ replies: [{ text: `Try it:\n\n${fence("console", "$ echo one$((1+1))\none2\n$ echo two$((2+2))")}\n\nThat is all.` }] }, async (app) => {
+    app.shell.profile = `PS1='${prompt}'\n`;
     await app.send("Begin");
     await app.says("That is all.");
     await app.page.run(() => document.querySelector<HTMLElement>('[aria-label="Put it in the terminal"]')!.click());
@@ -50,18 +52,33 @@ test("commands wait at the prompt of a terminal until Return is pressed", () =>
     await until("both ran", () => /one2/.test(printed(app)) && /two4/.test(printed(app)));
   }));
 
+test("a shell that takes no pasted text never gets several lines", () =>
+  inApp({ replies: [{ text: `Try it:\n\n${fence("bash", "echo one$((1+1))\necho two$((2+2))")}\n\n${fence("bash", "echo six$((3+3))")}\n\nThat is all.` }] }, async (app) => {
+    // So is the bash of macOS. Something that was there before has left the terminal in another state.
+    app.shell.profile = `PS1='$ '\nbind 'set enable-bracketed-paste off'\nprintf '\\033[?2004h'\n`;
+    await app.send("Begin");
+    await app.says("That is all.");
+    const put = (n: number) => app.page.run((n) => document.querySelectorAll<HTMLElement>('[aria-label="Put it in the terminal"]')[n]!.click(), n);
+    await put(0);
+    await app.until("it says so", () => !!document.querySelector(".tbad")?.textContent?.includes("Copy them instead"));
+    expect(printed(app)).not.toMatch(/echo|one2/);
+  }));
+
 test("a page without scripts shows at once, one with them after a click, and neither reaches anything", () => {
   const calm = "<!doctype html><style>p{margin:0;height:90px}</style><p>Calm</p>";
   const busy = `<!doctype html><p>Busy</p><script>document.querySelector("p").textContent = "Ran"; fetch("https://example.com/")</script>`;
-  return inApp({ replies: [{ text: `${fence("html", calm)}\n\n${fence("html", busy)}\n\nThat is all.` }] }, async (app) => {
+  // Nobody would find the script in this one by its look.
+  const sly = `<!doctype html><p>Sly</p><img src=x/onerror="document.body.style.height='400px'"><svg/onload="document.body.style.height='400px'">`;
+  return inApp({ replies: [{ text: `${fence("html", calm)}\n\n${fence("html", sly)}\n\n${fence("html", busy)}\n\nThat is all.` }] }, async (app) => {
     await app.send("Begin");
     await app.says("That is all.");
     await app.until("the page is as high as what is in it", () => {
       const all = [...document.querySelectorAll<HTMLIFrameElement>(".pvf")];
-      return all.length === 1 && all[0]!.offsetHeight > 80 && all[0]!.offsetHeight < 130;
+      return all.length === 2 && all[0]!.offsetHeight > 80 && all[0]!.offsetHeight < 130;
     });
-    expect(await app.page.run(() => [...document.querySelectorAll<HTMLIFrameElement>(".pvf")].map((it) => [it.getAttribute("sandbox"), it.contentDocument === null]))).toEqual([["allow-scripts", true]]);
+    expect(await app.page.run(() => [...document.querySelectorAll<HTMLIFrameElement>(".pvf")].map((it) => [it.getAttribute("sandbox"), it.contentDocument === null]))).toEqual([["allow-scripts", true], ["allow-scripts", true]]);
     await app.page.run(() => [...document.querySelectorAll<HTMLElement>(".cbh .tx")].find((it) => it.textContent === "Show preview")!.click());
-    await app.until("the other one shows too", () => document.querySelectorAll(".pvf").length === 2);
+    await app.until("the other one shows too", () => document.querySelectorAll(".pvf").length === 3);
+    expect(await app.page.run(() => document.querySelectorAll<HTMLElement>(".pvf")[1]!.offsetHeight)).toBeLessThan(300);
   });
 });

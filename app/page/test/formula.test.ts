@@ -65,5 +65,5 @@ describe("a formula that is still written", () => {
   it.each([
     ["see $$\nx", "see "], ["a \\(x+", "a "], ["so\n\n\\[\na", "so\n\n"], ["a $x_1 + ", "a "],
   ])("is left out of %j", (text, shown) => expect(settled(text)).toBe(shown));
-  it.each(["pay $5", "$HOME", "```sh\necho $$", "`$$` a", "$a$ b", "$$\na\n$$\nb", "it's \\$5"])("is not in %j", (text) => expect(settled(text)).toBe(text));
+  it.each(["pay $5", "$HOME", "```sh\necho $$", "`$$` a", "$a$ b", "$$\na\n$$\nb", "it's \\$5", "- \\[ ] one\n- two", `a $$ ${"b ".repeat(300)}`])("is not in %j", (text) => expect(settled(text)).toBe(text));
 });

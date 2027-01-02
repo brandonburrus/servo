@@ -22,15 +22,13 @@ export interface Shells {
 export interface Drawn {
   /** Whether the keyboard is in it. */
   readonly hasFocus: boolean;
-  /** Whether the shell takes text as pasted, which runs none of it. */
-  readonly takesPaste: boolean;
   end(): void;
 }
 
 /** A shell that ends so soon after it began has something to say about that. */
 const TOO_SOON = 2_000;
-/** So long after its prompt, a shell that says nothing of pasted text reads keys. */
-const READS = 250;
+/** So long after its prompt, a shell has said whether it takes pasted text. A slow prompt says it later. */
+const SAYS_SO = 1_500;
 /** So much of what a command printed goes with a message at most, half from its start and half from its end. */
 export const TEXT_MOST = 64 * 1024;
 
@@ -69,6 +67,7 @@ export class Terminal extends Store {
       const pty = await this.shells.open(this.folder, columns, rows, (it) => this.heard(it));
       if (this.isEnded) return pty.close();
       this.pty = pty;
+      this.gives();
     } catch (error) {
       this.fails(error instanceof Error ? error.message : String(error));
     }
@@ -96,13 +95,27 @@ export class Terminal extends Store {
     this.tell(this);
   }
 
-  /** A command began or ended. */
-  marks(isBusy: boolean) {
-    this.isBusy = isBusy;
-    this.prompted = isBusy ? null : Date.now();
+  /** What the shell shows got to a mark. */
+  marks(is: "A" | "B" | "C" | "D") {
+    this.isBusy = is === "C";
+    if (is !== "C" && is !== "D") return;
+    this.isMarked = true;
+    this.takesPaste = false;
+    this.hasPut = false;
+    if (this.isBusy) this.cantTake = false;
   }
-  /** When it showed its last prompt, while that waits for a command. */
-  private prompted: number | null = null;
+  /** The shell said whether it takes text as pasted, which runs none of it. What ran before can have left the terminal so, and doesn't count. */
+  pastes(is: boolean) {
+    this.takesPaste = is && this.isMarked;
+    this.gives();
+  }
+  private takesPaste = false;
+  /** Whether its first prompt came, before which the owner's own files can say anything. */
+  private isMarked = false;
+  /** Whether something was put at the prompt that is there now. */
+  private hasPut = false;
+  /** Whether it was given lines that it would run at once, so that it didn't get them. */
+  cantTake = false;
   /** What goes to the prompt once there is one. */
   private waiting: string | null = null;
   private waits: ReturnType<typeof setTimeout> | undefined;
@@ -112,19 +125,36 @@ export class Terminal extends Store {
   }
   /** Put `text` at the prompt, where the owner can read and change it. None of it runs before they press Return. */
   puts(text: string) {
-    this.waiting = text;
+    this.waiting = this.waiting === null ? text : `${this.waiting}\n${text}`;
+    this.cantTake = false;
     this.gives();
-  }
-  /** Give what waits to the shell, when it can take it. What draws it calls this after each thing that the shell showed. */
-  gives() {
     clearTimeout(this.waits);
-    if (this.waiting === null || !this.pty || this.prompted === null) return;
-    const isPaste = !!this.drawn?.takesPaste;
-    const left = this.prompted + READS - Date.now();
-    if (!isPaste && left > 0) return void (this.waits = setTimeout(() => this.gives(), left));
-    this.pty.write(asTyped(this.waiting, isPaste));
-    this.waiting = null;
+    if (this.waiting !== null) this.waits = setTimeout(this.givesUp, SAYS_SO);
   }
+  /** Give what waits to the shell, once its prompt reads what is pasted. Before that, a line break would run what is before it. */
+  private gives() {
+    if (this.waiting === null || !this.pty || this.isBusy || !this.takesPaste) return;
+    this.pty.write(pasted(this.hasPut ? `\n${this.waiting}` : this.waiting));
+    clearTimeout(this.waits);
+    this.waiting = null;
+    this.hasPut = true;
+    if (!this.cantTake) return;
+    this.cantTake = false;
+    this.says();
+  }
+  /** The shell said nothing of pasted text. One line can't run without Return, and more wait until it does. */
+  private givesUp = () => {
+    if (this.waiting === null || this.isBusy || this.isOver || this.problem) return;
+    if (!this.pty) return void (this.waits = setTimeout(this.givesUp, SAYS_SO));
+    const line = cleaned(this.waiting);
+    if (!line.includes("\n")) {
+      this.pty.write(line.replace(/\t/g, "  "));
+      this.waiting = null;
+    } else {
+      this.cantTake = true;
+      this.says();
+    }
+  };
   write(text: string) {
     this.pty?.write(text);
   }
@@ -236,18 +266,13 @@ export class Terminals extends Store {
   };
 }
 
-/**
- * `text` as a shell gets it so that no line of it runs. One that takes pasted text is told where that begins and ends. Any
- * other gets each line break after Control-V, with which a shell takes the next key for what it is. What the model wrote can
- * have keys in it that do something, which are left out.
- */
-export function asTyped(text: string, isPaste: boolean): string {
-  const own = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").replace(/\n+$/, "");
-  return isPaste ? `\x1b[200~${own.replace(/\n/g, "\r")}\x1b[201~` : own.replace(/\t/g, "  ").replace(/\n/g, "\x16\n");
-}
+/** What the model wrote can have keys in it that do something, such as Return or the end of what is pasted. They are left out. */
+const cleaned = (text: string) => text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").replace(/\n+$/, "");
+/** `text` as a shell gets what is pasted, of which it runs nothing. */
+export const pasted = (text: string) => `\x1b[200~${cleaned(text).replace(/\n/g, "\r")}\x1b[201~`;
 
-/** Which part of what a shell shows a mark (OSC 133) begins: the prompt, what is typed, the output, or nothing. */
-export type Part = "A" | "B" | "C" | "D";
+/** Which part of what a shell shows a mark (OSC 133) begins: the prompt, what is typed, the output, or nothing. With "+" and "-" it says whether it takes pasted text. */
+export type Part = "A" | "B" | "C" | "D" | "+" | "-";
 
 /** Finds the marks in what a shell shows, also in one that two parts of it share. */
 export class Marks {
@@ -267,7 +292,11 @@ export class Marks {
         continue;
       }
       const next = head + String.fromCharCode(byte);
-      if (head.length < START.length) head = START.startsWith(next) ? next : "";
+      if (head === PASTES) {
+        if (byte === 0x68 || byte === 0x6c) found.push({ at: at + 1, is: byte === 0x68 ? "+" : "-" });
+        head = "";
+      } else if (PASTES.startsWith(next)) head = next;
+      else if (head.length < START.length) head = START.startsWith(next) ? next : "";
       else if (byte === 0x07 || (byte === 0x5c && head.endsWith("\x1b"))) {
         // What stands after the letter, such as how the command ended, says nothing here.
         const is = head[START.length] as Part;
@@ -280,6 +309,7 @@ export class Marks {
   }
 }
 const START = "\x1b]133;";
+const PASTES = "\x1b[?2004";
 
 /** What a key types that the terminal would take for a shortcut: with Option, a Mac types characters such as `@` or `|`. */
 export function typedBy(key: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey">, isMac: boolean): string | null {

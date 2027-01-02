@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Heard, Marks, asTyped, type Shells, Terminals, isOfApp, shortened, typedBy } from "../src/model/terminals";
+import { type Heard, Marks, pasted, type Shells, Terminals, isOfApp, shortened, typedBy } from "../src/model/terminals";
 
 /** Shells that only write down what they are told. */
 function shells() {
@@ -61,7 +61,7 @@ describe("the terminals of a session", () => {
 
   it("know that something runs before its name is known", async () => {
     const { all } = await begun(1);
-    all.shown!.marks(true);
+    all.shown!.marks("C");
     all.close(all.shown!);
     expect(all.shown!.isAsked).toBe(true);
   });
@@ -117,7 +117,7 @@ describe("the terminals of a session", () => {
 });
 
 describe("what a shell shows", () => {
-  const bytes = new TextEncoder().encode("a\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x1b\\\x1b]0;133;A\x07x\x1b[1mé\x1b]133;D;1\x07");
+  const bytes = new TextEncoder().encode("a\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x1b\\\x1b]0;133;A\x07x\x1b[1mé\x1b]133;D;1\x07\x1b[?2004h\x1b[?2004l\x1b[?25h");
   const found = (sizes: number) => {
     const marks = new Marks();
     const all: string[] = [];
@@ -127,8 +127,8 @@ describe("what a shell shows", () => {
   };
   it("has its marks found wherever it is cut", () => {
     const whole = found(bytes.length);
-    expect(whole.map((it) => it[0])).toEqual(["A", "B", "C", "D"]);
-    expect(whole.at(-1)).toBe(`D${bytes.length}`);
+    expect(whole.map((it) => it[0])).toEqual(["A", "B", "C", "D", "+", "-"]);
+    expect(whole.at(-1)).toBe(`-${bytes.length - 6}`);
     for (let size = 1; size < bytes.length; size += 1) expect(found(size), `${size} at a time`).toEqual(whole);
   });
 
@@ -153,48 +153,55 @@ it("leaves shortcuts with ⌘ to the app, and types what Option makes on a Mac",
 
 describe("commands that are put at a prompt", () => {
   afterEach(() => void vi.useRealTimers());
-  const drawn = (takesPaste: boolean) => ({ hasFocus: false, takesPaste, end: () => {} });
+  const gets = (calls: string[]) => calls.filter((one) => one.includes("gets")).map((one) => one.slice(7));
 
-  it("never run by themselves", () => {
-    expect(asTyped("a\nb\n", true)).toBe("\x1b[200~a\rb\x1b[201~");
-    expect(asTyped("a\r\nb\n\n", false)).toBe("a\x16\nb");
-    // Keys in them would end what is pasted, or press Return.
-    expect(asTyped("a\x1b[201~\x03\x9bb", true)).toBe("\x1b[200~a[201~b\x1b[201~");
-    expect(asTyped("a\rb", false)).toBe("a\x16\nb");
+  it("have no keys in them", () => {
+    expect(pasted("a\r\nb\n")).toBe("\x1b[200~a\rb\x1b[201~");
+    // These would end what is pasted, or stop a command.
+    expect(pasted("a\x1b[201~\x03\x9bb")).toBe("\x1b[200~a[201~b\x1b[201~");
   });
 
-  it("wait for the prompt, and for a shell that says that it takes them as pasted", async () => {
-    const { all, calls } = await begun(1);
-    const it = all.shown!;
-    it.drawn = drawn(false);
-    it.puts("ls");
-    expect(calls).not.toContainEqual(expect.stringContaining("gets"));
-    it.marks(false);
-    it.drawn = drawn(true);
-    it.gives();
-    it.gives();
-    expect(calls.filter((one) => one.includes("gets"))).toEqual(["1 gets \x1b[200~ls\x1b[201~"]);
-  });
-
-  it("come a moment after the prompt of a shell that does not", async () => {
+  it("wait until the prompt says that it takes them as pasted, however slow it is", async () => {
     const { all, calls } = await begun(1);
     vi.useFakeTimers();
-    all.shown!.drawn = drawn(false);
-    all.shown!.marks(false);
+    const it = all.shown!;
+    it.pastes(true);
     all.puts("a\nb");
-    expect(calls).not.toContain("1 gets a\x16\nb");
-    vi.advanceTimersByTime(1000);
-    expect(calls).toContain("1 gets a\x16\nb");
+    it.marks("D");
+    it.marks("A");
+    vi.advanceTimersByTime(60_000);
+    expect([gets(calls), it.cantTake]).toEqual([[], true]);
+    it.pastes(true);
+    expect([gets(calls), it.cantTake]).toEqual([["\x1b[200~a\rb\x1b[201~"], false]);
+    it.pastes(true);
+    all.puts("c");
+    expect(gets(calls)).toEqual(["\x1b[200~a\rb\x1b[201~", "\x1b[200~\rc\x1b[201~"]);
   });
 
-  it("go where nothing runs, or to a new one", async () => {
-    const { all, says } = await begun(2);
-    const [first, second] = all.all;
-    says[1]!({ runs: "sleep" });
-    all.puts("ls");
-    expect(all.shown).toBe(first);
-    says[0]!({ runs: "sleep" });
-    all.puts("ls");
-    expect([all.all.length, all.shown === first, all.shown === second]).toEqual([3, false, false]);
+  it("do not trust what a command left behind", async () => {
+    const { all, calls } = await begun(1);
+    vi.useFakeTimers();
+    all.shown!.marks("C");
+    all.shown!.pastes(true);
+    all.shown!.marks("D");
+    all.puts("a\nb");
+    vi.advanceTimersByTime(60_000);
+    expect(gets(calls)).toEqual([]);
+  });
+
+  it("of one line go to any shell, and all that were asked for before it was ready", async () => {
+    const { all, calls } = await begun(2);
+    vi.useFakeTimers();
+    all.puts("a\tb");
+    vi.advanceTimersByTime(5_000);
+    expect(gets(calls)).toEqual(["a  b"]);
+    all.pick(all.all[0]!);
+    all.puts("c");
+    all.puts("d");
+    all.shown!.pastes(true);
+    expect(gets(calls)).toHaveLength(1);
+    all.shown!.marks("D");
+    all.shown!.pastes(true);
+    expect(gets(calls).at(-1)).toBe("\x1b[200~c\rd\x1b[201~");
   });
 });

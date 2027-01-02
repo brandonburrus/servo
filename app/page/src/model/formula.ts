@@ -174,7 +174,11 @@ export function withoutUnended(markdown: string): string {
       if (it.startsWith("`") || it === "\\(" || it === "\\[" || it === "$$") open = { by: it, at };
     } else if (open.by.startsWith("`") ? it === open.by : it === ENDS[open.by]) open = null;
   }
-  if (open && !open.by.startsWith("`")) return markdown.slice(0, from + open.at);
+  if (open && !open.by.startsWith("`")) {
+    const rest = last.slice(open.at);
+    // One that goes on for long, or over the next item of a list, is none.
+    return rest.length > 400 || /\n\s*(?:[-*+]|\d+[.)]) /.test(rest) ? markdown : markdown.slice(0, from + open.at);
+  }
   // `$x` is a name in a shell as often, which is text once a space comes.
   return open ? markdown : markdown.replace(/(?<![\w$\\`])\$(?:\\[^\n$`]{0,200}|[a-z]?[_^=][^\n$`]{0,200}|[^\s$`\d]?)$/i, "");
 }

@@ -6,10 +6,16 @@ import { isData, spread } from "./folds";
 /** What a block of code is, when it is more than its lines, and what it holds then. */
 export type Kind = "data" | "diff" | "shell" | "trace" | "log" | "table" | "svg" | "page" | "http" | "tree";
 
+/** A longer one is only its lines, and has no colors either. */
+const MOST = 60_000;
 const TREE = /^[│|\s\u00a0]*(?:[├└]|[|`+](?=-))[─-]+ ?\S/;
 
-/** The kind of `code`. Without a language, only what its lines say counts. While it is written, a kind that is found stays. */
+/** What of `code` counts while it is written: its whole lines. The last one could still become anything. */
+export const wholeLines = (code: string) => code.slice(0, code.lastIndexOf("\n") + 1);
+
+/** The kind of `code`. Without a language, only what its lines say counts. */
 export function kindOf(code: string, language: string | null): Kind | null {
+  if (code.length > MOST) return null;
   const it = language?.toLowerCase() ?? "";
   if (isData(it)) return "data";
   if (/^(?:diff|patch)$/.test(it)) return filesOf(code).length ? "diff" : null;
@@ -21,7 +27,7 @@ export function kindOf(code: string, language: string | null): Kind | null {
   if ((isPlain || /^(?:bash|sh|shell)$/.test(it)) && isTree(code)) return "tree";
   if (isPlain && it !== "console" && !/^[$%] /m.test(code)) {
     if (isTrace(code)) return "trace";
-    if (isLog(code)) return "log";
+    if (isLog(code, /^logs?$/.test(it))) return "log";
   }
   return /^(?:sh|bash|zsh|shell|console|shellsession|shell-session|terminal)$/.test(it) ? "shell" : null;
 }
@@ -33,18 +39,28 @@ export interface FileDiff {
   hunks: Servo.Hunk[];
   added: number;
   removed: number;
+  /** What happened to a file of which no line changed, such as another name. */
+  note?: string;
 }
+/** Lines of a change that say nothing that isn't said elsewhere. */
+const ABOUT = /^(?:index |similarity index |dissimilarity index |new file mode |deleted file mode |copy from |Index: |=+$|\\ )/;
 const pathIn = (text: string) => {
   const it = text.replace(/\t.*$/, "").trim().replace(/^"(.*)"$/, "$1");
   return it === "/dev/null" ? null : it.replace(/^[ab]\//, "");
 };
-/** The files in `text` and what changes in each. None when it is only some lines with signs before them. */
+/** The files in `text` and what changes in each. None when there is a line that they would not show, or only some lines with signs before them. */
 export function filesOf(text: string): FileDiff[] {
   const all: FileDiff[] = [];
   let hunk: Servo.Hunk | null = null;
   let before: string | null = null;
   // A line of a change can look like a name, such as a comment of SQL that is gone.
   let [left, right] = [0, 0];
+  // A file without any line has no name but that in the first one.
+  let named: { path: string; note: string } | null = null;
+  const endsNamed = () => {
+    if (named?.note) all.push({ path: named.path, hunks: [], added: 0, removed: 0, note: named.note });
+    named = null;
+  };
   const begins = (path: string) => {
     all.push({ path, hunks: [], added: 0, removed: 0 });
     hunk = null;
@@ -71,8 +87,16 @@ export function filesOf(text: string): FileDiff[] {
       file.hunks.push(hunk);
       continue;
     }
+    const note = /^(?:rename from (.+)|(?:old|new) mode \d+|Binary files .* differ)$/.exec(line);
     if (line.startsWith("--- ")) before = pathIn(line.slice(4));
-    else if (line.startsWith("+++ ")) begins(pathIn(line.slice(4)) ?? before ?? "");
+    else if (line.startsWith("+++ ")) {
+      named = null;
+      begins(pathIn(line.slice(4)) ?? before ?? "");
+    } else if (line.startsWith("diff --git ")) {
+      endsNamed();
+      named = { path: pathIn(/ "?b\/(.*)$/.exec(line)?.[1]?.replace(/"$/, "") ?? "") ?? "", note: "" };
+    } else if (named && note) named.note ||= note[1] ? `Was ${note[1]}` : line.startsWith("Binary") ? "Not text" : "Other rights";
+    else if (named && /^(?:rename|copy) to /.test(line)) named = { path: line.replace(/^\w+ to /, ""), note: named.note || "Copied" };
     else if (hunk && file && /^[-+ ]/.test(line)) {
       // The model counted wrong, which changes nothing about what it wrote.
       left = right = 1;
@@ -80,9 +104,10 @@ export function filesOf(text: string): FileDiff[] {
       if (side !== "both") file[side === "after" ? "added" : "removed"] += 1;
       (hunk as Servo.Hunk).lines.push({ side, text: line.slice(1) });
       left = right = 0;
-    }
+    } else if (line.trim() && !ABOUT.test(line)) return [];
   }
-  return all.filter((it) => it.path && it.hunks.length);
+  endsNamed();
+  return all.filter((it) => it.path && (it.hunks.length || it.note));
 }
 
 // Commands
@@ -93,17 +118,89 @@ export interface ShellLine {
   sign: string;
   isCommand: boolean;
 }
-/** The lines of a block of commands. Where some have a `$` before them, the others are what those printed. */
+const OPENERS = new Set(["for", "while", "until", "select", "if", "case", "{"]);
+const CLOSERS = new Set(["done", "fi", "esac", "}"]);
+/** Reads commands line by line, and knows whether the last one goes on: in a quote, in a text for a command, in a loop, or after a `|`. */
+class Commands {
+  private quote: string | null = null;
+  private texts: { end: string; isIndented: boolean }[] = [];
+  private loops = 0;
+  private isJoined = false;
+  /** Whether what comes next belongs to the line before, whatever it looks like. */
+  get isInText() {
+    return this.quote !== null || this.texts.length > 0;
+  }
+  get goesOn() {
+    return this.isInText || this.loops > 0 || this.isJoined;
+  }
+  reads(line: string) {
+    const [text] = this.texts;
+    if (text && this.quote === null) {
+      if ((text.isIndented ? line.replace(/^\t+/, "") : line) === text.end) this.texts.shift();
+      return;
+    }
+    this.isJoined = false;
+    let isFirst = true;
+    for (let at = 0; at < line.length; at += 1) {
+      const it = line[at]!;
+      if (this.quote) {
+        if (it === "\\" && this.quote !== "'") at += 1;
+        else if (it === this.quote) this.quote = null;
+        continue;
+      }
+      if (/\s/.test(it)) continue;
+      if (it === "#" && (at === 0 || /\s/.test(line[at - 1]!))) return;
+      if (it === "\\") {
+        if (at === line.length - 1) this.isJoined = true;
+        at += 1;
+      } else if (it === "'" || it === '"' || it === "`") this.quote = it;
+      else if (line.startsWith("<<", at) && line[at + 2] !== "<" && line[at - 1] !== "<") {
+        const [whole, dash, , end] = /^<<(-?)\s*(['"]?)([\w.-]+)\2/.exec(line.slice(at, at + 200)) ?? [];
+        if (whole) {
+          this.texts.push({ end: end!, isIndented: !!dash });
+          at += whole.length - 1;
+        }
+      } else if (";|&(".includes(it)) {
+        this.isJoined = it === "|" || (it === "&" && line[at - 1] === "&");
+        isFirst = true;
+        continue;
+      } else if (isFirst) {
+        const word = /^(?:[\w-]+|[{}])(?![^\s;)])/.exec(line.slice(at, at + 40))?.[0] ?? "";
+        if (OPENERS.has(word)) this.loops += 1;
+        else if (CLOSERS.has(word)) this.loops = Math.max(0, this.loops - 1);
+        isFirst = /^(?:do|then|else|elif|if|while|until|\{|!|time)$/.test(word);
+        this.isJoined = false;
+        at += Math.max(0, word.length - 1);
+        continue;
+      }
+      if (it !== "\\") this.isJoined = false;
+    }
+  }
+}
+
+/** The lines of a block of commands. Where some have a `$` before them, the others are what those printed, or go on with the command. */
 export function shellOf(code: string): ShellLine[] {
   const lines = code.split("\n");
   if (!lines.some((it) => /^[$%] /.test(it))) return lines.map((text) => ({ text, sign: "", isCommand: true }));
-  let goesOn = false;
-  return lines.map((line) => {
+  const all = lines.map((line): ShellLine => {
     const sign = /^[$%] /.exec(line)?.[0] ?? "";
-    const isCommand = !!sign || goesOn;
-    goesOn = isCommand && /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
-    return { text: line.slice(sign.length), sign, isCommand };
+    return { text: line.slice(sign.length), sign, isCommand: !!sign };
   });
+  for (let n = 0; n < all.length; n += 1) {
+    if (!all[n]!.isCommand) continue;
+    const reads = new Commands();
+    reads.reads(all[n]!.text);
+    let to = n + 1;
+    while (reads.goesOn && to < all.length && !all[to]!.sign) reads.reads(lines[to++]!.replace(/^> ?/, ""));
+    // One that never ends is a sign that is missing, and not all that comes after it.
+    if (reads.goesOn) continue;
+    for (n += 1; n < to; n += 1) {
+      const sign = /^> ?/.exec(lines[n]!)?.[0] ?? "";
+      all[n] = { text: lines[n]!.slice(sign.length), sign, isCommand: true };
+    }
+    n -= 1;
+  }
+  return all;
 }
 /** Only the commands, without the signs before them and what they printed. */
 export const commandsIn = (code: string): string =>
@@ -112,7 +209,13 @@ export const commandsIn = (code: string): string =>
 export function forTerminal(code: string): string | null {
   const commands = commandsIn(code);
   if (commands.startsWith("#!")) return null;
-  return (commands.includes("<<") ? commands : commands.replace(/^\s*#.*(?:\n|$)/gm, "")).trim() || null;
+  const reads = new Commands();
+  const kept = commands.split("\n").filter((line) => {
+    if (!reads.isInText && /^\s*(?:#|$)/.test(line)) return false;
+    reads.reads(line);
+    return true;
+  });
+  return kept.join("\n").trim() || null;
 }
 
 // Where a program failed
@@ -123,7 +226,7 @@ const CALLED = /^\s+at .*[\w)\]>]/;
 const GO = /^(?:panic: |fatal error: |goroutine \d+ \[)/m;
 export function isTrace(code: string): boolean {
   if (PYTHON.test(code) || /^thread '.*' (?:\(\d+\) )?panicked at /m.test(code) || (GO.test(code) && /^\t\S+:\d+/m.test(code))) return true;
-  return (code.match(/^\s+at .*(?::\d+\)?|\((?:Native Method|Unknown Source|native|<anonymous>)\))$/gm)?.length ?? 0) > 1;
+  return (code.match(/^[ \t]+at .*(?::\d+\)?|\((?:Native Method|Unknown Source|native|<anonymous>)\))$/gm)?.length ?? 0) > 1;
 }
 
 /** A place in a file, or other words of a line. */
@@ -145,6 +248,8 @@ const LIBRARY = new RegExp([
   "/usr/(?:local/)?(?:lib|go)/", "/go/pkg/mod/", "/Cellar/", "\\.framework/", "^\\s+at (?:java|javax|jdk|sun|kotlin|scala|org\\.junit|org\\.springframework|org\\.apache|java\\.base/)[./]",
   "^\\s*\\d+: (?:\\S+ - )?<?(?:std|core|alloc|tokio|test|rust_\\w+|__\\w+|_\\w+)(?:::|$|\\s)",
 ].join("|"));
+/** So much of a line is searched for a place. */
+const SEARCHED = 1_000;
 const PLACE = /((?:file:\/\/)?(?:[A-Za-z]:)?[\w./@~+-]*[\w@-]\.[A-Za-z]\w{0,9}):(\d+)(?::\d+)?/;
 
 /** The lines of a trace, with the files that they name. */
@@ -168,17 +273,19 @@ export function traceOf(code: string): TraceLine[] {
     const isError = !isCall && !!text.trim() && (isPython
       ? !isIndented && /^[\w.]+(?::|$)/.test(text) && !/^(?:Traceback|During|The above)/.test(text)
       : isGo ? /^(?:panic|fatal error): /.test(text)
-      : /panicked at /.test(text) || /^(?:Uncaught |Caused by: |Exception in |\[?cause\]?: )?.*\b[\w$.]*(?:Error|Exception|Throwable)\b/.test(text));
-    const place = isPython ? null : PLACE.exec(text);
+      : /panicked at /.test(text) || /(?:Error|Exception|Throwable)\b/.test(text));
+    const place = isPython ? null : PLACE.exec(text.slice(0, SEARCHED));
     const parts = place
       ? [{ text: text.slice(0, place.index) }, { text: place[0].replace(/^file:\/\//, ""), isPlace: true }, { text: text.slice(place.index + place[0].length) }]
       : [{ text }];
     return { parts, isError, isOutside: isCall && LIBRARY.test(text), isMore };
   });
   // A call and where it is stand on two lines, and belong together.
-  for (let n = 1; n < all.length; n += 1) {
-    if (!all[n]!.isMore) continue;
-    const first = all.findLastIndex((it, at) => at < n && !it.isMore);
+  for (let n = 1, first = 0; n < all.length; n += 1) {
+    if (!all[n]!.isMore) {
+      first = n;
+      continue;
+    }
     const isOutside = all[first]!.isOutside || (!isPython && all[n]!.isOutside);
     all[first]!.isOutside = all[n]!.isOutside = isOutside;
   }
@@ -208,15 +315,21 @@ export function levelIn(line: string): { level: Level; from: number; to: number 
   const word = it[0].replace(/^"/, "");
   return { level: LEVELS.find(([is]) => is.test(word))![1], from: it.index + it[0].length - word.length, to: it.index + it[0].length };
 }
-function isLog(code: string): boolean {
+/** Whether two lines or more begin with a level, or with a time or a name before it. Words in a sentence can look like one. */
+function isLog(code: string, isNamed: boolean): boolean {
   let count = 0;
-  for (const line of code.split("\n")) if ((levelIn(line)?.from ?? 99) < 48) count += 1;
+  for (const line of code.split("\n")) {
+    const from = levelIn(line)?.from ?? 99;
+    if (from < 48 && (isNamed || /^[^A-Za-z]*$|\d|[|\]:]\s*$/.test(line.slice(0, from)))) count += 1;
+  }
   return count > 1;
 }
 
 // Values in a table
 
-/** The rows of values with a sign between them, each as long as the first. */
+/** A larger table is slow to draw. */
+const CELLS = 10_000;
+/** The rows of values with a sign between them, each as long as the first. None when there are too many. */
 export function rowsOf(code: string, language = "csv"): string[][] {
   const first = code.split("\n", 1)[0]!;
   const by = language.toLowerCase() === "tsv" || first.includes("\t") ? "\t" : first.includes(";") && !first.includes(",") ? ";" : ",";
@@ -245,7 +358,8 @@ export function rowsOf(code: string, language = "csv"): string[][] {
   }
   ends();
   const size = all[0]?.length ?? 0;
-  if (size < 2) return [];
+  // Each row gets as many cells as the first, which can be far more than were written.
+  if (size < 2 || size * all.length > CELLS) return [];
   return all.map((it) => Array.from({ length: Math.max(size, it.length) }, (_, n) => (it[n] ?? "").trim()));
 }
 
@@ -283,7 +397,7 @@ export function messagesOf(code: string): Message[] {
     } else now.body += `${now.body && "\n"}${line}`;
   }
   return all.map((it) => {
-    const body = it.body.replace(/^\n+|\s+$/g, "");
+    const body = it.body.replace(/^\n+/, "").trimEnd();
     const isData = /^[[{]/.test(body);
     return { ...it, body: isData ? spread(body, "json") : body, isData };
   });
@@ -307,16 +421,15 @@ export interface Folders {
 const isEnd = (line: string) => !line.trim() || /^\d+ director(?:y|ies)(?:, \d+ files?)?$/.test(line.trim());
 function isTree(code: string): boolean {
   const lines = code.split("\n").filter((it) => !isEnd(it));
-  // The last one can still be written.
   const rest = lines.slice(TREE.test(lines[0] ?? "") ? 0 : 1);
-  return rest.length > 1 && rest.every((it, n) => TREE.test(it) || /^[│|\s\u00a0]+$/.test(it) || (n === rest.length - 1 && n > 1 && /^[│├└─|`+\s\u00a0-]+/.test(it)));
+  return rest.length > 1 && rest.every((it) => TREE.test(it) || /^[│|\s\u00a0]+$/.test(it));
 }
 export function foldersOf(code: string): Folders {
   const lines = code.split("\n").filter((it) => !isEnd(it) && !/^[│|├└─`+\s\u00a0-]+$/.test(it));
   const top = lines.length && !TREE.test(lines[0]!) ? lines[0]! : null;
   const names: string[] = [];
   const own = (text: string) => {
-    const [, name = "", marked, apart] = /^(.*?)(?:\s+(?:#|\/\/|←|<-+|—|–)\s*(.*)|\s{2,}(\S.*))?$/.exec(text.trim()) ?? [];
+    const [, name = "", marked, apart] = /^(.*?)(?:\s+(?:#|\/\/|←|<-+|—|–)\s*(.*)|\s{2,}(\S.*))?$/s.exec(text.trim()) ?? [];
     return { name, note: marked ?? apart ?? "" };
   };
   const leaves = lines.map((line, n): Leaf => {
@@ -345,7 +458,7 @@ export function wordsIn({ lang, value }: Pick<Code, "lang" | "value">, language:
   if (isFormulaFence({ lang, value })) return "";
   switch (kindOf(value, language)) {
     case "data": return spread(value, language!);
-    case "diff": return filesOf(value).map((it) => [it.path, ...it.hunks.flatMap((hunk) => [hunk.under ?? "", ...hunk.lines.map((line) => line.text)])].join(apart)).join(apart);
+    case "diff": return filesOf(value).map((it) => [it.path, it.note ?? "", ...it.hunks.flatMap((hunk) => [hunk.under ?? "", ...hunk.lines.map((line) => line.text)])].join(apart)).join(apart);
     case "shell": return shellOf(value).map((it) => it.text).join("\n");
     case "trace": return traceOf(value).map((it) => it.parts.map((part) => part.text).join("")).join("\n");
     case "table": return rowsOf(value, language!).flat().join(apart);

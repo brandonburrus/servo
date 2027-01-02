@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandsIn, filesOf, foldersOf, forTerminal, isCalmPage, kindOf, levelIn, libraryRuns, messagesOf, rowsOf, traceOf } from "../src/model/blocks";
+import { commandsIn, filesOf, foldersOf, forTerminal, isCalmPage, kindOf, levelIn, libraryRuns, messagesOf, rowsOf, traceOf, wordsIn } from "../src/model/blocks";
 import { foldsOf, spread } from "../src/model/folds";
 import { markdownOf } from "../src/model/spoken";
 
@@ -44,7 +44,7 @@ describe("what a block of code is", () => {
   it.each([
     ["{}", "json", "data"], ["a: 1", "yml", "data"], ["--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b", "diff", "diff"], ["-a\n+b", "diff", null],
     ["ls", "bash", "shell"], ["$ ls", "console", "shell"], [PYTHON, null, "trace"], [PYTHON, "python", null], [NODE, "text", "trace"], [RUST, null, "trace"], [GO, "", "trace"],
-    ["1 INFO a\n2 ERROR b", "log", "log"], ["One INFO line", null, null], ["a,b\n1,2", "csv", "table"], ["a", "csv", null],
+    ["1 INFO a\n2 ERROR b", "log", "log"], ["One INFO line", null, null], ["Set it to INFO or\nto ERROR", "text", null], ["web | INFO a\n[x] ERROR b", null, "log"], ["+---+\n| a |\n+---+", null, null], ["a,b\n1,2", "csv", "table"], ["a", "csv", null],
     ["<svg></svg>", "xml", "svg"], ["<a/>", "xml", null], ["<p>", "html", "page"], ["GET /", "http", "http"], [TREE, null, "tree"], [TREE, "bash", "tree"],
     ["fn main() {}", "rust", null], ["plain words", null, null],
   ])("%j as %s is %s", (code, language, kind) => expect(kindOf(code, language)).toBe(kind));
@@ -56,6 +56,8 @@ describe("JSON and YAML", () => {
     expect(said('{\n  "a": [\n    "]",\n    {}\n  ],\n  "b": 1\n}', "json")).toEqual(["0-6 0 2 keys", "1-4 1 2 items"]));
   it("fold by indents, also where the items stand under their name", () =>
     expect(said("a:\n- x: 1\n  y: 2\n- z\nb: |\n  one\n\n  two\nc: 3", "yaml")).toEqual(["0-3 1 2 items", "1-2 2 2 keys", "4-7 1 3 lines"]));
+  it("keep a line that ends one part and begins another", () =>
+    expect(said('[\n  {\n    "a": 1\n  }, {\n    "b": 2\n  }\n]', "json")).toEqual(["0-6 0 2 items", "1-2 1 1 key", "3-5 1 1 key"]));
   it("shows one long line as many, when nothing in it changes", () => {
     const long = JSON.stringify({ name: "x".repeat(80), list: [1, 2] });
     expect(spread(long, "json").split("\n")).toHaveLength(7);
@@ -72,15 +74,30 @@ describe("changes", () => {
   });
   it("keep a line that looks like the name of a file", () =>
     expect(filesOf("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1 @@\n--- old\n same")[0]!.hunks[0]!.lines.map((it) => it.text)).toEqual(["-- old", "same"]));
+  it("show all of it or none", () => {
+    expect(filesOf("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ ... @@\n+c")).toEqual([]);
+    expect(filesOf("commit 1\n\n    Words\n\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b")).toEqual([]);
+    const moved = "diff --git a/o.ts b/n.ts\nsimilarity index 100%\nrename from o.ts\nrename to n.ts\ndiff --git a/p.png b/p.png\nindex 1..2 100644\nBinary files a/p.png and b/p.png differ\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+    expect(filesOf(moved).map((it) => [it.path, it.note ?? ""])).toEqual([["n.ts", "Was o.ts"], ["p.png", "Not text"], ["x", ""]]);
+  });
   it("name a file that is gone", () => expect(filesOf("--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a")[0]!.path).toBe("x"));
 });
 
 describe("commands", () => {
   it("are copied without their signs and what they printed", () =>
     expect(commandsIn("$ cargo test \\\n    --all\nok\n$ ls\na b")).toBe("cargo test \\\n    --all\nls"));
+  it("go on over lines, in a loop, a quote, or a text", () => {
+    expect(commandsIn("$ for i in 1 2; do\n>   echo $i\n> done\n1\n2\n$ ls")).toBe("for i in 1 2; do\n  echo $i\ndone\nls");
+    expect(commandsIn("$ cat <<EOF > a\nhello\nEOF\n$ ls\na")).toBe("cat <<EOF > a\nhello\nEOF\nls");
+    expect(commandsIn("$ git commit -m 'a\n\nb'\n[main 1] a\n$ a |\n  b\nc")).toBe("git commit -m 'a\n\nb'\na |\n  b");
+    // What npm prints looks like a command that goes on, and a quote can be a mistake.
+    expect(commandsIn("$ npm run build\n\n> app@1 build\n> vite build")).toBe("npm run build");
+    expect(commandsIn("$ echo it's\nits\n$ ls")).toBe("echo it's\nls");
+  });
   it("go to a terminal without comments, and a script does not", () => {
     expect(forTerminal("# Install it\nnpm i\n\n# and go\nnpm start")).toBe("npm i\nnpm start");
     expect(forTerminal("cat <<E\n# kept\nE")).toBe("cat <<E\n# kept\nE");
+    expect(forTerminal("git commit -m 'a\n\n# b\nc'\n# d")).toBe("git commit -m 'a\n\n# b\nc'");
     expect(forTerminal("#!/bin/sh\nls")).toBeNull();
     expect(forTerminal("# nothing")).toBeNull();
   });
@@ -128,3 +145,19 @@ describe("folders", () => {
 it("only a whole page without scripts shows at once", () => {
   expect(["<!doctype html><p>a", "<p>a</p>", "<html><script>a()</script>", '<html><p onclick="a()">'].map(isCalmPage)).toEqual([true, false, false, false]);
 });
+
+it("stays fast with any text", () => {
+  const most = 59_000;
+  const all = [" ", "\n", "a", "a/", "a.", "a.a:", "\\", "$ '\n", "$ cat <<E\n", "│", "[", '{"a":', "\t", "\u2028 ", "| ", "a: \n "].map((it) => it.repeat(most / it.length));
+  const begins = ["", "Traceback (most recent call last)\n", "panic: a\n\ta:1\n", "GET /\n\n", "a\n├── a\n├── b", "$ a\n", "diff --git a/a b/a\n"];
+  for (const text of [...all, `${",".repeat(6000)}\n${"1,\n".repeat(6000)}`, `Traceback (most recent call last)\n  File "a", line 1\n${"    a\n".repeat(9000)}`])
+    for (const begin of begins)
+      for (const language of [null, "bash", "json", "yaml", "csv", "diff", "http", "log"]) {
+        const value = `${begin}${text}x`;
+        const from = performance.now();
+        wordsIn({ lang: language, value }, language, " ");
+        forTerminal(value);
+        if (language === "json" || language === "yaml") foldsOf(value, language);
+        expect(performance.now() - from, `${language} ${JSON.stringify(value.slice(0, 80))}`).toBeLessThan(400);
+      }
+}, 60_000);

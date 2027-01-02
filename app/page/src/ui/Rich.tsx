@@ -1,6 +1,6 @@
 import type { List, ListItem, Nodes, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { kindOf } from "../model/blocks";
+import { type Kind, kindOf, wholeLines } from "../model/blocks";
 import { type Colored, colored, inked } from "../model/colors";
 import { isClosed } from "../model/diagram";
 import { apart as foldersOf } from "../model/files";
@@ -484,9 +484,15 @@ export function Code({ code, language: name, file = null, first }: { code: strin
   const isNear = useContext(PullsNear) !== null;
   const isOpen = useContext(Unended);
   const title = (file || name) && (file ? <FileTitle file={file} /> : language(name!));
+  // While it is written, the first kind that it has stays, and with it what the owner opened. Only these two can turn out to be none.
+  const held = useRef<Kind | null>(null);
+  const whole = isOpen ? wholeLines(code) : code;
+  const now = useMemo(() => (isNear ? kindOf(whole, name) : null), [isNear, whole, name]);
+  const isLoose = (it: Kind | null) => it === "diff" || it === "table";
+  const kind = isOpen && held.current && !isLoose(held.current) ? held.current : now;
+  held.current = kind;
   if (!isOpen && !file && isFormulaFence({ lang: name, value: code })) return <Formula code={code} isBlock />;
-  const kind = isNear ? kindOf(code, name) : null;
-  if (kind) return <Special kind={kind} code={code} language={name} title={title} isNamed={!!file} />;
+  if (kind) return <Special kind={kind} code={isLoose(kind) ? whole : code} language={name} title={title} isNamed={!!file} />;
   return <Lines code={code} language={name} title={title} first={first} />;
 }
 

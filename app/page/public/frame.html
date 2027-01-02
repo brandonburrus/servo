@@ -7,7 +7,7 @@
 addEventListener("message", (event) => {
   const [port] = event.ports;
   if (event.source !== parent || !port) return;
-  const { html, styles, drawings, saved, data, theme, isPlugin, measures } = event.data;
+  const { html, styles, drawings, saved, data, theme, isPlugin, measures, isStill } = event.data;
   const errors = [], log = [], waits = new Map();
   let calls = 0, isDrawn = false;
   const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text);
@@ -179,7 +179,8 @@ addEventListener("message", (event) => {
   new MutationObserver(looks).observe(document, { childList: true, characterData: true, subtree: true });
   // The page of a plugin can have things done, and shows text from anywhere. So only the scripts that came with it
   // run, which have addresses by now, and none that is part of such a text.
-  const first = isPlugin ? '<meta http-equiv="Content-Security-Policy" content="script-src blob:">' : "";
+  // A page in a reply that nobody asked for runs none at all.
+  const first = isPlugin || isStill ? `<meta http-equiv="Content-Security-Policy" content="script-src ${isStill ? "'none'" : "blob:"}">` : "";
   // Servo's styles go before all of the page, and need the rules that a doctype asks for.
   const begins = (doctype = "") => (styles ? `${doctype || "<!doctype html>"}${first}<style>${styles}</style>` : doctype + first);
   document.write(withAddresses.replace(/^((?:\s|<!--[^]*?-->)*<!doctype[^>]*>)?/i, (_, doctype) => begins(doctype)));

@@ -49,7 +49,9 @@ function ofBrackets(code: string): Fold[] {
   }
   // It is still written.
   while (open.length) ends(line, false);
-  return outermost(all);
+  // A line such as `}, {` stays, since it begins another one.
+  const begin = new Set(all.map((it) => it.from));
+  return outermost(all.flatMap((it) => (!begin.has(it.to) ? [it] : it.to - 1 > it.from ? [{ ...it, to: it.to - 1, closes: false }] : [])));
 }
 
 function ofIndents(code: string): Fold[] {
@@ -57,15 +59,12 @@ function ofIndents(code: string): Fold[] {
   const lines = code.split("\n").map((text) => ({
     isBlank: /^\s*(?:#.*)?$/.test(text), at: /^ */.exec(text)![0].length, isItem: /^ *-(?: |$)/.test(text), isRule: /^(?:---|\.\.\.)/.test(text), isText: /[|>][+-]?\d?\s*(?:#.*)?$/.test(text),
   }));
-  const open: { line: number; at: number; isItem: boolean; last: number; inner: number[] }[] = [];
+  const open: { line: number; at: number; isItem: boolean; last: number; least: number; direct: number; first: number }[] = [];
   const ends = () => {
     const it = open.pop()!;
     if (it.last <= it.line) return;
-    const inner = it.inner.map((n) => lines[n]!);
-    const least = Math.min(...inner.map((one) => one.at));
-    const direct = inner.filter((one) => one.at === least);
-    const count = direct.length + (it.isItem ? 1 : 0);
-    const says = lines[it.line]!.isText ? many(it.last - it.line, "line", "lines") : direct[0]!.isItem ? many(direct.length, "item", "items") : many(count, "key", "keys");
+    const count = it.direct + (it.isItem ? 1 : 0);
+    const says = lines[it.line]!.isText ? many(it.last - it.line, "line", "lines") : lines[it.first]!.isItem ? many(it.direct, "item", "items") : many(count, "key", "keys");
     all.push({ from: it.line, to: it.last, depth: open.length + 1, closes: false, says });
   };
   lines.forEach((now, n) => {
@@ -74,9 +73,10 @@ function ofIndents(code: string): Fold[] {
     while (open.length && (now.isRule || now.at < open.at(-1)!.at || (now.at === open.at(-1)!.at && !(now.isItem && !open.at(-1)!.isItem)))) ends();
     for (const it of open) {
       it.last = n;
-      it.inner.push(n);
+      if (now.at < it.least) [it.least, it.direct, it.first] = [now.at, 0, n];
+      if (now.at === it.least) it.direct += 1;
     }
-    if (!now.isRule) open.push({ line: n, at: now.at, isItem: now.isItem, last: n, inner: [] });
+    if (!now.isRule) open.push({ line: n, at: now.at, isItem: now.isItem, last: n, least: Infinity, direct: 0, first: n });
   });
   while (open.length) ends();
   return outermost(all);
@@ -91,12 +91,16 @@ function outermost(all: Fold[]): Fold[] {
   return [...by.values()].sort((a, b) => a.from - b.from);
 }
 
+const isDeeper = (it: unknown, than: number): boolean => typeof it === "object" && it !== null && (than === 0 || Object.values(it).some((one) => isDeeper(one, than - 1)));
+
 /** JSON in one long line, with a line for each name. Anything else stays as it is. */
 export function spread(code: string, language: string): string {
   if (language.toLowerCase() !== "json" || code.trim().includes("\n") || code.length < 80) return code;
   try {
     // Numbers that JavaScript can't hold would come out as others.
     const it = JSON.parse(code);
+    // Each level adds to the indent of all that is in it.
+    if (isDeeper(it, 40)) return code;
     return JSON.stringify(it) === code.replace(/"(?:[^"\\]|\\.)*"|\s+/g, (one) => (one.startsWith('"') ? one : "")) ? JSON.stringify(it, null, 2) : code;
   } catch {
     return code;

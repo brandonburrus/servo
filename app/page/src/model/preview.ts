@@ -13,8 +13,8 @@ class Previewed {
 
   heightOf = (code: string) => this.heights.get(code) ?? 160;
 
-  /** Give the page `code` to its frame, which takes one. Returns what ends the talk with it. */
-  gives(frame: HTMLIFrameElement, code: string, { isHigh, opens }: Hears): () => void {
+  /** Give the page `code` to its frame, which takes one. With `isStill`, none of its scripts run. Returns what ends the talk with it. */
+  gives(frame: HTMLIFrameElement, code: string, isStill: boolean, { isHigh, opens }: Hears): () => void {
     const { port1, port2 } = new MessageChannel();
     // The page can say anything here, and only these two count.
     port1.onmessage = ({ data }: MessageEvent<{ height?: unknown; opens?: unknown } | null>) => {
@@ -26,7 +26,7 @@ class Previewed {
       } else if (typeof data?.opens === "string" && /^https?:\/\//.test(data.opens) && data.opens.length <= 4000) opens(data.opens);
     };
     // It has no origin that could be named. Only the document that the app put there is listening.
-    frame.contentWindow?.postMessage({ html: code, styles: null, drawings: {}, saved: null, data: null, theme: "light", isPlugin: false, measures: true }, "*", [port2]);
+    frame.contentWindow?.postMessage({ html: code, styles: null, drawings: {}, saved: null, data: null, theme: "light", isPlugin: false, measures: true, isStill }, "*", [port2]);
     return () => port1.close();
   }
 }
@@ -43,6 +43,26 @@ function hasDark(source: string): boolean {
   return false;
 }
 
+/** So many parts a drawing has at most, counting one each time that it is used. */
+const PARTS = 20_000;
+/** A part can be made of others that are used twice, and those again, which a few lines bring to millions. */
+function sizeOf(page: Document): number {
+  const known = new Map<Element, number>();
+  const of = (it: Element): number => {
+    const was = known.get(it);
+    if (was !== undefined) return was;
+    known.set(it, 0);
+    let size = 1;
+    for (const one of it.children) size += of(one);
+    const name = it.localName === "use" && (it.getAttribute("href") ?? it.getAttributeNS("http://www.w3.org/1999/xlink", "href"));
+    const used = name && name.startsWith("#") ? page.getElementById(name.slice(1)) : null;
+    if (used) size += of(used);
+    known.set(it, size);
+    return size;
+  };
+  return of(page.documentElement);
+}
+
 /** A drawing that can be shown, and its size. Nothing when it can't be read. */
 export function drawingOf(code: string, isLight: boolean): { source: string; width: number; height: number; isDark: boolean } | null {
   const named = /<svg[^>]*\sxmlns\s*=/.test(code) ? code : code.replace(/<svg(?=[\s>])/, '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -51,6 +71,7 @@ export function drawingOf(code: string, isLight: boolean): { source: string; wid
   if (root.localName !== "svg" || page.querySelector("parsererror")) return null;
   const sized = (name: string) => (/^[\d.]+(?:px)?$/.test(root.getAttribute(name)?.trim() ?? "") ? parseFloat(root.getAttribute(name)!) : 0);
   const [, , boxWidth = 0, boxHeight = 0] = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (sizeOf(page) > PARTS) return null;
   const ratio = boxWidth > 0 && boxHeight > 0 ? boxWidth / boxHeight : 2;
   let width = sized("width") || (sized("height") ? sized("height") * ratio : boxWidth || 300);
   let height = sized("height") || width / ratio;

@@ -30,7 +30,7 @@ export function Preview({ code, isPage, title, count, lines }: {
       </div>
       {/* A search counts the words of the code also while the preview is shown. */}
       <pre hidden={shows}>{lines(cut.isOut)}</pre>
-      {shows && (drawing ? <Drawn it={drawing} /> : <Page key={code} code={code} frame={frame!} />)}
+      {shows && (drawing ? <Drawn it={drawing} /> : <Page key={`${!chosen} ${code}`} code={code} frame={frame!} isStill={!chosen} />)}
       {!shows && cut.button}
     </fieldset>
   );
@@ -52,7 +52,7 @@ function Drawn({ it }: { it: NonNullable<ReturnType<typeof drawingOf>> }) {
 }
 
 /** In the frame of canvases, where it reaches nothing. */
-function Page({ code, frame }: { code: string; frame: string }) {
+function Page({ code, frame, isStill }: { code: string; frame: string; isStill: boolean }) {
   const openLink = useContext(OpenLink);
   const own = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(() => previewed.heightOf(code));
@@ -65,7 +65,7 @@ function Page({ code, frame }: { code: string; frame: string }) {
         ref={own} className="pvf" title="The page" src={frame} sandbox="allow-scripts" allow="" referrerPolicy="no-referrer" style={{ height }}
         onLoad={({ currentTarget }) => {
           // It loads once more as it becomes the page.
-          ends.current ??= previewed.gives(currentTarget, code, {
+          ends.current ??= previewed.gives(currentTarget, code, isStill, {
             isHigh: setHeight,
             // A page can press its own links. Only one that somebody clicked in has the keyboard.
             opens: (url) => document.activeElement === own.current && setLink((was) => was ?? url),

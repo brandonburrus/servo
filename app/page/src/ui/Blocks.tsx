@@ -57,9 +57,9 @@ function ChangedFile({ it }: { it: FileDiff }) {
   return (
     <section ref={own} data-seek>
       <div className="dfh">
-        <button type="button" className="dar" aria-expanded={shows} aria-label={`${shows ? "Hide" : "Show"} what changes in ${spelled(it.path)}`} onClick={() => setShut(shows)}><Ui of="chevron-down" size={12} /></button>
+        <button type="button" className="dar" disabled={!!it.note} aria-expanded={shows} aria-label={`${shows ? "Hide" : "Show"} what changes in ${spelled(it.path)}`} onClick={() => setShut(shows)}><Ui of="chevron-down" size={12} /></button>
         {known?.is === "file" ? <button type="button" className="cbf" title="Open this file" onClick={() => opens(near.at, known.path, null)}>{name}</button> : <span className="cbf">{name}</span>}
-        <span className="dfc"><Counts of={it} /></span>
+        <span className="dfc">{it.note ? spelled(it.note) : <Counts of={it} />}</span>
       </div>
       <div className="scroll dfs" hidden={!shows}>
         <div>

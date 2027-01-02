@@ -188,6 +188,8 @@ export class Shell {
   private terminals: ChildProcess | null = null;
   /** What they showed, one part after the other, and the size that the page gave the last one. */
   readonly printed: string[] = [];
+  /** What their bash reads as it begins. */
+  profile = `PS1='$ '\n`;
   size: { columns: number; rows: number } | null = null;
   private readonly hearing = new Map<string, (it: object) => void>();
 
@@ -309,7 +311,7 @@ export class Shell {
     if (!this.terminals) {
       if (!existsSync(TERMINALS)) throw new Error("The terminals are not built. Run `cargo build -p servo-agent-app-terminals` in app/shell.");
       // The system's own prompt has the computer's name in it, and with a long one a test's command takes two rows.
-      writeFileSync(join(this.host.env.HOME!, ".bash_profile"), `PS1='$ '\n`);
+      writeFileSync(join(this.host.env.HOME!, ".bash_profile"), this.profile);
       this.terminals = spawn(TERMINALS, { env: { ...this.host.env, BASH_SILENCE_DEPRECATION_WARNING: "1" }, stdio: ["pipe", "pipe", "inherit"] });
       createInterface({ input: this.terminals.stdout! }).on("line", (line) => {
         const [id, what, given = ""] = line.split("\t");
